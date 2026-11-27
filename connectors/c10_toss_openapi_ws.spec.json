@@ -1,0 +1,124 @@
+{
+  "site_id": "c10_toss_openapi_ws",
+  "category": "C10",
+  "title": "토스증권 Open API WebSocket (실시간 체결·호가·본인주문·조건주문)",
+  "domain": "openapi-ws.tossinvest.com",
+  "protocol": "ws_json",
+  "route_tier": "T0_OFFICIAL_WS",
+  "feasibility": "READY_WITH_TOSS_KEY",
+  "method": "WS",
+  "url": "wss://openapi-ws.tossinvest.com/ws/v1",
+  "headers": {
+    "Authorization": "Bearer ${TOSS_ACCESS_TOKEN}"
+  },
+  "auth_env": [
+    "TOSS_CLIENT_ID",
+    "TOSS_CLIENT_SECRET",
+    "TOSS_ACCOUNT_SEQ"
+  ],
+  "poll_sec": 60,
+  "trust_weight": 1.0,
+  "extractors": {
+    "connection": {
+      "handshake": "Authorization: Bearer {access_token} 헤더 필수. 없음/무효/만료 401, 허용 IP 미등록 403, 서버 내부 오류 503 (TLS 필수)",
+      "token_revalidation": "연결 중에도 서버가 토큰 재검증 — 만료·재발급·삭제, 허용 IP 제외, 구독 계좌 부적격 시 auth-revoked 프레임 직후 연결 종료. 만료 전 재발급·재연결 필요",
+      "keepalive": "서버는 클라이언트 수신이 180초간 없으면 연결 종료(서버 푸시는 타이머 리셋 안 함) → 60초 간격 PING(텍스트 프레임 \"PING\" 4글자) → {\"type\":\"pong\"}. WS 표준 ping/pong 프레임도 지원",
+      "reconnect": "백오프 1s→2s→4s... + jitter. server-shutdown 에러 프레임 수신 시 재연결 후 구독 재선언. 재연결 전 이전 연결 먼저 종료(2연결 한도 보호)"
+    },
+    "subscription_declare": {
+      "model": "선언형(full-replace): 연결 후 JSON 배열 1개를 텍스트 프레임으로 전송. 배열 = 현재 구독 전체. 빠진 항목 자동 해제, 빈 배열 [] = 전체 해제, subscribe/unsubscribe 액션 없음",
+      "declaration_form": "[{\"id\":\"req-1\"},{\"type\":\"trade:kr\",\"codes\":[\"005930\"]},{\"type\":\"orderbook:kr\",\"codes\":[\"005930\"]},{\"type\":\"personal:order\",\"codes\":[\"3\"]}]",
+      "topic_format": "구독 선언의 type 뒤에 codes 원소를 ':'로 연결 — trade:kr:005930, orderbook:kr:005930, personal:order:3, personal:conditional-order:3",
+      "frames_in": {
+        "subscriptions": "{\"type\":\"subscriptions\",\"id\":\"req-1\",\"subscribed\":[...],\"rejected\":[...]} — 선언 직후 ack. rejected[].code: stock-not-found/symbol-market-mismatch/account-not-found. 일부 거부여도 subscribed 항목은 정상 구독, 연결 유지. 거부 항목은 수정 전 재선언 시 같은 이유로 재거부",
+        "message": "{\"type\":\"message\",\"topic\":\"{full key}\",\"data\":{...}}",
+        "error": "{\"type\":\"error\",\"error\":{\"code\":\"...\",\"message\":\"...\"},\"id\":\"req-1\"} — wrong-format/no-type/invalid-type/no-codes/too-many-topics/too-many/rate-limit-exceeded/internal-error/auth-revoked/server-shutdown",
+        "pong": "{\"type\":\"pong\"}"
+      }
+    },
+    "trade_kr": {
+      "type": "trade:kr",
+      "codes": "국내 종목 symbol(6자리, 예: 005930) — KR은 통합 시세(KRX+NXT)만 노출",
+      "frame": "message topic=trade:kr:{symbol}",
+      "data_fields": "price(체결가, decimal-string), volume(체결 수량, decimal-string), timestamp(체결 시각 ISO8601), currency(KRW)",
+      "guarantee": "LOSSY — 수신이 밀리면 중간 프레임 유실 가능, sequence 미제공. 구독 직후 초기 스냅샷 없음 → 연결 시점 상태는 GET /api/v1/trades로 선행 조회",
+      "cells": ["C10-02", "C10-06", "C10-08"]
+    },
+    "orderbook_kr": {
+      "type": "orderbook:kr",
+      "codes": "국내 종목 symbol(6자리)",
+      "frame": "message topic=orderbook:kr:{symbol}",
+      "data_fields": "timestamp(마지막 호가 갱신 시각, null 가능), currency(KRW), asks[](낮은 가격순 전체 스냅샷), bids[](높은 가격순 전체 스냅샷), 각 항목 price/volume",
+      "snapshot_note": "매 프레임 전체 스냅샷(증분 갱신 없음). REST GET /api/v1/orderbook 응답과 동일 모양. KRX+NXT 가격별 합산 통합 호가 — 거래소 구분 필드 없음",
+      "guarantee": "LOSSY",
+      "cells": ["C10-02", "C10-06"]
+    },
+    "personal_order": {
+      "type": "personal:order",
+      "codes": "계좌 accountSeq(정수 → 문자열, 예: \"3\") — GET /api/v1/accounts에서 확인. 본인 종합매매·활성 계좌만 구독(부적격은 account-not-found로 해당 계좌만 rejected)",
+      "frame": "message topic=personal:order:{accountSeq}",
+      "data_fields": "event(PENDING/PARTIAL_FILL/FILL/CANCELING/CANCELED/REPLACING/REPLACED/REJECTED/CANCEL_REJECTED/REPLACE_REJECTED), accountSeq, order{orderId, symbol, side(BUY|SELL), orderType(LIMIT|MARKET), timeInForce(DAY|CLS|OPG), status, price?, quantity, currency, orderedAt, execution{filledQuantity, averageFilledPrice, ...}}",
+      "schema_note": "data.order는 GET /api/v1/orders/{orderId} 응답과 동일 모양이나 execution.filledAt은 미포함 — 최종 체결 시각 필요 시 REST 상세로 보강",
+      "guarantee": "LOSSLESS — backlog 유지, 수신 2초 이상 정지 시 연결 종료. 세션 내 보장이므로 재연결 후 GET /api/v1/orders + GET /api/v1/conditional-orders로 재동기화 필수",
+      "cells": []
+    },
+    "personal_conditional_order": {
+      "type": "personal:conditional-order",
+      "codes": "계좌 accountSeq(문자열)",
+      "frame": "message topic=personal:conditional-order:{accountSeq}",
+      "data_fields": "event(WATCHING/ORDERING/ORDERED/COMPLETED/PAUSED/EXPIRED/CANCELED/MODIFIED), accountSeq, conditionalOrder{conditionalOrderId, type(SINGLE|OCO|OTO), status(WATCHING/PAUSED/ORDERING/ORDERED/COMPLETED/EXPIRED/CANCELED), symbol, market(KR|US), quantity, orderType, expireDate?, first{type(STOP|PROFIT_RATE), status(HOLDING 포함), orderSide, triggerPrice, orderPrice?}, second?}",
+      "modified_semantics": "MODIFIED는 조건주문 수정 시 발급 — 수정은 취소+재생성이라 conditionalOrderId가 바뀌면 메시지 2건(구 id CANCELED + 신 id 수정 상태), 안 바뀌면 1건. OTO second 감시 시작도 WATCHING 전달",
+      "guarantee": "LOSSLESS — 재연결 후 REST 재동기화 필수",
+      "cells": []
+    }
+  },
+  "default_cells": [
+    "C10-01",
+    "C10-02",
+    "C10-03",
+    "C10-04",
+    "C10-05",
+    "C10-06",
+    "C10-07",
+    "C10-08",
+    "C10-09",
+    "C10-10"
+  ],
+  "token_bucket_per_min": 300,
+  "spec_channels": [
+    "connection",
+    "realtime-trade",
+    "realtime-orderbook",
+    "realtime-order",
+    "realtime-conditional-order"
+  ],
+  "ws_limits": {
+    "max_concurrent_connections_per_account": 2,
+    "connection_overflow_behavior": "초과 연결 시 새 연결은 수락되고 가장 오래된 연결이 서버가 조용히 종료",
+    "max_topics_per_connection": 100,
+    "topic_counting": "codes 합산(채널×종목 조합). personal:order의 accountSeq 1개도 1건. 같은 종목이라도 trade+orderbook이면 2건",
+    "max_declarations_per_second": 5,
+    "rate_limit_breach": "선언 빈도 초과 시 error.code=rate-limit-exceeded(REST와 달리 Retry-After 헤더 없음) → 약 1초 대기 후 재선언. 초과 선언은 거부되고 기존 구독은 유지",
+    "idle_timeout_seconds": 180,
+    "ping_interval_seconds": 60
+  },
+  "limitations": [
+    "모의투자 없음(REST와 동일 인증·실계좌) — Phase 1은 c10_shadow_feed로 대체.",
+    "국내 실시간 채널은 trade:kr / orderbook:kr 통합(KRX+NXT)뿐 — 거래소별 채널·구분 필드 없음.",
+    "실시간 투자자별 매매·프로그램매매 WS 채널 없음 — C10-03/04/05는 REST 일별 폴링(STOCK_TRADING_TREND)으로만 충족.",
+    "trade 프레임에 매수/매도 구분 필드 없음 — 체결강도·공매수/공매도 구분 산출 불가(호가 잔량 비율로 근사).",
+    "시세 채널 LOSSY — 유실 감지용 sequence 미제공. 당일 완결 판단·ROTATE 트리거는 LOSSLESS인 personal:order와 REST 재동기화로 교차 검증.",
+    "personal:order의 order.execution.filledAt 미포함 — 매도 체결 확정 시각은 REST 주문 상세로 보강.",
+    "토큰 만료 시 연결도 종료 — 토큰 TTL 감시 후 선제 재발급·재연결 필요(단일 토큰 락 규칙 준수).",
+    "제3자 배포 금지 — 본인 계좌 데이터만 구독 가능(personal:* 은 본인 종합매매·활성 계좌만).",
+    "probe 불가(실계좌 키·허용 IP 필요) — probe_override_url 없음, 계약 검증은 specs/tossinvest/asyncapi.json 대조로 수행."
+  ],
+  "fallback_site_id": "c10_shadow_feed",
+  "rea_evidence_ref": "rea-evidence/toss_dev_portal.evidence.json",
+  "probe_override_url": null,
+  "source_specs": {
+    "asyncapi": "specs/tossinvest/asyncapi.json (v1.2.3, 5 channels)",
+    "overview": "specs/tossinvest/overview.md",
+    "rate_limits_config": "config/toss_rate_limits.json"
+  }
+}
