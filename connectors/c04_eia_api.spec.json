@@ -1,0 +1,41 @@
+{
+  "$schema": "route_schema.json",
+  "site_id": "c04_eia_api",
+  "category": "C04",
+  "domain": "api.eia.gov",
+  "protocol": "rest_json",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_WITH_FREE_KEY",
+  "method": "GET",
+  "url": "https://api.eia.gov/v2/{route}/data/?api_key=${EIA_API_KEY}&frequency={frequency}&data[0]={facet}",
+  "headers": {
+    "User-Agent": "${BROWSER_UA}",
+    "Accept": "application/json"
+  },
+  "body_template": null,
+  "poll_sec": 60,
+  "trust_weight": 0.97,
+  "auth_env": ["EIA_API_KEY"],
+  "extractors": {
+    "response_total": "$.response.total",
+    "period": "$.response.data[0].period",
+    "value": "$.response.data[0].value",
+    "series_id": "$.response.data[0].series",
+    "unit": "$.response.data[0].units",
+    "wti_spot_route": "$.route=electricity/rto + petroleum/pd/s + natural gas: v2/series id PET.RWTC or /v2/petroleum/pri/spt/data/",
+    "error_shape": "$.error.code=='API_KEY_MISSING' → 키 발급 안내(https://www.eia.gov/opendata/register.php)"
+  },
+  "default_cells": ["C04-04", "C04-05", "C04-07"],
+  "token_bucket_per_min": 30,
+  "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+  "probe_override_url": "https://api.eia.gov/v2/electricity/retail-sales/data/?frequency=monthly&data[0]=price",
+  "limitations": [
+    "무료 키 등록제(https://www.eia.gov/opendata/register.php). 시간당 5,000회 제한.",
+    "실증(2026-11-27): 키 없이 GET → 403 + {\"error\":{\"code\":\"API_KEY_MISSING\",...}} 구조화 응답 554ms — 루트·스키마 유효 확인, 본 데이터는 키 발급 후 검증 필요(조건부 통과).",
+    "WTI 현물(PET.RWTC), 천연가스(Henry Hub NG.RNGWHHD), 전력망 RTO 데이터가 v2 대표 루트.",
+    "C04-04 유가(WTI), C04-05 천연가스·LNG, C04-07 ESS·스마트그리드(전력망) 셀에 매핑."
+  ],
+  "fallback_site_id": "c04_yahoo_commodities",
+  "spec_paths": ["v2/{route}/data"],
+  "spec_channels": ["rest_json"]
+}

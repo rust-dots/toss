@@ -1,0 +1,45 @@
+{
+  "$schema": "route_schema.json",
+  "site_id": "c05_customs_hs_monthly",
+  "category": "C05",
+  "domain": "apis.data.go.kr",
+  "protocol": "rest_xml",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_WITH_FREE_KEY",
+  "method": "GET",
+  "url": "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList?serviceKey=${DATA_GO_KR_API_KEY}&strtYymm={YYYYMM}&endYymm={YYYYMM}&hsSgn={HS_CODE}",
+  "headers": {
+    "User-Agent": "${BROWSER_UA}",
+    "Accept": "application/xml"
+  },
+  "body_template": null,
+  "poll_sec": 86400,
+  "trust_weight": 0.96,
+  "auth_env": ["DATA_GO_KR_API_KEY"],
+  "extractors": {
+    "error_shape": "$..errMsg=='SERVICE_KEY_IS_NULL' && returnReasonCode==20 (401)",
+    "period": "$.item.year (예: 2026.10, 총계 행 존재)",
+    "item_name": "$.item.statKor",
+    "hs_code": "$.item.hsCode (2/4/6/10단위)",
+    "export_weight_kg": "$.item.expWgt",
+    "export_amount_usd": "$.item.expDlr",
+    "import_weight_kg": "$.item.impWgt",
+    "import_amount_usd": "$.item.impDlr",
+    "trade_balance": "$.item.balPayments"
+  },
+  "default_cells": ["C05-03", "C05-05", "C06-04", "C07-07"],
+  "token_bucket_per_min": 10,
+  "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+  "probe_override_url": "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList?strtYymm=202610&endYymm=202610&hsSgn=850760",
+  "limitations": [
+    "공공데이터포털 무료 키 + 활용신청(자동승인) 필요. 개발계정 일 10,000회, 30tps.",
+    "실증(2026-11-27): 키 없이 GET(hsSgn=850760 리튬이온배터리) → 401 + XML SERVICE_KEY_IS_NULL 15ms — 루트 유효 확인, 본 데이터는 키 발급 후 검증 필요(조건부 통과).",
+    "세부 HS코드(10단위) 월간 확정·현행화 수치 제공: 매월 15일경 전월까지 자료 현행화, 연 확정치는 매년 2월 말.",
+    "조회기간 1년 이내 제한(초과 시 에러 99). 품목별 국가별 실적(nitemtrade)은 cntyCd 필수.",
+    "C05/C06/C07 공용: C05-03(선박엔진·기자재 HS 8407~8512), C05-05(완성차 HS 8703), C06-04(양극재 HS 8507.60 리튬이온배터리·전해질), C07-07(K-뷰티 HS 3304) 매핑.",
+    "응답 XML, 숫자는 서비스마다 쉼표 포함/미포함 문자열 상이 — 파서에서 정규화 필수."
+  ],
+  "fallback_site_id": null,
+  "spec_paths": ["1220000/Itemtrade/getItemtradeList", "1220000/nitemtrade/getNitemtradeList"],
+  "spec_channels": ["rest_xml"]
+}

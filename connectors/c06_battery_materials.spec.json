@@ -1,0 +1,42 @@
+{
+  "$schema": "route_schema.json",
+  "site_id": "c06_battery_materials",
+  "category": "C06",
+  "domain": "apis.data.go.kr + news.google.com",
+  "protocol": "rest_xml",
+  "route_tier": "T3_FALLBACK",
+  "feasibility": "READY_WITH_FREE_KEY",
+  "method": "GET",
+  "url": "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList?serviceKey=${DATA_GO_KR_API_KEY}&strtYymm={YYYYMM}&endYymm={YYYYMM}&hsSgn={HS_CODE}",
+  "headers": {
+    "User-Agent": "${BROWSER_UA}",
+    "Accept": "application/xml"
+  },
+  "body_template": null,
+  "poll_sec": 86400,
+  "trust_weight": 0.9,
+  "auth_env": ["DATA_GO_KR_API_KEY"],
+  "extractors": {
+    "lithium_ion_battery_export": "$.item[?(@.hsCode=='850760')].expDlr (리튬이온축전지)",
+    "cathode_export": "$.item[?(@.hsCode=='282200')].expDlr (코발트 산화물·수산화물, 양극재 원료)",
+    "nickel_export": "$.item[?(@.hsCode=='750210')].expDlr (니켈, 미합금)",
+    "primary_cell_export": "$.item[?(@.hsCode=='850650')].expDlr (리튬1차전지)",
+    "period": "$.item.year",
+    "news_feed": "https://news.google.com/rss/search?q={query}&hl=ko&gl=KR&ceid=KR:ko — item.title/link/pubDate"
+  },
+  "default_cells": ["C06-01", "C06-04", "C06-08"],
+  "token_bucket_per_min": 10,
+  "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+  "probe_override_url": "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList?strtYymm=202610&endYymm=202610&hsSgn=850760",
+  "limitations": [
+    "리튬·니켈 현물선물은 무료 공개 루트가 없음 실증: Yahoo LI=F/CO=F/NICKEL=F 모두 404('symbol may be delisted'), ALI=F(알루미늄)만 200. LME 유료 데이터 우회 금지 원칙 유지.",
+    "따라서 T3_FALLBACK 구성: (1) 관세청 HS코드 월간 수출통계(리튬이온배터리 850760, 양극재 원료 282200, 니켈 750210 등) + (2) Google News RSS '리튬|니켈|양극재|배터리' 무료 피드 + (3) TrendForce NEV 리포트(c03_trendforce 공용) 결합.",
+    "실증(2026-11-27): 관세청 루트 401 SERVICE_KEY_IS_NULL(루트 유효), Google News RSS 200 OK(29 items, 402ms) — 뉴스 결합부는 무키 즉시 사용 가능.",
+    "관세청 월간 수치는 전월 확정·현행화 기준(매월 15일경)이라 10일 잠정치(c05_customs_10d)보다 1~2주 지연 — C06-01 원자재 셀은 뉴스 피드가 리드하고 수출통계가 팔로우하는 이중 구조.",
+    "TrendForce 3Q26 NEV 판매(+7.6% YoY) 기사 실측 — C06-02(북미/유럽 EV 판매) 셀은 c03_trendforce에서 커버.",
+    "테슬라·글로벌 OEM 공시는 C09(DART)/SEC EDGAR(TSLA CIK0001318605)로 분산 처리."
+  ],
+  "fallback_site_id": "c05_customs_hs_monthly",
+  "spec_paths": ["1220000/Itemtrade/getItemtradeList", "news.google.com/rss/search"],
+  "spec_channels": ["rest_xml", "rss"]
+}
