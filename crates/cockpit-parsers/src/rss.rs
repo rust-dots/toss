@@ -5,6 +5,7 @@
 //! crate in the dependency list), which is enough for well-formed feeds
 //! and degrades to [`ParseError::Malformed`] on anything else.
 
+use crate::quality;
 use crate::{ParseError, ParsedSignal};
 
 /// Extracts the text content of the first `<tag>…</tag>` (optionally
@@ -24,6 +25,17 @@ fn element(xml: &str, tag: &str) -> Option<String> {
     let close = format!("</{tag}>");
     let end = rest.find(&close)?;
     Some(unescape_xml(rest[..end].trim()))
+}
+
+/// Crate-visible wrappers so sibling parsers (customs trade XML) reuse
+/// the same string-based XML extraction without a regex engine.
+pub(crate) fn xml_element(xml: &str, tag: &str) -> Option<String> {
+    element(xml, tag)
+}
+
+/// All block contents of `<tag>…</tag>` occurrences (crate-visible).
+pub(crate) fn xml_blocks<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
+    elements(xml, tag)
 }
 
 /// All block contents of `<tag>…</tag>` occurrences.
@@ -118,7 +130,7 @@ fn entries_to_signals(blocks: &[&str], kind: AtomOrRss) -> Result<Vec<ParsedSign
         let title = element(block, title_tag)
             .map(|t| clean_text(&t))
             .unwrap_or_default();
-        if title.is_empty() {
+        if title.is_empty() || quality::is_noise_headline(&title) {
             continue;
         }
         let description = element(block, desc_tag)
@@ -126,13 +138,15 @@ fn entries_to_signals(blocks: &[&str], kind: AtomOrRss) -> Result<Vec<ParsedSign
             .map(|d| clean_text(&d))
             .unwrap_or_default();
         let published = element(block, date_tag).unwrap_or_default();
-        // Wire-service keyword polarity keeps dedup scoring informative.
-        let polarity = rss_polarity(&title);
+        // Quality-layer polarity + ticker extraction over the headline
+        // and (when present) the summary text.
+        let polarity = quality::estimate_polarity(&format!("{title} {description}"));
+        let ticker_hints = quality::extract_ticker_hints(&title);
         out.push(ParsedSignal {
             title: title.clone(),
             url: link,
             published_at: rfc2822_to_iso(&published),
-            ticker_hints: Vec::new(),
+            ticker_hints,
             polarity_hint: polarity,
             summary: if description.is_empty() {
                 title.clone()
@@ -184,29 +198,106 @@ fn is_soft_error_xml(xml: &str) -> bool {
             && (head.contains("Error") || head.contains("error") || head.contains("Not Found"))
 }
 
-/// Keyword polarity for wire headlines (English + Korean).
-fn rss_polarity(title: &str) -> f64 {
-    let lower = title.to_lowercase();
-    if lower.contains("plunge")
-        || lower.contains("crash")
-        || lower.contains("bankrupt")
-        || title.contains("급락")
-        || title.contains("폭락")
-        || title.contains("부도")
-        || title.contains("유상증자")
-    {
-        return -0.8;
+/// Parses the USTR Drupal press-release list page when `c02_ustr_rss`
+/// serves HTML instead of the RSS XML (fail-soft per the route spec).
+///
+/// Items: `ul.listing > li` with `YYYY-MM-DD <br>` followed by
+/// `<a href="/about/policy-offices/press-office/press-releases/…">title</a>`
+/// (real capture: `rea-evidence/sumin_ustr.evidence.json`).
+pub fn parse_ustr_press_html(html: &str) -> Result<Vec<ParsedSignal>, ParseError> {
+    if html.contains("<title>Error") || html.contains("404 Not Found") {
+        return Err(ParseError::SoftErrorPage("ustr.gov".to_string()));
     }
-    if lower.contains("surge")
-        || lower.contains("record high")
-        || lower.contains("rally")
-        || title.contains("급등")
-        || title.contains("상한가")
-        || title.contains("수주")
-    {
-        return 0.7;
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(li_pos) = rest.find("<li") {
+        let li_start = &rest[li_pos..];
+        let li_end = match li_start.find("</li>") {
+            Some(e) => e,
+            None => break,
+        };
+        let block = &li_start[..li_end];
+        rest = &li_start[li_end + 5..];
+        // Date: `YYYY-MM-DD` at the head of the item text.
+        let date = {
+            let after_gt = block.find('>').map(|p| &block[p + 1..]).unwrap_or(block);
+            let head = after_gt.trim_start();
+            head.chars()
+                .take(10)
+                .collect::<String>()
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        };
+        // Press-release link + title.
+        let (href, title) = match block.find("href=\"") {
+            Some(h) => {
+                let after = &block[h + 6..];
+                let end = match after.find('"') {
+                    Some(e) => e,
+                    None => continue,
+                };
+                let href = after[..end].to_string();
+                // Anchor text: after the closing `>` of the anchor tag.
+                let after_href = &after[end + 1..];
+                let title = match after_href.find('>') {
+                    Some(gt) => after_href[gt + 1..]
+                        .find("</a>")
+                        .map(|e| strip_anchor_text(&after_href[gt + 1..gt + 1 + e]))
+                        .unwrap_or_default(),
+                    None => String::new(),
+                };
+                (href, title)
+            }
+            None => continue,
+        };
+        if !href.contains("/press-releases/") || title.is_empty() {
+            continue;
+        }
+        if quality::is_noise_headline(&title) {
+            continue;
+        }
+        let url = if href.starts_with("http") {
+            href.clone()
+        } else {
+            format!("https://ustr.gov{href}")
+        };
+        let published = if date.len() == 10 && date.as_bytes()[4] == b'-' {
+            date.clone()
+        } else {
+            String::new()
+        };
+        out.push(ParsedSignal {
+            title: title.clone(),
+            url,
+            published_at: published,
+            ticker_hints: quality::extract_ticker_hints(&title),
+            polarity_hint: quality::estimate_polarity(&title),
+            summary: title.clone(),
+            payload_json: serde_json::json!({
+                "slug": href,
+                "date_raw": date,
+            })
+            .to_string(),
+        });
     }
-    0.0
+    if out.is_empty() {
+        return Err(ParseError::Malformed(
+            "no ustr press releases in html".to_string(),
+        ));
+    }
+    Ok(out)
+}
+
+/// Collapses anchor text whitespace and unescapes the entities USTR uses.
+fn strip_anchor_text(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `Tue, 27 Nov 2026 09:00:00 +0900` -> `2026-11-27T09:00` (best effort).
@@ -259,7 +350,7 @@ mod tests {
         assert!(out[0].polarity_hint > 0.0);
         // CDATA + HTML stripped
         assert!(out[0].summary.contains("반도체 업황"));
-        assert_eq!(out[1].polarity_hint, -0.8);
+        assert_eq!(out[1].polarity_hint, -0.5);
     }
 
     #[test]
@@ -270,7 +361,53 @@ mod tests {
         assert_eq!(out[0].url, "https://www.trendforce.com/news/1.html");
         // Atom `updated` is already ISO-8601; passthrough keeps precision.
         assert_eq!(out[0].published_at, "2026-11-27T00:00:00Z");
+        assert_eq!(out[0].polarity_hint, 0.0);
+    }
+
+    #[test]
+    fn noise_headlines_are_filtered() {
+        let noisy = r#"<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>[포토] 반도체 공장 투어</title><link>https://x.com/1</link></item>
+<item><title>Subscribe now 최저가</title><link>https://x.com/2</link></item>
+<item><title>삼성전자 공급계약 체결</title><link>https://x.com/3</link></item>
+</channel></rss>"#;
+        let out = parse_rss(noisy).expect("ok");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].title, "삼성전자 공급계약 체결");
+        assert_eq!(out[0].ticker_hints, vec!["005930"]);
         assert!(out[0].polarity_hint > 0.0);
+    }
+
+    /// USTR Drupal press page shape from
+    /// `rea-evidence/sumin_ustr.evidence.json` (2026-11-27).
+    const USTR_HTML: &str = r#"<html><body>
+<ul class="listing">
+<li class="'first'"> 2026-11-25 <br><a href="/about/policy-offices/press-office/press-releases/2026/november/readout-first-meeting-agricultural-working-group"> Readout of First Meeting of the Agricultural Working Group </a></li>
+<li> 2026-11-25 <br><a href="/about/policy-offices/press-office/press-releases/2026/november/section-301-brazil"> USTR Invites Public Comment on Proposed Modifications of the Section 301 Action Regarding Brazil </a></li>
+<li> 2026-11-19 <br><a href="/policy-office/speech"> Ambassador Greer Champions America First Trade Policy </a></li>
+</ul>
+</body></html>"#;
+
+    #[test]
+    fn ustr_html_fallback_extracts_press_links() {
+        let out = parse_ustr_press_html(USTR_HTML).expect("ok");
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out[0].url,
+            "https://ustr.gov/about/policy-offices/press-office/press-releases/2026/november/readout-first-meeting-agricultural-working-group"
+        );
+        assert_eq!(out[0].published_at, "2026-11-25");
+        assert!(out[0].title.starts_with("Readout of First Meeting"));
+        assert_eq!(out[1].published_at, "2026-11-25");
+    }
+
+    #[test]
+    fn ustr_html_fallback_rejects_empty_page() {
+        let err = parse_ustr_press_html("<html><body>none</body></html>").unwrap_err();
+        assert!(matches!(err, ParseError::Malformed(_)));
+        let err2 =
+            parse_ustr_press_html("<html><title>Error - 404 Not Found</title></html>").unwrap_err();
+        assert!(matches!(err2, ParseError::SoftErrorPage(_)));
     }
 
     #[test]
