@@ -1,0 +1,46 @@
+{
+  "site_id": "c02_whitehouse_rss",
+  "category": "C02",
+  "domain": "www.whitehouse.gov",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.whitehouse.gov/news/feed/",
+  "headers": {
+    "User-Agent": "radial-cockpit/0.1 (geo heatmap collector)"
+  },
+  "poll_sec": 300,
+  "trust_weight": 0.85,
+  "auth_env": [],
+  "extractors": {
+    "item_path": "rss.channel.item",
+    "fields": {
+      "title": "title",
+      "link": "link",
+      "published": "pubDate",
+      "content": "content:encoded"
+    },
+    "category_tag": "category"
+  },
+  "default_cells": [
+    "C02-03",
+    "C02-04",
+    "C02-10"
+  ],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": null,
+  "limitations": [
+    "백악관 공식 뉴스 RSS(WordPress). 행정명령·관세 관련 발표의 1차 공식 원천.",
+    "실측(2026-11-27): 200 OK 144ms, item 12개 확인.",
+    "과거 행정부 RSS가 정권 교체 때 경로가 바뀐 전례(구 정부 아카이브 404) - 헬스 체크 필수."
+  ],
+  "fallback_site_id": "c02_ustr_rss",
+  "spec_paths": [
+    "connectors/c02_ustr_rss.spec.json"
+  ],
+  "spec_channels": [
+    "news"
+  ]
+}

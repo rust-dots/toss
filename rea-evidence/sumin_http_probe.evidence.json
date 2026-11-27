@@ -1,0 +1,440 @@
+{
+  "evidence_type": "http_probe_batch",
+  "captured_at_kst": "2026-11-27T21:00+09:00 (probe run 1) / 21:05+09:00 (probe run 2)",
+  "captured_by": "sumin worker (C01/C02)",
+  "method": "Node v22.23.5 native fetch, Chrome 158 Windows UA, redirect follow, 12-25s timeouts, 300-500ms inter-request gap",
+  "runs": {
+    "run1_full_matrix": [
+      {
+        "id": "fred_csv",
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10",
+        "content_type": "application/csv",
+        "ms": 97,
+        "html": false,
+        "title": null,
+        "sample": "observation_date,DGS10 1962-01-02,4.06 1962-01-03,4.03 1962-01-04,3.99 1962-01-05,4.02 1962-01-08,4.03 1962-01-09,4.05 1962-01-10,4.07 1962-01-11,4.08 1962-01-12,4.08 1962-01-15,4.10 1962-01-16,4.13 1"
+      },
+      {
+        "id": "fred_csv_multi",
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2,DGS10",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2,DGS10",
+        "content_type": "application/csv",
+        "ms": 21,
+        "html": false,
+        "title": null,
+        "sample": "observation_date,DGS2,DGS10 1962-01-02,,4.06 1962-01-03,,4.03 1962-01-04,,3.99 1962-01-05,,4.02 1962-01-08,,4.03 1962-01-09,,4.05 1962-01-10,,4.07 1962-01-11,,4.08 1962-01-12,,4.08 1962-01-15,,4.10 19"
+      },
+      {
+        "id": "fred_api",
+        "url": "https://api.stlouisfed.org/fred/series/observations?series_id=DGS10&api_key=demo&file_type=json&sort_order=desc&limit=1",
+        "kind": "text",
+        "status": 400,
+        "final_url": "https://api.stlouisfed.org/fred/series/observations?series_id=DGS10&api_key=demo&file_type=json&sort_order=desc&limit=1",
+        "content_type": "application/json; charset=UTF-8",
+        "ms": 268,
+        "json_ok": true,
+        "sample": "{\"error_code\":400,\"error_message\":\"Bad Request.  The value for variable api_key is not a 32 character alpha-numeric lower-case string.  Read https://fred.stlouisfed.org/docs/api/api_key.html for more information.\"}"
+      },
+      {
+        "id": "bok_ecos",
+        "url": "https://ecos.bok.or.kr/api/StatisticSearch/TESTKEY/json/kr/1/1/722Y001/M/202501/202510/0101000",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://ecos.bok.or.kr/api/StatisticSearch/TESTKEY/json/kr/1/1/722Y001/M/202501/202510/0101000",
+        "content_type": "application/json; charset=UTF-8",
+        "ms": 196,
+        "json_ok": true,
+        "sample": "{\"RESULT\":{\"CODE\":\"INFO-100\",\"MESSAGE\":\"인증키가 유효하지 않습니다. 인증키를 확인하십시오! 인증키가 없는 경우 인증키를 신청하십시오!\"}}"
+      },
+      {
+        "id": "exim_fx",
+        "url": "https://www.koreaexim.go.kr/site/program/financial/exchangeJSON?auth=TESTKEY&data=AP01",
+        "kind": "text",
+        "ms": 31,
+        "error": "Error: read ECONNRESET"
+      },
+      {
+        "id": "yahoo_quote",
+        "url": "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?range=1d&interval=1d",
+        "kind": "json",
+        "status": 200,
+        "final_url": "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?range=1d&interval=1d",
+        "content_type": "application/json;charset=utf-8",
+        "ms": 294,
+        "json_ok": true,
+        "sample": "{\"chart\":{\"result\":[{\"meta\":{\"currency\":\"USD\",\"symbol\":\"^GSPC\",\"exchangeName\":\"SNP\",\"fullExchangeName\":\"SNP\",\"instrumentType\":\"INDEX\",\"firstTradeDate\":-1325583000,\"regularMarketTime\":1795642326,\"hasPrePostMarketData\":false,\"gmtoffset\":-18000,\"timezone\":\"EST\",\"exchangeTimezoneName\":\"America/New_York\""
+      },
+      {
+        "id": "yahoo_krwx",
+        "url": "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X?range=5d&interval=1d",
+        "kind": "json",
+        "status": 200,
+        "final_url": "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X?range=5d&interval=1d",
+        "content_type": "application/json;charset=utf-8",
+        "ms": 154,
+        "json_ok": true,
+        "sample": "{\"chart\":{\"result\":[{\"meta\":{\"currency\":\"KRW\",\"symbol\":\"KRW=X\",\"exchangeName\":\"CCY\",\"fullExchangeName\":\"CCY\",\"instrumentType\":\"CURRENCY\",\"firstTradeDate\":1070236800,\"regularMarketTime\":1795780893,\"hasPrePostMarketData\":false,\"gmtoffset\":0,\"timezone\":\"GMT\",\"exchangeTimezoneName\":\"Europe/London\",\"regu"
+      },
+      {
+        "id": "investing_rss",
+        "url": "https://kr.investing.com/rss/news.rss",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://kr.investing.com/rss/news.rss",
+        "content_type": "application/rss+xml",
+        "ms": 129,
+        "xml_ok": true,
+        "item_count_guess": 10,
+        "sample": "<item> <enclosure url=\"https://content-media.investing.com/news/moved_LYNXMPEM450ND_1200_L.jpg\" length=\"178658\" type=\"image/jpeg\"/> <title>InvestingPro가 포착한 모베이스전자 60% 상승 여력</title> <pubDate>2026-11-27 11:51:05</pubDate> <author>Investing.com</author> <link>https://kr.investing.c"
+      },
+      {
+        "id": "upbit_rest",
+        "url": "https://api.upbit.com/v1/ticker?markets=KRW-BTC",
+        "kind": "json",
+        "status": 200,
+        "final_url": "https://api.upbit.com/v1/ticker?markets=KRW-BTC",
+        "content_type": "application/json;charset=UTF-8",
+        "ms": 61,
+        "json_ok": true,
+        "sample": "{\"market\":\"KRW-BTC\",\"trade_date\":\"20261127\",\"trade_time\":\"120135\",\"trade_date_kst\":\"20261127\",\"trade_time_kst\":\"210135\",\"trade_timestamp\":1795780895925,\"opening_price\":82225000,\"high_price\":84200000,\"low_price\":82054000,\"trade_price\":83287000,\"prev_closing_price\":82226000,\"change\":\"RISE\",\"change_pri"
+      },
+      {
+        "id": "binance_rest",
+        "url": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
+        "kind": "json",
+        "status": 200,
+        "final_url": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
+        "content_type": "application/json;charset=UTF-8",
+        "ms": 82,
+        "json_ok": true,
+        "sample": "{\"symbol\":\"BTCUSDT\",\"price\":\"61591.26000000\"}"
+      },
+      {
+        "id": "gdelt_bulk_lastupdate",
+        "url": "http://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+        "content_type": "text/plain",
+        "ms": 263,
+        "html": false,
+        "title": null,
+        "sample": "42203 86dfbc474a1cc5b08c2cf8dbb00eb716 http://data.gdeltproject.org/gdeltv2/20261127120000.export.CSV.zip 58673 562103f49b11b73002c41ad5ac7367aa http://data.gdeltproject.org/gdeltv2/20261127120000.men"
+      },
+      {
+        "id": "gdelt_doc_api",
+        "url": "https://api.gdeltproject.org/api/v2/doc/doc?query=tariff&mode=artlist&maxrecords=5&format=json",
+        "kind": "json",
+        "ms": 10537,
+        "error": "ConnectTimeoutError: Connect Timeout Error (attempted address: api.gdeltproject.org:443, timeout: 10000ms)"
+      },
+      {
+        "id": "bbc_world_rss",
+        "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+        "content_type": "text/xml; charset=utf-8",
+        "ms": 175,
+        "xml_ok": true,
+        "item_count_guess": 35,
+        "sample": "<item> <title><![CDATA[Zelensky criticises 'strange' Trump-Putin friendship in BBC interview]]></title> <description><![CDATA[Ukraine's president voices frustration with US and says it is not pushing Russia hard enough in peace talks to end the war.]]></description> <link>https:/"
+      },
+      {
+        "id": "aljazeera_rss",
+        "url": "https://www.aljazeera.com/xml/rss/all.xml",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://www.aljazeera.com/xml/rss/all.xml",
+        "content_type": "application/rss+xml; charset=UTF-8",
+        "ms": 158,
+        "xml_ok": true,
+        "item_count_guess": 25,
+        "sample": "<item> <link>https://www.aljazeera.com/features/2026/11/27/old-wounds-reopen-as-kyrgyzstans-osh-embraces-a-new-urban-project?traffic_source=rss</link> <title>Old wounds reopen as Kyrgyzstan’s Osh embraces a new urban project</title> <description><![CDATA[Redevelopment reshapes th"
+      },
+      {
+        "id": "whitehouse_feed",
+        "url": "https://www.whitehouse.gov/news/feed/",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://www.whitehouse.gov/news/feed/",
+        "content_type": "application/rss+xml; charset=UTF-8",
+        "ms": 144,
+        "xml_ok": true,
+        "item_count_guess": 12,
+        "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:wfw=\"http://wellformedweb.org/CommentAPI/\" xmlns:dc=\"http://purl.org/dc/elements"
+      },
+      {
+        "id": "google_news_geo",
+        "url": "https://news.google.com/rss/search?hl=ko&gl=KR&ceid=KR:ko&q=%EA%B4%80%EC%84%B8",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://news.google.com/rss/search?hl=ko&gl=KR&ceid=KR:ko&q=%EA%B4%80%EC%84%B8",
+        "content_type": "application/xml; charset=utf-8",
+        "ms": 570,
+        "xml_ok": true,
+        "item_count_guess": 92,
+        "sample": "<item><title>[시사 경제용어 따라잡기]관세할당제도란? - 생글생글</title><link>https://news.google.com/rss/articles/CBMiW0FVX3lxTE82a3pSbGxJRW1aWndPd2h1cFNSS1BsLTF2T0htaFQyNmVOYXgwVVk1UDU1cF94YkdWVHhhbzhHVmkySFJZNGtzb3NLbzFXVURQSVM0VEFzNWNUNHc?oc=5</link><guid isPermaLink=\"false\">CBMiW0FVX3lxTE82a3pSbG"
+      },
+      {
+        "id": "google_news_ustr",
+        "url": "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=USTR+tariff",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=USTR+tariff",
+        "content_type": "application/xml; charset=utf-8",
+        "ms": 520,
+        "xml_ok": true,
+        "item_count_guess": 99,
+        "sample": "<item><title>US threatens double-digit tariffs on EU, China, 12 others after investigation - Politico</title><link>https://news.google.com/rss/articles/CBMitwFBVV95cUxNQ2J0SV9QNWhqNGwzNWFQeHpaY3BKQ0JUMFdPY2daVHdPV29HNUR2V1g0STd2U0FDZnF6YUdJR2NHS09KNUtlSERJME9qU3AzMU80Sy1wUVB2UzRW"
+      },
+      {
+        "id": "reuters_rss",
+        "url": "https://www.reuters.com/rssFeed/worldNews",
+        "kind": "text",
+        "status": 401,
+        "final_url": "https://www.reuters.com/rssFeed/worldNews",
+        "content_type": "text/html;charset=utf-8",
+        "ms": 70,
+        "html": true,
+        "title": "reuters.com",
+        "sample": "<html lang=\"ko\"><head><title>reuters.com</title><style>#cmsg{animation: A 1.5s;}@keyframes A{0%{opacity:0;}99%{opacity:0;}100%{opacity:1;}}</style></head><body style=\"margin:0\"><p id=\"cmsg\">Please ena"
+      },
+      {
+        "id": "ap_rss",
+        "url": "https://apnews.com/index.rss",
+        "kind": "text",
+        "status": 403,
+        "final_url": "https://apnews.com/index.rss",
+        "content_type": "text/html; charset=UTF-8",
+        "ms": 42,
+        "html": true,
+        "title": "Just a moment...",
+        "sample": "<!DOCTYPE html><html lang=\"en-US\"><head><title>Just a moment...</title><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"><meta http-equiv=\"X-UA-Compatible\" content=\"IE=Edge\"><meta nam"
+      },
+      {
+        "id": "korea_kr_rss_index",
+        "url": "https://www.korea.kr/rss/rssIndex.do",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://www.korea.kr/rss/rssIndex.do",
+        "content_type": "text/html;charset=UTF-8",
+        "ms": 109,
+        "html": true,
+        "title": "정책브리핑 - Error",
+        "error_page": true,
+        "sample": "<!DOCTYPE html> <html lang=\"ko\"> <head> <title>정책브리핑 - Error</title> <meta charset=\"UTF-8\"> <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"> <meta name=\"keywords\" content=\"대한민국 정책브리핑,KOREA.KR,정책브"
+      },
+      {
+        "id": "korea_kr_press_list",
+        "url": "https://www.korea.kr/briefing/pressReleaseList.do",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://www.korea.kr/briefing/pressReleaseList.do",
+        "content_type": "text/html;charset=UTF-8",
+        "ms": 92,
+        "html": true,
+        "title": "보도자료 | 브리핑룸 | 대한민국 정책브리핑",
+        "sample": "<!DOCTYPE html> <html lang=\"ko\"> <head> <title>보도자료 | 브리핑룸 | 대한민국 정책브리핑</title> <meta charset=\"UTF-8\"> <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"> <meta name=\"keywords\" content=\"대한민국 정책브리핑,K"
+      },
+      {
+        "id": "korea_kr_rss_press",
+        "url": "https://www.korea.kr/rss/pressRelease.do",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://www.korea.kr/rss/pressRelease.do",
+        "content_type": "text/html;charset=UTF-8",
+        "ms": 39,
+        "html": true,
+        "title": "정책브리핑 - Error",
+        "error_page": true,
+        "sample": "<!DOCTYPE html> <html lang=\"ko\"> <head> <title>정책브리핑 - Error</title> <meta charset=\"UTF-8\"> <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"> <meta name=\"keywords\" content=\"대한민국 정책브리핑,KOREA.KR,정책브"
+      },
+      {
+        "id": "mofa_press_list",
+        "url": "https://www.mofa.go.kr/www/brd/m_4080/list.do",
+        "kind": "text",
+        "ms": 1758,
+        "error": "Error: redirect count exceeded"
+      },
+      {
+        "id": "mofa_rss",
+        "url": "https://www.mofa.go.kr/rss/pressrelease.do",
+        "kind": "text",
+        "ms": 1876,
+        "error": "Error: redirect count exceeded"
+      },
+      {
+        "id": "mofe_press_list",
+        "url": "https://www.mofe.go.kr/kr/notice/notice/list.do",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://www.mofe.go.kr/kr/notice/notice/list.do",
+        "content_type": "text/html;charset=utf-8",
+        "ms": 83,
+        "html": true,
+        "title": "Error",
+        "error_page": true,
+        "sample": " <!doctype html> <html lang=\"ko\"> <head> <meta charset=\"utf-8\" /> <meta name = \"format-detection\" content=\"telephone=no\" /> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximu"
+      },
+      {
+        "id": "mnd_press_list",
+        "url": "https://www.mnd.go.kr/notice/mndNews/newsList.jsp",
+        "kind": "text",
+        "status": 404,
+        "final_url": "https://www.mnd.go.kr/notice/mndNews/newsList.jsp",
+        "content_type": "text/html;charset=UTF-8",
+        "ms": 126,
+        "html": true,
+        "title": "페이지 없음(404)",
+        "sample": " <html lang=\"kor\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <title>페이지 없음(404)</title> <link rel=\"stylesheet\" href=\"/Web-home/_UI/css/messag"
+      },
+      {
+        "id": "dapa_press_list",
+        "url": "https://www.dapa.go.kr/portal/board/view.do?menuNo=980020",
+        "kind": "text",
+        "status": 404,
+        "final_url": "https://www.dapa.go.kr/portal/board/view.do?menuNo=980020",
+        "content_type": "text/html; charset=utf-8",
+        "ms": 98,
+        "html": true,
+        "title": "페이지를 찾을 수 없습니다.",
+        "sample": " <!DOCTYPE html> <html lang=\"ko\"> <head> <meta charset=\"utf-8\" /> <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, minimum-scal"
+      },
+      {
+        "id": "ustr_press",
+        "url": "https://ustr.gov/about-us/policy-offices/press-office/press-releases",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://ustr.gov/about-us/policy-offices/press-office/press-releases",
+        "content_type": "text/html; charset=UTF-8",
+        "ms": 396,
+        "html": true,
+        "title": "Press Releases | United States Trade Representative",
+        "sample": "<!DOCTYPE html> <html lang=\"en\" dir=\"ltr\" prefix=\"content: http://purl.org/rss/1.0/modules/content/ dc: http://purl.org/dc/terms/ foaf: http://xmlns.com/foaf/0.1/ og: http://ogp.me/ns# rdfs: http://ww"
+      },
+      {
+        "id": "ustr_rss",
+        "url": "https://ustr.gov/rss.xml",
+        "kind": "text",
+        "status": 200,
+        "final_url": "https://ustr.gov/rss.xml",
+        "content_type": "application/rss+xml; charset=utf-8",
+        "ms": 145,
+        "xml_ok": true,
+        "item_count_guess": 10,
+        "sample": "<item> <title>Weekly Trade Focus: APEC</title> <link>https://ustr.gov/about-us/policy-offices/press-office/blog/weekly-trade-focus-apec</link> <description>&lt;span id=\"pageTitle\" class=\"field field--name-title field--type-string field--label-hidden\"&gt;Weekly Trade Focus: APEC&l"
+      },
+      {
+        "id": "commerce_gov_press",
+        "url": "https://www.commerce.gov/news/press-releases",
+        "kind": "text",
+        "status": 403,
+        "final_url": "https://www.commerce.gov/news/press-releases",
+        "content_type": "text/html; charset=UTF-8",
+        "ms": 465,
+        "html": true,
+        "title": "Just a moment...",
+        "sample": "<!DOCTYPE html><html lang=\"en-US\"><head><title>Just a moment...</title><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"><meta http-equiv=\"X-UA-Compatible\" content=\"IE=Edge\"><meta nam"
+      },
+      {
+        "id": "commerce_rss",
+        "url": "https://www.commerce.gov/rss/press-releases.xml",
+        "kind": "text",
+        "status": 403,
+        "final_url": "https://www.commerce.gov/rss/press-releases.xml",
+        "content_type": "text/html; charset=UTF-8",
+        "ms": 430,
+        "html": true,
+        "title": "Just a moment...",
+        "sample": "<!DOCTYPE html><html lang=\"en-US\"><head><title>Just a moment...</title><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"><meta http-equiv=\"X-UA-Compatible\" content=\"IE=Edge\"><meta nam"
+      },
+      {
+        "id": "mofa_go_kr_eng",
+        "url": "https://www.mofa.go.kr/eng/brd/m_4080/list.do",
+        "kind": "text",
+        "ms": 1833,
+        "error": "Error: redirect count exceeded"
+      }
+    ],
+    "run2_followup": [
+      {
+        "id": "exim_oapi_testkey",
+        "status": 200,
+        "ms": 112,
+        "bytes": 174,
+        "content_type": "application/json;charset=UTF-8",
+        "final_url": "https://oapi.koreaexim.go.kr/site/program/financial/exchangeJSON?auth=TESTKEY&data=AP01",
+        "head": "[{\"result\":3,\"cur_unit\":null,\"ttb\":null,\"tts\":null,\"deal_bas_r\":null,\"bkpr\":null,\"yy_efee_r\":null,\"ten_dd_efee_r\":null,\"kftc_bkpr\":null,\"kftc_deal_bas_r\":null,\"cur_nm\":null}]"
+      },
+      {
+        "id": "fred_csv_multi7",
+        "status": 200,
+        "ms": 1304,
+        "bytes": 99841,
+        "content_type": "application/zip",
+        "final_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10,DGS2,FEDFUNDS,CPIAUCSL,PCEPI,PAYEMS,BAMLH0A0HYM2",
+        "head": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000�`{]D�$�k\u0002\u0000\u0000)\u0007\u0000\u0000 \u0000\u0000\u0000README.txt�T�n�0\u0010��+F�+�I�mw��\u0010B(H�e\u001br��&\u0013�cgm�j�~'P\u0010�Э�R瀈=~���]�c���\u0011�hV���ޠ~d�+i�1標�;�\u0016\u0011�LIU� F̲\u001e\u001co\u000f�|\u0000U@b�0S 7Όˇ\u0001���fpqQh��Ɗn���J�� ��eFI+�Y˒\u001bȩ(T��{�Lխ���R\u0002,\u00042���@ V�-\u0011��+ӑI \u000e�7\u0018\\\b\\3��qmw�-�\u001fg�\u0005B��Q�\u0001\u0004^p���\u001b\\����\u0004VA�,�\u000f��:/\u0010\u0000>��/\u001cgt��\u001e�b��\u0003ZXq\u00149( i?�Ò4�F��`�hn9\u001a`\u0016|�]"
+      },
+      {
+        "id": "yahoo_multi_chart",
+        "status": 200,
+        "ms": 438,
+        "bytes": 1296,
+        "content_type": "application/json;charset=utf-8",
+        "final_url": "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?range=1d&interval=1d",
+        "head": "{\"chart\":{\"result\":[{\"meta\":{\"currency\":\"USD\",\"symbol\":\"^GSPC\",\"exchangeName\":\"SNP\",\"fullExchangeName\":\"SNP\",\"instrumentType\":\"INDEX\",\"firstTradeDate\":-1325583000,\"regularMarketTime\":1795642326,\"hasPrePostMarketData\":false,\"gmtoffset\":-18000,\"timezone\":\"EST\",\"exchangeTimezoneName\":\"America/New_York\""
+      },
+      {
+        "id": "upbit_ws_probe_rest",
+        "status": 200,
+        "ms": 47,
+        "bytes": 1651,
+        "content_type": "application/json;charset=UTF-8",
+        "final_url": "https://api.upbit.com/v1/ticker?markets=KRW-BTC,KRW-ETH",
+        "head": "[{\"market\":\"KRW-BTC\",\"trade_date\":\"20261127\",\"trade_time\":\"120449\",\"trade_date_kst\":\"20261127\",\"trade_time_kst\":\"210449\",\"trade_timestamp\":1795781089731,\"opening_price\":82225000.00000000,\"high_price\":84200000.00000000,\"low_price\":82054000.00000000,\"trade_price\":83353000.00000000,\"prev_closing_price\""
+      },
+      {
+        "id": "binance_ws_probe_rest",
+        "status": 200,
+        "ms": 77,
+        "bytes": 45,
+        "content_type": "application/json;charset=UTF-8",
+        "final_url": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
+        "head": "{\"symbol\":\"BTCUSDT\",\"price\":\"61680.23000000\"}"
+      },
+      {
+        "id": "gdelt_bulk_zip_head",
+        "status": 200,
+        "ms": 238,
+        "bytes": 319,
+        "content_type": "text/plain",
+        "final_url": "https://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+        "head": "42203 86dfbc474a1cc5b08c2cf8dbb00eb716 http://data.gdeltproject.org/gdeltv2/20261127120000.export.CSV.zip 58673 562103f49b11b73002c41ad5ac7367aa http://data.gdeltproject.org/gdeltv2/20261127120000.mentions.CSV.zip 3882274 d97ed2fa97f088705c4055c7133903ef http://data.gdeltproject.org/gdeltv2/20261127"
+      },
+      {
+        "id": "gdelt_export_zip_download",
+        "url": "http://data.gdeltproject.org/gdeltv2/20261127120000.export.CSV.zip",
+        "status": 200,
+        "ms": 204,
+        "bytes": 42203,
+        "zip_magic": "PK"
+      },
+      {
+        "id": "gdelt_doc_api_retry",
+        "status": 429,
+        "ms": 12192,
+        "bytes": 444,
+        "content_type": null,
+        "final_url": "https://api.gdeltproject.org/api/v2/doc/doc?query=tariff&mode=artlist&maxrecords=5&format=json",
+        "head": "Please limit requests to one every 5 seconds or contact kalev.leetaru5@gmail.com for larger queries. All high-traffic users should switch to our ngrams dataset: https://blog.gdeltproject.org/using-the-new-web-ngrams-dataset-to-find-relevant-coverage/. For trend analysis, please see our daily newslet"
+      }
+    ]
+  },
+  "note": "정확한 시각은 REA 캡처(sumin_korea_gov/sumin_ustr)와 동일 세션. 각 항목의 status/ms/bytes/sample은 실측값."
+}

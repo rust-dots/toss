@@ -1,0 +1,57 @@
+{
+  "site_id": "c02_gdelt_v2_bulk",
+  "category": "C02",
+  "domain": "data.gdeltproject.org",
+  "protocol": "csv",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "http://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+  "headers": {
+    "User-Agent": "radial-cockpit/0.1 (geo heatmap collector)"
+  },
+  "poll_sec": 900,
+  "trust_weight": 0.7,
+  "auth_env": [],
+  "extractors": {
+    "format": "lastupdate_txt",
+    "lines": {
+      "export": "export.CSV.zip",
+      "mentions": "mentions.CSV.zip",
+      "gkg": "gkg.csv.zip"
+    },
+    "line_fields": {
+      "bytes": "[0]",
+      "sha256": "[1]",
+      "url": "[2]"
+    },
+    "file_cadence_min": 15,
+    "zip_member": "export.CSV",
+    "export_cols_hint": "GDELT2 event table: GLOBALEVENTID, SQLDATE, ActionGeo_Name, AvgTone, GoldsteinScale 등 61열"
+  },
+  "default_cells": [
+    "C02-01",
+    "C02-02",
+    "C02-03",
+    "C02-05",
+    "C02-09"
+  ],
+  "token_bucket_per_min": 1,
+  "rea_evidence_ref": null,
+  "probe_override_url": "http://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+  "limitations": [
+    "GDELT 2.0 15분 벌크. lastupdate.txt는 '크기 sha256 URL' 3줄 텍스트 - export.CSV.zip을 내려받아 압축 해제 후 사용.",
+    "실측(2026-11-27): lastupdate.txt 200 OK 238~263ms, export zip 다운로드 200 OK 42,203B, ZIP 시그니처 PK 확인 - 벌크 체인 전 구간 정상.",
+    "Doc API(api.gdeltproject.org/api/v2/doc/doc)는 실측에서 12.2초 경과 후 HTTP 429 'one every 5 seconds' - 폴링 원천으로 부적합, 벌크 루트가 최단.",
+    "파일이 15분 단위로 생성되므로 poll_sec 900 이하로 당길 필요 없음. 이전 15분 파일은 순차 삭제됨(지연 수집 시 즉시 저장 필요)."
+  ],
+  "fallback_site_id": "c02_google_news_geo_rss",
+  "spec_paths": [
+    "connectors/c02_google_news_geo_rss.spec.json"
+  ],
+  "spec_channels": [
+    "export.CSV",
+    "mentions.CSV",
+    "gkg"
+  ]
+}

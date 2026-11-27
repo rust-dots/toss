@@ -1,0 +1,61 @@
+{
+  "site_id": "c01_fred_api",
+  "category": "C01",
+  "domain": "api.stlouisfed.org",
+  "protocol": "rest_json",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_WITH_FREE_KEY",
+  "method": "GET",
+  "url": "https://api.stlouisfed.org/fred/series/observations?series_id=DGS10&api_key={FRED_API_KEY}&file_type=json&sort_order=desc&limit=5",
+  "headers": {
+    "User-Agent": "radial-cockpit/0.1 (macro heatmap collector)"
+  },
+  "poll_sec": 1800,
+  "trust_weight": 0.95,
+  "auth_env": [
+    "FRED_API_KEY"
+  ],
+  "extractors": {
+    "root": "observations",
+    "fields": {
+      "date": "date",
+      "value": "value"
+    },
+    "series_id_param": "series_id",
+    "channels": [
+      "DGS10",
+      "DGS2",
+      "FEDFUNDS",
+      "CPIAUCSL",
+      "PCEPI",
+      "PAYEMS",
+      "BAMLH0A0HYM2"
+    ]
+  },
+  "default_cells": [
+    "C01-01",
+    "C01-02",
+    "C01-04",
+    "C01-08"
+  ],
+  "token_bucket_per_min": 6,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://api.stlouisfed.org/fred/series/observations?series_id=DGS10&api_key=demo&file_type=json&sort_order=desc&limit=1",
+  "limitations": [
+    "무료 키 필요(https://fred.stlouisfed.org/docs/api/api_key.html). 키 없이 호출 시 400 error_code=400 'api_key is not a 32 character...' 확인(2026-11-27 실측) - 엔드포인트 생존 확인.",
+    "일 5,000회 호출 제한(공식 문서 기준). poll_sec 1800이면 7계열 폴링에 충분."
+  ],
+  "fallback_site_id": "c01_fred_csv",
+  "spec_paths": [
+    "connectors/c01_fred_csv.spec.json"
+  ],
+  "spec_channels": [
+    "DGS10",
+    "DGS2",
+    "FEDFUNDS",
+    "CPIAUCSL",
+    "PCEPI",
+    "PAYEMS",
+    "BAMLH0A0HYM2"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "site_id": "c02_korea_gov_press",
+  "category": "C02",
+  "domain": "www.korea.kr",
+  "protocol": "html_xhr",
+  "route_tier": "T2_REA_PUBLIC_XHR",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.korea.kr/briefing/pressReleaseList.do",
+  "headers": {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0 Safari/537.36"
+  },
+  "poll_sec": 1800,
+  "trust_weight": 0.9,
+  "auth_env": [],
+  "extractors": {
+    "note": "서버 렌더링 HTML 목록 - 정확한 CSS 셀렉터는 첫 운용 런에서 DOM 대조 후 확정",
+    "list_selector": "div.newsList ul li, ul.listType li",
+    "fields": {
+      "title": "strong/a",
+      "link": "a@href",
+      "department": "span.dept",
+      "published": "span.date"
+    },
+    "attach_pattern": "newsWeb/resources/attaches/{YYYY.MM}/{hash}.jpg"
+  },
+  "default_cells": [
+    "C02-05",
+    "C02-06"
+  ],
+  "token_bucket_per_min": 1,
+  "rea_evidence_ref": "rea-evidence/sumin_korea_gov.evidence.json",
+  "probe_override_url": "https://www.korea.kr/briefing/pressReleaseList.do",
+  "limitations": [
+    "정책브리핑(korea.kr) RSS는 사망: 실측(2026-11-27) /rss/rssIndex.do, /rss/pressRelease.do 모두 HTTP 200이면서 본문은 '정책브리핑 - Error' 페이지(기존 evidence와 동일). 유일한 살아있는 루트는 HTML 목록 페이지.",
+    "REA 실측(sumin_korea_gov.evidence.json): pressReleaseList.do document 200, 당일(2026.11.27) 첨부 이미지 다수 로드 확인 - 페이지 생존 및 갱신 중 확인.",
+    "부처 개별 사이트는 대부분 수집 불가: 외교부 mofa.go.kr 리다이렉트 무한 루프(Node fetch), 기재부 mofe.go.kr 'Error' 페이지, 국방부·방위사업청 404 - 해당 부처 소식은 c02_naver_news_gov(네이버 뉴스 API) 폴백.",
+    "HTML 스크레이핑이라 구조 변경 리스크 있음 - 셀렉터 검증 헬스체크를 폴링마다 수행할 것."
+  ],
+  "fallback_site_id": "c02_naver_news_gov",
+  "spec_paths": [
+    "connectors/c02_naver_news_gov.spec.json"
+  ],
+  "spec_channels": [
+    "pressReleaseList"
+  ]
+}
