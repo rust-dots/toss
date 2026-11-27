@@ -6,6 +6,26 @@
 
 ---
 
+## 0. 최상위 원칙: 자동매매·앱 내 주문 일체 제외 — 추천 종목 제시까지만 (100% 읽기 전용)
+
+> **소유자 확정 원칙(2026-11-27)**: 자동매매 및 앱 내 주문 실행은 일체 하지 않는다.
+> 실제 주문은 사용자가 직접 수행하며, **앱이 하는 것은 추천 종목 제시까지만이다.**
+
+이 원칙은 `verify_routes.mjs`의 **Zero Order Surface 검사**로 하네스 레벨에서 강제된다:
+
+| 검사 대상 | 금지 | 판정 |
+| :--- | :--- | :--- |
+| `c10_toss_openapi_rest.spec.json` | `spec_paths`/`url`에 `/orders`, `/conditional-orders`, `/modify`, `/cancel` 주문 실행·정정·취소 경로 포함 | **즉시 exit 1** |
+| `c10_toss_openapi_ws.spec.json` | `realtime-trade`, `realtime-orderbook` 외 채널(주문 이벤트 채널 `realtime-order`, `realtime-conditional-order` 등) 선언 | **즉시 exit 1** |
+| POST + 주문성 URL 조합 | 주문을 전송하는 형태의 커넥터 | **즉시 exit 1** |
+
+공식 스펙에는 주문 경로가 존재한다(`/api/v1/orders` POST, `/api/v1/orders/{orderId}/modify` POST,
+`/api/v1/orders/{orderId}/cancel` POST, `/api/v1/conditional-orders` 계열). 커넥터는 이 중 **시세·호가
+조회(GET) 전용 경로만** 선언해야 하며, 주문 계열 경로가 `spec_paths`에 하나라도 들어오면 하네스가
+회귀로 잡아낸다. WS도 마찬가지로 시세(`realtime-trade`)·호가(`realtime-orderbook`) 관측 채널만 허용한다.
+
+---
+
 ## 1. REA Evidence 감사 결과 (`audit_rea_evidence.mjs`)
 
 ### 1.1 이전 요약기(`summarize_rea_evidence.mjs`)의 한계와 해결
@@ -105,11 +125,15 @@ method=searchTodayDisclosureSub&currentPageSize=15&pageIndex=1
 - enum(protocol/route_tier/feasibility/method), `category`=`C01~C10`, `default_cells`=`C01-01~C10-10` 패턴, `trust_weight`∈[0,1], `poll_sec`≥0, `token_bucket_per_min`≥0 위반 시 **exit 1**.
 - 통합 담당자는 커넥터를 추가할 때마다 `node scripts/verify_routes.mjs --skip-live`로 즉시 검증할 것.
 
-### 3.2 토스 공식 스펙 100% 대조 (verify_routes.mjs [2])
+### 3.2 토스 공식 스펙 100% 대조 + Zero Order Surface (verify_routes.mjs [2])
 
 - `c10_toss_openapi_rest.spec.json`의 `spec_paths`는 `specs/tossinvest/openapi.json`의 `paths`(현재 40개)에 **1건이라도 없으면 exit 1**.
 - `c10_toss_openapi_ws.spec.json`의 `spec_channels`는 `specs/tossinvest/asyncapi.json`의 `channels`(현재 5개)와 동일 기준 대조.
-- 의미: 토스 스펙이 갱신되어 경로가 사라지면, QA 하네스가 **자동으로 회귀를 잡아낸다.**
+- **Zero Order Surface 검사(§0 원칙 강제)**가 같은 단계에서 함께 수행된다:
+  - REST: `spec_paths`/`url`에 `/orders`·`/conditional-orders`·`/modify`·`/cancel` 포함 시 **exit 1**.
+  - WS: `realtime-trade`·`realtime-orderbook` 외 채널 선언 시 **exit 1**.
+- 의미: 토스 스펙이 갱신되어 경로가 사라지면, QA 하네스가 **자동으로 회귀를 잡아낸다.** 주문 경로가
+  커넥터에 새로 추가되는 순간에도 마찬가지로 잡아낸다.
 
 ### 3.3 100셀 커버리지 (verify_routes.mjs [3])
 
@@ -133,8 +157,8 @@ method=searchTodayDisclosureSub&currentPageSize=15&pageIndex=1
 
 | 조건 | exit code |
 | :--- | :--- |
-| 스키마 위반 0건 + Toss 스펙 불일치 0건 | 0 |
-| 스키마 위반 또는 Toss 스펙 불일치 ≥ 1건 | 1 |
+| 스키마 위반 0건 + Toss 스펙 불일치 0건 + Zero Order 위반 0건 | 0 |
+| 스키마 위반 또는 Toss 스펙 불일치 또는 **Zero Order 위반** ≥ 1건 | 1 |
 | `--strict-100cells`에서 100셀 미커버 | 1 |
 | 100셀 미커버(strict 아님) 또는 프로브 실패 | 0 (경고만) — 통합 전 단계에서는 막지 않음 |
 
@@ -177,6 +201,8 @@ node scripts/audit_rea_evidence.mjs
 | 결함 스펙 1건 → 스키마 위반 13건 감지, exit 1 | ✅ (category/domain/protocol/route_tier/feasibility/method/url/poll_sec/trust_weight/auth_env/extractors/default_cells/token_bucket_per_min 전 항목) |
 | `spec_paths`에 가짜 경로 → `openapi.json` 대조 불일치 1건, exit 1 | ✅ |
 | `spec_channels`에 가짜 채널 → `asyncapi.json` 대조 불일치 1건, exit 1 | ✅ |
+| `spec_paths`에 `/api/v1/orders`, `/api/v1/orders/{orderId}/cancel` → **Zero Order 위반 2건, exit 1** | ✅ |
+| `spec_channels`에 `realtime-order`, `realtime-conditional-order` → **Zero Order 위반 2건, exit 1** | ✅ |
 | `--strict-100cells` + 4/100 커버 → 미커버 96셀 위반, exit 1 | ✅ |
 | 라이브 프로브(KRX KIND GET) → HTTP 200 / 195ms / HTML / 샘플 추출 | ✅ |
 | 실제 리포트(0 spec) 실행 → 경고만 출력, exit 0 | ✅ |

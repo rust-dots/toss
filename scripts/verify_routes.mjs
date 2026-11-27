@@ -67,6 +67,16 @@ const ENUMS = {
 const CELL_RE = /^C(0[1-9]|10)-(0[1-9]|10)$/;
 const CATEGORY_RE = /^C(0[1-9]|10)$/;
 
+// ---- Zero Order Surface (소유자 확정 원칙: 자동매매·앱 내 주문 일체 제외) ----
+// 앱이 하는 것은 추천 종목 제시까지만이며, 주문 실행/정정/취소 경로는 커넥터에
+// 선언하는 순간 검증 실패(exit 1)로 처리한다. 100% 읽기 전용만 허용한다.
+const ZERO_ORDER_PRINCIPLE =
+  "자동매매·앱 내 주문 일체 제외 — 추천 종목 제시까지만 (100% 읽기 전용)";
+const FORBIDDEN_ORDER_PATH_PATTERNS = ["/orders", "/conditional-orders", "/modify", "/cancel"];
+// WS는 시세·호가 관측 채널만 허용한다(주문 이벤트 채널 금지, connection 포함 전면 금지 —
+// 연결 수립은 런타임 WS 클라이언트의 몫이며 커넥터 데이터 채널에서 선언하지 않는다).
+const ALLOWED_WS_CHANNELS = new Set(["realtime-trade", "realtime-orderbook"]);
+
 const violations = []; // { file, field, message } — exit code 1
 const warnings = []; // 사람에게 알릴 경고
 
@@ -253,6 +263,43 @@ async function probeConnector(spec) {
   }
 }
 
+// ---------------------------------------------------------------- Zero Order Surface
+
+/** 허용된 데이터 채널(시세·호가)만 선언했는지 — 주문 이벤트 채널은 전면 금지다. */
+function checkZeroOrderSurface(spec, file) {
+  const errs = [];
+
+  // (1) REST: spec_paths 및 url에 주문 실행/정정/취소 쓰기 경로가 있으면 즉시 실패
+  for (const p of spec.spec_paths ?? []) {
+    const hit = FORBIDDEN_ORDER_PATH_PATTERNS.find((pat) => p.includes(pat));
+    if (hit) {
+      errs.push(`Zero Order Surface 위반: spec_paths에 주문 경로 포함 금지 (${p}) — 패턴 '${hit}'`);
+    }
+  }
+  {
+    const hit = FORBIDDEN_ORDER_PATH_PATTERNS.find((pat) => String(spec.url ?? "").includes(pat));
+    if (hit) {
+      errs.push(`Zero Order Surface 위반: url에 주문 경로 포함 금지 (${spec.url}) — 패턴 '${hit}'`);
+    }
+  }
+
+  // (2) WS: realtime-trade / realtime-orderbook 만 허용 (주문 이벤트 채널 금지)
+  for (const ch of spec.spec_channels ?? []) {
+    if (!ALLOWED_WS_CHANNELS.has(ch)) {
+      errs.push(
+        `Zero Order Surface 위반: 허용되지 않는 WS 채널 '${ch}' — ${ZERO_ORDER_PRINCIPLE}; 허용: ${[...ALLOWED_WS_CHANNELS].join(", ")}`
+      );
+    }
+  }
+
+  // (3) method: WS/LOCAL 데이터 소스는 관측 전용이나, POST로 '주문'을 보내는 형태를 원천 차단
+  if (spec.method === "POST" && /order|cancel|modify|execution/i.test(String(spec.url ?? ""))) {
+    errs.push(`Zero Order Surface 위반: POST + 주문성 URL 조합 (${spec.url})`);
+  }
+
+  return errs;
+}
+
 // ---------------------------------------------------------------- 메인
 
 async function main() {
@@ -310,12 +357,15 @@ async function main() {
     const spec = JSON.parse(fs.readFileSync(path.join(CONNECTORS_DIR, restSpecFile), "utf8"));
     const declared = spec.spec_paths ?? [];
     const missing = declared.filter((p) => !openapiPaths.includes(p));
+    const zeroErrs = checkZeroOrderSurface(spec, restSpecFile);
+    for (const e of zeroErrs) addViolation(path.join("connectors", restSpecFile), "zero_order_surface", e);
     report.toss_spec_checks.openapi = {
       file: path.join("connectors", restSpecFile),
       declared_count: declared.length,
       openapi_paths_count: openapiPaths.length,
       missing_in_openapi: missing,
-      ok: missing.length === 0,
+      zero_order_surface: { ok: zeroErrs.length === 0, errors: zeroErrs },
+      ok: missing.length === 0 && zeroErrs.length === 0,
     };
     if (declared.length === 0) {
       addWarning(`${restSpecFile} 에 spec_paths 가 비어 있어 OpenAPI 대조를 생략했습니다.`);
@@ -333,12 +383,15 @@ async function main() {
     const spec = JSON.parse(fs.readFileSync(path.join(CONNECTORS_DIR, wsSpecFile), "utf8"));
     const declared = spec.spec_channels ?? [];
     const missing = declared.filter((c) => !asyncChannels.includes(c));
+    const zeroErrs = checkZeroOrderSurface(spec, wsSpecFile);
+    for (const e of zeroErrs) addViolation(path.join("connectors", wsSpecFile), "zero_order_surface", e);
     report.toss_spec_checks.asyncapi = {
       file: path.join("connectors", wsSpecFile),
       declared_count: declared.length,
       asyncapi_channels_count: asyncChannels.length,
       missing_in_asyncapi: missing,
-      ok: missing.length === 0,
+      zero_order_surface: { ok: zeroErrs.length === 0, errors: zeroErrs },
+      ok: missing.length === 0 && zeroErrs.length === 0,
     };
     if (declared.length === 0) {
       addWarning(`${wsSpecFile} 에 spec_channels 가 비어 있어 AsyncAPI 대조를 생략했습니다.`);
@@ -352,6 +405,21 @@ async function main() {
   }
   if (!restSpecFile && !wsSpecFile) {
     addWarning("c10_toss_openapi_{rest,ws}.spec.json 이 아직 없어 Toss 스펙 대조를 생략했습니다.");
+  }
+
+  // Zero Order Surface 폴백: Toss 스펙 파일이 없으면 검증 대상이 없어 검사가
+  // 건너뛰어지므로, 존재만 확인하고 선언 유무와 무관하게 정책 위반을 잡는다.
+  for (const tossFile of ["c10_toss_openapi_rest.spec.json", "c10_toss_openapi_ws.spec.json"]) {
+    const p = path.join(CONNECTORS_DIR, tossFile);
+    if (!fs.existsSync(p) || (restSpecFile && tossFile === restSpecFile) || (wsSpecFile && tossFile === wsSpecFile)) continue;
+    try {
+      const spec = JSON.parse(fs.readFileSync(p, "utf8"));
+      for (const e of checkZeroOrderSurface(spec, tossFile)) {
+        addViolation(path.join("connectors", tossFile), "zero_order_surface", e);
+      }
+    } catch {
+      // JSON 파싱 오류는 앞선 스키마 검증에서 이미 처리된다.
+    }
   }
 
   // ---- 3. 100셀 커버리지
@@ -415,6 +483,7 @@ async function main() {
     schema_ok: okSpecs,
     schema_violations: violations.filter((v) => v.field === "(schema)" || v.field === "(json)").length,
     toss_spec_violations: violations.filter((v) => v.field === "spec_paths" || v.field === "spec_channels").length,
+    zero_order_surface_violations: violations.filter((v) => v.field === "zero_order_surface").length,
     cell_coverage_pct: report.cell_coverage?.coverage_pct ?? null,
     probes_total: report.probes.length,
     probes_ok: probeOk,
@@ -449,11 +518,11 @@ async function main() {
     }
   }
 
-  console.log("\n[2] Toss 공식 스펙 대조");
+  console.log("\n[2] Toss 공식 스펙 대조 (Zero Order Surface: 100% 읽기 전용)");
   const o = report.toss_spec_checks.openapi;
   const a = report.toss_spec_checks.asyncapi;
-  console.log(`  openapi.json  : ${o ? (o.ok ? `OK — spec_paths ${o.declared_count}개 모두 존재 (paths 총 ${o.openapi_paths_count}개)` : `불일치 ${o.missing_in_openapi.length}건: ${o.missing_in_openapi.slice(0, 5).join(", ")}`) : "(대상 없음 — 생략)"}`);
-  console.log(`  asyncapi.json : ${a ? (a.ok ? `OK — spec_channels ${a.declared_count}개 모두 존재 (channels 총 ${a.asyncapi_channels_count}개)` : `불일치 ${a.missing_in_asyncapi.length}건: ${a.missing_in_asyncapi.slice(0, 5).join(", ")}`) : "(대상 없음 — 생략)"}`);
+  console.log(`  openapi.json  : ${o ? (o.ok ? `OK — spec_paths ${o.declared_count}개 모두 존재 (paths 총 ${o.openapi_paths_count}개), 주문 경로 없음 ✅` : `불일치 ${o.missing_in_openapi.length}건: ${o.missing_in_openapi.slice(0, 5).join(", ")}${o.zero_order_surface?.errors.length ? ` / Zero Order 위반 ${o.zero_order_surface.errors.length}건` : ""}`) : "(대상 없음 — 생략)"}`);
+  console.log(`  asyncapi.json : ${a ? (a.ok ? `OK — spec_channels ${a.declared_count}개 모두 존재 (channels 총 ${a.asyncapi_channels_count}개), 시세·호가 채널만 사용 ✅` : `불일치 ${a.missing_in_asyncapi.length}건: ${a.missing_in_asyncapi.slice(0, 5).join(", ")}${a.zero_order_surface?.errors.length ? ` / Zero Order 위반 ${a.zero_order_surface.errors.length}건` : ""}`) : "(대상 없음 — 생략)"}`);
 
   console.log("\n[3] 100셀 커버리지");
   const cc = report.cell_coverage;
