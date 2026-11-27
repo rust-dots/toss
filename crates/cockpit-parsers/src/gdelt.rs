@@ -9,6 +9,7 @@
 
 use std::io::Read;
 
+use crate::quality;
 use crate::{ParseError, ParsedSignal};
 
 /// One line of `lastupdate.txt`: byte size, md5, and download URL.
@@ -160,11 +161,17 @@ pub fn parse_export_tsv(tsv: &str, limit: usize) -> Vec<ParsedSignal> {
             action_geo_full_name: geo.to_string(),
             source_url: source_url.to_string(),
         };
+        // Quality layer over the URL slug: company/ticker names and
+        // sentiment phrasing often only appear in the source URL.
+        let ticker_hints = quality::extract_ticker_hints(source_url);
+        let url_polarity = quality::estimate_polarity(source_url);
+        // Tone/Goldstein stay dominant; the URL text adds up to ±0.3.
+        let polarity = (polarity * 0.7 + url_polarity * 0.3).clamp(-1.0, 1.0);
         out.push(ParsedSignal {
             title,
             url: source_url.to_string(),
             published_at: date,
-            ticker_hints: Vec::new(),
+            ticker_hints,
             polarity_hint: polarity,
             summary: format!(
                 "GDELT event {global_event_id}: tone {avg_tone:.1}, Goldstein {goldstein:.1}, geo {}",
@@ -289,10 +296,11 @@ mod tests {
         assert_eq!(out[0].title, "GDELT: USA - CHN @ Beijing, China");
         assert_eq!(out[0].published_at, "2026-11-27");
         assert_eq!(out[0].url, "http://example.com/a");
-        // tone -2/10=-0.2, goldstein 5/10=0.5 -> 0.3
-        assert!((out[0].polarity_hint - 0.3).abs() < 1e-9);
-        // negative event clamps to -1.0
-        assert!((out[1].polarity_hint - (-1.0)).abs() < 1e-9);
+        // tone -2/10=-0.2, goldstein 5/10=0.5 -> 0.3; URL adds no signal
+        // so the blended polarity is 0.3*0.7 = 0.21.
+        assert!((out[0].polarity_hint - 0.21).abs() < 1e-9);
+        // negative event clamps to -1.0 -> -0.7 after the URL blend.
+        assert!((out[1].polarity_hint - (-0.7)).abs() < 1e-9);
         // row2 leaves actor columns as the c16 filler (no actor codes set)
         assert!(out[1].payload_json.contains("\"actor1_code\":\"c6\""));
         assert!(out[1].payload_json.contains("\"actor2_code\":\"c16\""));

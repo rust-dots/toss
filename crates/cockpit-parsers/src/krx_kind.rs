@@ -14,6 +14,7 @@
 
 use encoding_rs::EUC_KR;
 
+use crate::quality;
 use crate::{ParseError, ParsedSignal};
 
 /// Decodes an EUC-KR/CP949 byte payload lossily into UTF-8.
@@ -168,17 +169,21 @@ fn row_to_signal(r: &KindRow) -> ParsedSignal {
         .find(|f| is_market_tag(f))
         .cloned()
         .unwrap_or_default();
+    let summary = if market.is_empty() {
+        format!("{}: {}", r.corp, r.title)
+    } else {
+        format!("{} [{}]: {}", r.corp, market, r.title)
+    };
+    // Company name + title feed the quality-layer ticker extraction
+    // (e.g. 삼성전자 -> 005930).
+    let ticker_hints = quality::extract_ticker_hints(&format!("{} {}", r.corp, r.title));
     ParsedSignal {
         title: r.title.clone(),
         url,
         published_at: r.time.clone(),
-        ticker_hints: Vec::new(),
+        ticker_hints,
         polarity_hint: polarity,
-        summary: if market.is_empty() {
-            format!("{}: {}", r.corp, r.title)
-        } else {
-            format!("{} [{}]: {}", r.corp, market, r.title)
-        },
+        summary,
         payload_json: serde_json::to_string(r).unwrap_or_else(|_| "{}".to_string()),
     }
 }

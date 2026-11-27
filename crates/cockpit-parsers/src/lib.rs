@@ -21,6 +21,7 @@ pub mod gdelt;
 pub mod html_feeds;
 pub mod json_feeds;
 pub mod krx_kind;
+pub mod quality;
 pub mod rss;
 
 pub use fred::{parse_fred_multi_csv, split_fred_series_urls};
@@ -35,6 +36,7 @@ pub use json_feeds::{
     parse_yahoo_chart, ValuationMetrics,
 };
 pub use krx_kind::{build_today_disclosure_body, decode_cp949, parse_kind_today_html};
+pub use quality::{estimate_polarity, extract_ticker_hints, is_noise_headline};
 pub use rss::parse_rss;
 
 /// Errors from parsing raw payloads.
@@ -87,6 +89,12 @@ pub struct ParsedSignal {
 pub enum PayloadKind {
     /// FRED CSV (`c01_fred_csv`).
     FredCsv,
+    /// FRED series/observations JSON (`c01_fred_api`).
+    FredApi,
+    /// BOK ECOS statistic search JSON (`c01_bok_ecos`).
+    BokEcos,
+    /// Korea EXIM exchange-rate JSON (`c01_koreaexim_fx`).
+    KoreaEximFx,
     /// GDELT bulk: lastupdate.txt then export zip (`c02_gdelt_v2_bulk`).
     GdeltBulk,
     /// KRX KIND today disclosure (`c09_krx_kind_today`).
@@ -114,8 +122,23 @@ pub enum PayloadKind {
     OpenDartList,
     /// Open DART single-account financials (`c08_opendart_financials`).
     OpenDartFinancials,
-    /// Naver news search JSON (`c09_naver_news_api`).
+    /// Naver news search JSON (`c09_naver_news_api`,
+    /// `c02_naver_news_gov`).
     NaverNews,
+    /// data.go.kr customs HS trade XML (`c05_customs_hs_monthly`,
+    /// `c05_customs_10d`, `c06_battery_materials` key route).
+    CustomsTradeXml,
+    /// odcloud stock price JSON (`c08_fsc_stock_price`).
+    StockPriceJson,
+    /// Upbit ticker JSON (`c01_upbit_ws` REST probe fallback /
+    /// `parse_upbit_ticker`).
+    UpbitTicker,
+    /// Binance ticker JSON (`c01_binance_ws` REST probe fallback /
+    /// `parse_binance_ticker`).
+    BinanceTicker,
+    /// USTR press-release HTML fallback (`c02_ustr_rss` when the feed
+    /// serves the Drupal press page instead of RSS XML).
+    UsTradeHtmlFallback,
     /// Generic RSS/Atom XML wrapper.
     Rss,
 }
@@ -126,6 +149,9 @@ impl PayloadKind {
     pub fn from_site_id(site_id: &str) -> Option<Self> {
         match site_id {
             "c01_fred_csv" => Some(Self::FredCsv),
+            "c04_eia_api" | "c01_koreaexim_fx" | "c01_bok_ecos" | "c01_fred_api" => {
+                Some(Self::FredApi)
+            }
             "c02_gdelt_v2_bulk" => Some(Self::GdeltBulk),
             "c09_krx_kind_today" => Some(Self::KrxKind),
             "c02_korea_gov_press" => Some(Self::KoreaGovPress),
@@ -140,7 +166,29 @@ impl PayloadKind {
             "c07_clinicaltrials_v2" => Some(Self::ClinicalTrials),
             "c09_opendart_list" => Some(Self::OpenDartList),
             "c08_opendart_financials" => Some(Self::OpenDartFinancials),
-            "c09_naver_news_api" => Some(Self::NaverNews),
+            "c09_naver_news_api" | "c02_naver_news_gov" => Some(Self::NaverNews),
+            "c05_customs_10d" | "c05_customs_hs_monthly" | "c06_battery_materials" => {
+                Some(Self::CustomsTradeXml)
+            }
+            "c08_fsc_stock_price" => Some(Self::StockPriceJson),
+            "c01_upbit_ws" => Some(Self::UpbitTicker),
+            "c01_binance_ws" => Some(Self::BinanceTicker),
+            "c02_ustr_rss" => Some(Self::UsTradeHtmlFallback),
+            // C10 Toss/shadow feeds: local/synthetic payloads that the
+            // collector never routes through `parse_payload`; map them
+            // so no public site id falls through to UnknownSite.
+            "c10_shadow_feed" | "c10_toss_openapi_rest" | "c10_toss_openapi_ws" => {
+                Some(Self::StockPriceJson)
+            }
+            "c01_investing_kr_rss"
+            | "c02_aljazeera_rss"
+            | "c02_bbc_world_rss"
+            | "c02_google_news_geo_rss"
+            | "c02_whitehouse_rss"
+            | "c09_edaily_rss"
+            | "c09_einfomax_rss"
+            | "c09_hankyung_rss"
+            | "c09_mk_rss" => Some(Self::Rss),
             _ => None,
         }
     }
@@ -230,6 +278,35 @@ pub fn parse_payload(
             json_feeds::parse_opendart_financials(&decode_utf8_lossy(bytes))
         }
         PayloadKind::NaverNews => json_feeds::parse_naver_news(&decode_utf8_lossy(bytes)),
+        PayloadKind::CustomsTradeXml => {
+            json_feeds::parse_customs_trade_xml(&decode_utf8_lossy(bytes))
+        }
+        PayloadKind::StockPriceJson => {
+            json_feeds::parse_stock_price_info(&decode_utf8_lossy(bytes))
+        }
+        PayloadKind::UpbitTicker => json_feeds::parse_upbit_ticker(&decode_utf8_lossy(bytes)),
+        PayloadKind::BinanceTicker => json_feeds::parse_binance_ticker(&decode_utf8_lossy(bytes)),
+        PayloadKind::FredApi | PayloadKind::BokEcos | PayloadKind::KoreaEximFx => {
+            // Official REST APIs in the route map that do not have a
+            // captured sample shape yet: fail-soft as Malformed so the
+            // collector records a failure instead of crashing.
+            Err(ParseError::Malformed(format!(
+                "no parser wired for {kind:?} payload"
+            )))
+        }
+        PayloadKind::UsTradeHtmlFallback => {
+            // The route normally serves RSS XML; when the poll lands on
+            // the Drupal press page (or any HTML) extract its press
+            // links instead of crashing.
+            let text = decode_utf8_lossy(bytes);
+            if text.trim_start().starts_with('<')
+                && !text.contains("<item")
+                && !text.contains("<entry")
+            {
+                return rss::parse_ustr_press_html(&text);
+            }
+            rss::parse_rss(&text)
+        }
         PayloadKind::Rss => rss::parse_rss(&decode_utf8_lossy(bytes)),
     }
 }
@@ -245,4 +322,155 @@ fn looks_like_html(bytes: &[u8]) -> bool {
     let head = String::from_utf8_lossy(head);
     let head = head.trim_start();
     head.starts_with('<')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every site id in `connectors/*.spec.json` must route to a
+    /// PayloadKind (no UnknownSite regressions).
+    #[test]
+    fn all_connector_site_ids_route() {
+        let site_ids = [
+            "c01_binance_ws",
+            "c01_bok_ecos",
+            "c01_fred_api",
+            "c01_fred_csv",
+            "c01_investing_kr_rss",
+            "c01_koreaexim_fx",
+            "c01_upbit_ws",
+            "c01_yahoo_macro",
+            "c02_aljazeera_rss",
+            "c02_bbc_world_rss",
+            "c02_gdelt_v2_bulk",
+            "c02_google_news_geo_rss",
+            "c02_korea_gov_press",
+            "c02_naver_news_gov",
+            "c02_ustr_rss",
+            "c02_whitehouse_rss",
+            "c03_sec_edgar",
+            "c03_trendforce",
+            "c03_yahoo_semi",
+            "c04_eia_api",
+            "c04_yahoo_commodities",
+            "c05_customs_10d",
+            "c05_customs_hs_monthly",
+            "c05_sse_scfi",
+            "c06_battery_materials",
+            "c07_clinicaltrials_v2",
+            "c07_openfda",
+            "c08_fsc_stock_price",
+            "c08_kr_policy_press",
+            "c08_opendart_financials",
+            "c09_edaily_rss",
+            "c09_einfomax_rss",
+            "c09_hankyung_rss",
+            "c09_krx_kind_today",
+            "c09_mk_rss",
+            "c09_naver_news_api",
+            "c09_opendart_list",
+            "c10_shadow_feed",
+            "c10_toss_openapi_rest",
+            "c10_toss_openapi_ws",
+        ];
+        assert_eq!(site_ids.len(), 40, "connector spec count changed");
+        for site_id in site_ids {
+            assert!(
+                PayloadKind::from_site_id(site_id).is_some(),
+                "{site_id} must route to a PayloadKind"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_site_id_still_returns_none_kind() {
+        assert_eq!(PayloadKind::from_site_id("c99_made_up"), None);
+    }
+
+    #[test]
+    fn parse_payload_routes_upbit_ticker() {
+        let body = br#"[{"market":"KRW-BTC","trade_price":83287000.0,"change_rate":0.0123,"acc_trade_volume_24h":5123.5,"timestamp":1764223200000}]"#;
+        let out =
+            parse_payload("c01_upbit_ws", "https://api.upbit.com/v1/ticker", body).expect("ok");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].ticker_hints, vec!["KRW-BTC"]);
+        assert_eq!(out[0].title, "KRW-BTC 83287000 KRW (+1.23%)");
+        assert!(out[0].polarity_hint > 0.4);
+        assert!(out[0].published_at.starts_with("20"));
+    }
+
+    #[test]
+    fn parse_payload_routes_binance_ticker() {
+        let body = br#"{"symbol":"BTCUSDT","price":"61680.23","priceChangePercent":"1.25","volume":"1234.5"}"#;
+        let out = parse_payload(
+            "c01_binance_ws",
+            "https://api.binance.com/api/v3/ticker",
+            body,
+        )
+        .expect("ok");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].title, "BTCUSDT 61680.23 USDT (+1.25%)");
+        assert_eq!(out[0].ticker_hints, vec!["BTC-USDT"]);
+        assert!(out[0].polarity_hint > 0.4);
+    }
+
+    #[test]
+    fn parse_payload_ustr_html_fallback() {
+        let html = b"<html><body><ul class=\"listing\"><li> 2026-11-25 <br>\
+<a href=\"/about/policy-offices/press-office/press-releases/2026/november/section-301-brazil\"> \
+USTR Invites Public Comment on Proposed Modifications of the Section 301 Action </a></li>\
+</ul></body></html>";
+        let out = parse_payload("c02_ustr_rss", "https://ustr.gov/rss.xml", html).expect("ok");
+        assert_eq!(out.len(), 1);
+        assert!(out[0].url.starts_with("https://ustr.gov/"));
+        assert_eq!(out[0].published_at, "2026-11-25");
+    }
+
+    #[test]
+    fn parse_payload_ustr_rss_still_works() {
+        let xml = br#"<?xml version="1.0"?><rss version="2.0"><channel><item>\
+<title>Weekly Trade Focus: APEC and tariff relief</title>\
+<link>https://ustr.gov/about/policy-offices/press-office/blog/1</link>\
+<pubDate>Tue, 25 Nov 2026 09:00:00 +0000</pubDate></item></channel></rss>"#;
+        let out = parse_payload("c02_ustr_rss", "https://ustr.gov/rss.xml", xml).expect("ok");
+        assert_eq!(out.len(), 1);
+        assert!(out[0].polarity_hint > 0.0, "tariff relief is bullish");
+    }
+
+    #[test]
+    fn parse_payload_kr_rss_routes_fill_quality_fields() {
+        let xml = String::new()
+            + "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><item>"
+            + "<title>삼성전자 HBM 증설…단일판매 계약 체결</title>"
+            + "<link>https://www.hankyung.com/a</link>"
+            + "<pubDate>Thu, 27 Nov 2026 09:00:00 +0900</pubDate></item>"
+            + "<item><title>[포토] 오늘의 반도체 공장</title>"
+            + "<link>https://www.mk.co.kr/b</link></item></channel></rss>";
+        let out = parse_payload(
+            "c09_hankyung_rss",
+            "https://www.hankyung.com/feed/all-news",
+            xml.as_bytes(),
+        )
+        .expect("ok");
+        // Noise headline dropped, quality polarity/ticker filled.
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].ticker_hints, vec!["005930"]);
+        assert!(out[0].polarity_hint > 0.4);
+    }
+
+    #[test]
+    fn parse_payload_unknown_site_falls_back_to_content_sniff() {
+        // RSS-shaped bytes: falls back to the RSS wrapper, not UnknownSite.
+        let xml = String::new()
+            + "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><item>"
+            + "<title>삼성전자 공급계약 체결 소식</title>"
+            + "<link>https://x.com/1</link></item></channel></rss>";
+        let out = parse_payload("c99_new_site", "https://x.com/feed", xml.as_bytes()).expect("ok");
+        assert_eq!(out.len(), 1);
+        // Truly unknown + non-HTML: explicit UnknownSite error.
+        let err =
+            parse_payload("c99_new_site", "https://x.com/", "plain bytes".as_bytes()).unwrap_err();
+        assert!(matches!(err, ParseError::UnknownSite(_)));
+    }
 }

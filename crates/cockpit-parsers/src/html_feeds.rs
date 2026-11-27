@@ -10,6 +10,7 @@
 //! - `rea-evidence/jonghwan_kr_finance_press.evidence.json` — FSC
 //!   `/no010101/<id>` + `div.day`, MOEF `fn_egov_select('MOSF_<id>')`.
 
+use crate::quality;
 use crate::{ParseError, ParsedSignal};
 
 /// Detects soft error pages that must abort the poll (fail-soft).
@@ -166,12 +167,16 @@ pub fn parse_korea_gov_press_html(html: &str) -> Result<Vec<ParsedSignal>, Parse
                 Some((date, dept))
             })
             .unwrap_or_default();
+        if quality::is_noise_headline(&title) {
+            continue;
+        }
+        let text = format!("{title} {lead}");
         out.push(ParsedSignal {
             title: title.clone(),
             url: format!("https://www.korea.kr/briefing/pressReleaseView.do?newsId={news_id}"),
             published_at: dots_to_dashes(&date),
-            ticker_hints: Vec::new(),
-            polarity_hint: gov_press_polarity(&title),
+            ticker_hints: quality::extract_ticker_hints(&text),
+            polarity_hint: quality::estimate_polarity(&text),
             summary: if lead.is_empty() { title } else { lead },
             payload_json: serde_json::json!({
                 "news_id": news_id,
@@ -189,8 +194,9 @@ pub fn parse_korea_gov_press_html(html: &str) -> Result<Vec<ParsedSignal>, Parse
     Ok(out)
 }
 
-/// Keyword polarity for government press titles (mild by design: policy
-/// announcements are informational).
+/// Keyword polarity for government press titles (kept for reference;
+/// the quality layer now drives polarity).
+#[allow(dead_code)]
 fn gov_press_polarity(title: &str) -> f64 {
     if title.contains("긴급") || title.contains("점검회의") {
         return -0.2;
@@ -252,8 +258,8 @@ pub fn parse_trendforce_news_html(html: &str) -> Result<Vec<ParsedSignal>, Parse
                 title: title.clone(),
                 url: full_url(&link),
                 published_at: trendforce_date(&date, &link),
-                ticker_hints: Vec::new(),
-                polarity_hint: 0.0,
+                ticker_hints: quality::extract_ticker_hints(&title),
+                polarity_hint: quality::estimate_polarity(&title),
                 summary: title,
                 payload_json: serde_json::json!({
                     "slug": link,
@@ -354,8 +360,8 @@ pub fn parse_fsc_board_html(html: &str) -> Result<Vec<ParsedSignal>, ParseError>
                 title: title.clone(),
                 url,
                 published_at: date,
-                ticker_hints: Vec::new(),
-                polarity_hint: 0.0,
+                ticker_hints: quality::extract_ticker_hints(&title),
+                polarity_hint: quality::estimate_polarity(&title),
                 summary: title,
                 payload_json: serde_json::json!({ "post_id": id }).to_string(),
             });
@@ -489,8 +495,8 @@ pub fn parse_moef_board_html(html: &str) -> Result<Vec<ParsedSignal>, ParseError
                 title: title.clone(),
                 url,
                 published_at: dots_to_dashes(&date),
-                ticker_hints: Vec::new(),
-                polarity_hint: 0.0,
+                ticker_hints: quality::extract_ticker_hints(&title),
+                polarity_hint: quality::estimate_polarity(&title),
                 summary: title,
                 payload_json: serde_json::json!({ "ntt_id": id, "date_raw": date }).to_string(),
             });

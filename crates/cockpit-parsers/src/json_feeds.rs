@@ -7,6 +7,7 @@
 
 use serde_json::Value;
 
+use crate::quality;
 use crate::{ParseError, ParsedSignal};
 
 /// Trims and returns a required string field.
@@ -400,6 +401,325 @@ pub fn parse_clinicaltrials_v2(json_str: &str) -> Result<Vec<ParsedSignal>, Pars
 }
 
 // ---------------------------------------------------------------------------
+// Crypto tickers: Upbit / Binance
+// ---------------------------------------------------------------------------
+
+/// Parses one Upbit ticker payload (`c01_upbit_ws`).
+///
+/// Accepts either a single object (WS frame) or an array of objects
+/// (REST `https://api.upbit.com/v1/ticker?markets=KRW-BTC`). Fields per
+/// the spec: `market`(code), `trade_price`, `change_rate`/
+/// `signed_change_rate`, `acc_trade_volume_24h`, `timestamp`.
+pub fn parse_upbit_ticker(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError> {
+    let v: Value = serde_json::from_str(json_str)?;
+    let rows: Vec<&Value> = match &v {
+        Value::Array(items) => items.iter().collect(),
+        obj @ Value::Object(_) => vec![obj],
+        _ => {
+            return Err(ParseError::Malformed(
+                "upbit payload is not an object/array".into(),
+            ))
+        }
+    };
+    let mut out = Vec::new();
+    for row in rows {
+        let market = row
+            .get("market")
+            .or_else(|| row.get("code"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if market.is_empty() {
+            continue;
+        }
+        let price = row
+            .get("trade_price")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| ParseError::Malformed("missing trade_price".into()))?;
+        let change_rate = row
+            .get("change_rate")
+            .or_else(|| row.get("signed_change_rate"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let volume = row
+            .get("acc_trade_volume_24h")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let ts_ms = row.get("timestamp").and_then(Value::as_i64).unwrap_or(0);
+        let published = if ts_ms > 0 {
+            iso_from_epoch_ms(ts_ms)
+        } else {
+            String::new()
+        };
+        // 등락률이 곧 극성: ±2% 이상이면 포화. (`change_rate`는 0.0123 =
+        // +1.23% 비율값.)
+        let change_pct = change_rate * 100.0;
+        let polarity = (change_rate / 0.02).clamp(-1.0, 1.0);
+        let published_suffix = if published.is_empty() {
+            String::new()
+        } else {
+            format!(", at {published}")
+        };
+        out.push(ParsedSignal {
+            title: format!("{market} {price:.0} KRW ({change_pct:+.2}%)"),
+            url: format!("https://upbit.com/exchange?code={market}"),
+            published_at: published.clone(),
+            ticker_hints: vec![market.to_string()],
+            polarity_hint: polarity,
+            summary: format!(
+                "{market}: {price:.0} KRW, change {change_pct:+.2}%, volume_24h {volume:.2}{published_suffix}"
+            ),
+            payload_json: serde_json::json!({
+                "market": market,
+                "price": price,
+                "change_rate": change_rate,
+                "acc_trade_volume_24h": volume,
+                "timestamp_ms": ts_ms,
+            })
+            .to_string(),
+        });
+    }
+    if out.is_empty() {
+        return Err(ParseError::Malformed("no upbit ticker rows".into()));
+    }
+    Ok(out)
+}
+
+/// Parses one Binance ticker payload (`c01_binance_ws`).
+///
+/// Accepts the 24hr-ticker object (`s`/`c`/`P`/`v`) or the REST
+/// price-only object (`symbol`/`price`).
+pub fn parse_binance_ticker(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError> {
+    let v: Value = serde_json::from_str(json_str)?;
+    let rows: Vec<&Value> = match &v {
+        Value::Array(items) => items.iter().collect(),
+        obj @ Value::Object(_) => vec![obj],
+        _ => {
+            return Err(ParseError::Malformed(
+                "binance payload is not an object/array".into(),
+            ))
+        }
+    };
+    let mut out = Vec::new();
+    for row in rows {
+        let symbol = row
+            .get("symbol")
+            .or_else(|| row.get("s"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if symbol.is_empty() {
+            continue;
+        }
+        let price = row
+            .get("price")
+            .or_else(|| row.get("c"))
+            .and_then(|p| {
+                p.as_f64()
+                    .or_else(|| p.as_str().and_then(|s| s.parse::<f64>().ok()))
+            })
+            .ok_or_else(|| ParseError::Malformed("missing price".into()))?;
+        let change_pct = row
+            .get("priceChangePercent")
+            .or_else(|| row.get("P"))
+            .and_then(|p| {
+                p.as_f64()
+                    .or_else(|| p.as_str().and_then(|s| s.parse::<f64>().ok()))
+            })
+            .unwrap_or(0.0);
+        let volume = row
+            .get("volume")
+            .or_else(|| row.get("v"))
+            .and_then(|p| {
+                p.as_f64()
+                    .or_else(|| p.as_str().and_then(|s| s.parse::<f64>().ok()))
+            })
+            .unwrap_or(0.0);
+        let polarity = (change_pct / 2.0).clamp(-1.0, 1.0);
+        let ticker = symbol.replace("USDT", "").replace("USDC", "");
+        out.push(ParsedSignal {
+            title: format!("{symbol} {price:.2} USDT ({change_pct:+.2}%)"),
+            url: format!("https://www.binance.com/en/trade/{ticker}_USDT"),
+            published_at: String::new(),
+            ticker_hints: vec![format!("{}-{}", ticker, "USDT")],
+            polarity_hint: polarity,
+            summary: format!("{symbol}: {price:.2} USDT, 24h change {change_pct:+.2}%"),
+            payload_json: serde_json::json!({
+                "symbol": symbol,
+                "price": price,
+                "price_change_pct": change_pct,
+                "volume_24h": volume,
+            })
+            .to_string(),
+        });
+    }
+    if out.is_empty() {
+        return Err(ParseError::Malformed("no binance ticker rows".into()));
+    }
+    Ok(out)
+}
+
+/// Milliseconds since epoch -> `2026-11-27T09:00` (UTC).
+fn iso_from_epoch_ms(ms: i64) -> String {
+    let Some(dt) = chrono::DateTime::from_timestamp_millis(ms) else {
+        return String::new();
+    };
+    dt.format("%Y-%m-%dT%H:%M").to_string()
+}
+
+// ---------------------------------------------------------------------------
+// data.go.kr customs trade XML (monthly HS / 10-day)
+// ---------------------------------------------------------------------------
+
+/// Parses data.go.kr customs trade XML (`c05_customs_hs_monthly`,
+/// `c05_customs_10d`, `c06_battery_materials`).
+///
+/// Healthy shape: `<item>` blocks with `statKor`(item name), `hsSgn`
+/// (HS code), `year`/`month`, `expduty`(export USD), `impduty` (import
+/// USD), `balpaymentsduty` (balance). Error shape:
+/// `OpenAPI_ServiceResponse` with `errMsg` (e.g. SERVICE_KEY_IS_NULL).
+pub fn parse_customs_trade_xml(xml: &str) -> Result<Vec<ParsedSignal>, ParseError> {
+    if xml.contains("OpenAPI_ServiceResponse") {
+        let msg = xml
+            .split("<errMsg>")
+            .nth(1)
+            .and_then(|s| s.split("</errMsg>").next())
+            .unwrap_or("unknown customs API error");
+        return Err(ParseError::Malformed(format!("data.go.kr error: {msg}")));
+    }
+    let items = crate::rss::xml_blocks(xml, "item");
+    if items.is_empty() {
+        return Err(ParseError::Malformed("no <item> in customs XML".into()));
+    }
+    let mut out = Vec::new();
+    for block in items {
+        let get = |tag: &str| -> String { crate::rss::xml_element(block, tag).unwrap_or_default() };
+        let stat_kor = get("statKor");
+        let hs = get("hsSgn");
+        let year = get("year");
+        let month = get("month");
+        let exp = get("expduty").replace(',', "").parse::<f64>().ok();
+        let imp = get("impduty").replace(',', "").parse::<f64>().ok();
+        if stat_kor.is_empty() || hs.is_empty() {
+            continue;
+        }
+        let published = if year.len() == 4 && !month.is_empty() {
+            format!("{year}-{month}")
+        } else {
+            String::new()
+        };
+        // 무역수지(수출-수입) 방향이 곧 극성.
+        let polarity = match (exp, imp) {
+            (Some(e), Some(i)) => ((e - i) / (e.max(i).max(1.0))).clamp(-1.0, 1.0),
+            (Some(_), None) => 0.3,
+            (None, Some(_)) => -0.3,
+            (None, None) => 0.0,
+        };
+        let summary = format!("{stat_kor} HS{hs} {published}: 수출 {exp:?} / 수입 {imp:?} USD");
+        out.push(ParsedSignal {
+            title: format!("{stat_kor} HS{hs} {published} 무역수지"),
+            url: "https://tradedata.go.kr".to_string(),
+            published_at: published,
+            ticker_hints: quality::extract_ticker_hints(&format!("{stat_kor} {hs}")),
+            polarity_hint: polarity,
+            summary,
+            payload_json: serde_json::json!({
+                "stat_kor": stat_kor,
+                "hs_code": hs,
+                "year": year,
+                "month": month,
+                "export_usd": exp,
+                "import_usd": imp,
+            })
+            .to_string(),
+        });
+    }
+    if out.is_empty() {
+        return Err(ParseError::Malformed("no customs item rows".into()));
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// odcloud stock price info (KRX daily)
+// ---------------------------------------------------------------------------
+
+/// Parses the odcloud `StockPriceInformationSvc` JSON
+/// (`c08_fsc_stock_price`): `currentPrice`, `openPrice`, `highPrice`,
+/// `lowPrice`, `listedShareCount`, `marketColumnName`(코스피/코스닥),
+/// `itemCodeName`(종목명), `basDt`(YYYYMMDD).
+pub fn parse_stock_price_info(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError> {
+    let v: Value = serde_json::from_str(json_str)?;
+    let rows = v
+        .get("data")
+        .and_then(|d| d.get("row"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| ParseError::Malformed("missing data.row".into()))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let name = row
+            .get("itemCodeName")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let code = row
+            .get("itemCode")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let close = row
+            .get("currentPrice")
+            .and_then(Value::as_str)
+            .and_then(|s| s.replace(',', "").parse::<f64>().ok())
+            .or_else(|| row.get("currentPrice").and_then(Value::as_f64));
+        let open = row
+            .get("openPrice")
+            .and_then(Value::as_str)
+            .and_then(|s| s.replace(',', "").parse::<f64>().ok())
+            .or_else(|| row.get("openPrice").and_then(Value::as_f64));
+        if name.is_empty() || close.is_none() {
+            continue;
+        }
+        let close = close.unwrap_or_default();
+        let open = open.unwrap_or(close);
+        let market = row
+            .get("marketColumnName")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let bas_dt = row
+            .get("basDt")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let change_pct = if open.abs() > f64::EPSILON {
+            (close - open) / open.abs() * 100.0
+        } else {
+            0.0
+        };
+        let hints = {
+            let mut hints = if code.is_empty() {
+                Vec::new()
+            } else {
+                vec![format!("KRX-{code}")]
+            };
+            hints.extend(quality::extract_ticker_hints(name));
+            hints
+        };
+        out.push(ParsedSignal {
+            title: format!("{name} {close:.0} KRW ({change_pct:+.2}%)"),
+            url: format!("https://data.go.kr/data/15094808/openapi.do?q={code}"),
+            published_at: iso_from_yyyymmdd(&bas_dt),
+            ticker_hints: hints,
+            polarity_hint: (change_pct / 5.0).clamp(-1.0, 1.0),
+            summary: format!(
+                "{name} [{market}]: close {close:.0} KRW, open {open:.0}, {change_pct:+.2}%"
+            ),
+            payload_json: serde_json::to_string(row).unwrap_or_else(|_| "{}".to_string()),
+        });
+    }
+    if out.is_empty() {
+        return Err(ParseError::Malformed("no stock price rows".into()));
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
 // Open DART list
 // ---------------------------------------------------------------------------
 
@@ -661,7 +981,7 @@ pub fn parse_naver_news(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError>
             .get("pubDate")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if link.is_empty() {
+        if link.is_empty() || quality::is_noise_headline(&title) {
             continue;
         }
         out.push(ParsedSignal {
@@ -672,8 +992,8 @@ pub fn parse_naver_news(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError>
                 originallink.to_string()
             },
             published_at: rfc2822_to_iso(pub_date),
-            ticker_hints: Vec::new(),
-            polarity_hint: naver_title_polarity(&title),
+            ticker_hints: quality::extract_ticker_hints(&format!("{title} {description}")),
+            polarity_hint: quality::estimate_polarity(&format!("{title} {description}")),
             summary: description,
             payload_json: serde_json::to_string(item).unwrap_or_else(|_| "{}".to_string()),
         });
@@ -705,7 +1025,6 @@ fn strip_html_tags(s: &str) -> String {
 
 /// `Tue, 27 Nov 2026 09:00:00 +0900` -> `2026-11-27T09:00` (best effort).
 fn rfc2822_to_iso(s: &str) -> String {
-    // RFC2822: `Tue, 27 Nov 2026 09:00:00 +0900`
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -726,6 +1045,7 @@ fn rfc2822_to_iso(s: &str) -> String {
 }
 
 /// Mild keyword polarity for Korean news headlines.
+#[allow(dead_code)]
 fn naver_title_polarity(title: &str) -> f64 {
     if contains_any(
         title,
@@ -958,8 +1278,8 @@ mod tests {
         assert_eq!(out[0].title, "삼성전자 유상증자설에 주가 급락");
         assert!(!out[0].title.contains('<'));
         assert_eq!(out[0].published_at, "2026-11-27T09:30");
-        assert_eq!(out[0].polarity_hint, -0.7);
-        assert_eq!(out[1].polarity_hint, 0.6);
+        assert_eq!(out[0].polarity_hint, -0.5);
+        assert_eq!(out[1].polarity_hint, 0.5);
         // originallink preferred when present
         assert_eq!(out[0].url, "https://news.example.com/a");
         // falls back to link when originallink empty
