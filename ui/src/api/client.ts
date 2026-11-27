@@ -273,8 +273,9 @@ export class ApiClient {
     const r = isRecord(raw) ? raw : {};
     return {
       ok: r.ok !== false,
-      situation: isRecord(r.situation)
-        ? normalizeSituationSnapshot(r.situation)
+      // 백엔드가 { ok, situation } 또는 { ok, latest } 중 어느 쪽으로든 실어 보낼 수 있다.
+      situation: isRecord(r.situation) || isRecord(r.latest)
+        ? normalizeSituationSnapshot(r.situation ?? r.latest)
         : null,
     };
   }
@@ -478,6 +479,12 @@ export function normalizePick(raw: unknown): PicksResponse["picks"][number] {
     ref_stop: num(raw.ref_stop) ?? num(raw.stop_loss_guide) ?? null,
     score: num(raw.score) ?? num(raw.confidence) ?? 0,
     reasoning_ko: str(raw.reasoning_ko) ?? str(raw.catalyst_summary_ko) ?? null,
+    // Wave 4 정보 품질 메타: 백엔드 RecommendedPick 필드 그대로 전달 (없으면 undefined).
+    quality_score: num(raw.quality_score) ?? undefined,
+    quality_grade: str(raw.quality_grade) ?? undefined,
+    independent_sources_u: num(raw.independent_sources_u) ?? undefined,
+    cross_window_k: num(raw.cross_window_k) ?? undefined,
+    official_source_backed: bool(raw.official_source_backed) ?? undefined,
   };
 }
 
@@ -814,14 +821,22 @@ function normalizeCellDelta(v: unknown): CellDeltaItem {
   };
 }
 
-function normalizeSectorShift(v: unknown): SectorShift {
+/** 섹터(카테고리 창) 모멘텀 이동 정규화. 백엔드 bias BULLISH/BEARISH/MIXED → UI UP/DOWN/FLAT. */
+export function normalizeSectorShift(v: unknown): SectorShift {
   const r = isRecord(v) ? v : {};
   const bias = str(r.bias)?.toUpperCase();
+  // 백엔드 cockpit_engine::situation::SectorShift.bias는 "BULLISH"|"BEARISH"|"MIXED".
+  // UI SectorShift.bias는 "UP"|"DOWN"|"FLAT"이므로 두 표기(기존 UP/DOWN 포함)를 모두 받는다.
   return {
     category: str(r.category) ?? "",
     avg_score: num(r.avg_score) ?? 0,
     delta_score: num(r.delta_score) ?? 0,
-    bias: bias === "UP" || bias === "DOWN" ? bias : "FLAT",
+    bias:
+      bias === "BULLISH" || bias === "UP"
+        ? "UP"
+        : bias === "BEARISH" || bias === "DOWN"
+          ? "DOWN"
+          : "FLAT",
   };
 }
 
@@ -898,10 +913,26 @@ const PLAYBOOK_ACTIONS: readonly PlaybookAction[] = [
   "REPLACE_REVIEW",
 ];
 
+/**
+ * 백엔드 cockpit_engine::playbook::PlaybookAction enum(SCREAMING_SNAKE_CASE 직렬화:
+ * HOLD/TRIM_PROFIT/DEFEND_WATCH/CUT_LOSS_ALERT/ROTATE_CANDIDATE)을 UI PlaybookAction
+ * 별칭으로 매핑한다. 이미 UI 표기("HOLD_TREND" 등)면 그대로 유지.
+ */
+function mapPlaybookAction(action: string): PlaybookAction | string {
+  switch (action) {
+    case "HOLD": return "HOLD_TREND";
+    case "TRIM_PROFIT": return "TAKE_PROFIT_PART";
+    case "DEFEND_WATCH": return "RISK_CAUTION";
+    case "CUT_LOSS_ALERT": return "STOP_LOSS_WARN";
+    case "ROTATE_CANDIDATE": return "REPLACE_REVIEW";
+    default: return action;
+  }
+}
+
 /** 서버 플레이북 행 → UI HoldingPlaybook. */
 export function normalizePlaybook(raw: unknown): HoldingPlaybook {
   const r = isRecord(raw) ? raw : {};
-  const action = str(r.action) ?? "HOLD_TREND";
+  const action = mapPlaybookAction(str(r.action) ?? "HOLD_TREND");
   const urgency = str(r.urgency) ?? "LOW";
   const rc = isRecord(r.replace_candidate) ? r.replace_candidate : null;
   return {

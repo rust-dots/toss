@@ -15,7 +15,9 @@ import {
   normalizeConnectorHealth,
   normalizeScorecard,
   normalizeHourlySituation,
+  normalizePick,
   normalizePlaybook,
+  normalizeSectorShift,
   normalizeEvidence,
 } from "../api/client";
 import type { CellView, TickMessage } from "../api/types";
@@ -297,6 +299,73 @@ describe("Dual-Schema 정규화 어댑터", () => {
     expect(s.summary.total_scored).toBe(3);
     expect(s.summary.hit_rate_pct).toBeCloseTo(66.66666666666666);
   });
+
+  it("normalizePick은 백엔드 품질 메타(quality_score 등 5종)를 전달한다", () => {
+    const p = normalizePick({
+      rank: 1,
+      ticker: "005930",
+      name_ko: "삼성전자",
+      jev_action: "BUY",
+      confidence: 0.9,
+      quality_score: 88,
+      quality_grade: "GOLD",
+      independent_sources_u: 5,
+      cross_window_k: 3,
+      official_source_backed: true,
+    });
+    expect(p.quality_score).toBe(88);
+    expect(p.quality_grade).toBe("GOLD");
+    expect(p.independent_sources_u).toBe(5);
+    expect(p.cross_window_k).toBe(3);
+    expect(p.official_source_backed).toBe(true);
+  });
+
+  it("normalizePick은 품질 메타가 null이면 필드를 undefined로 둔다(스냅샷 호환)", () => {
+    const p = normalizePick({
+      rank: 2,
+      ticker: "000660",
+      name_ko: "SK하이닉스",
+      jev_action: "BUY",
+      confidence: 0.7,
+      quality_score: null,
+      quality_grade: null,
+      independent_sources_u: null,
+      cross_window_k: null,
+      official_source_backed: null,
+    });
+    expect(p.quality_score).toBeUndefined();
+    expect(p.quality_grade).toBeUndefined();
+    expect(p.independent_sources_u).toBeUndefined();
+    expect(p.cross_window_k).toBeUndefined();
+    expect(p.official_source_backed).toBeUndefined();
+  });
+
+  it("normalizeSectorShift는 BULLISH/BEARISH/MIXED를 UP/DOWN/FLAT으로 변환한다", () => {
+    expect(normalizeSectorShift({ category: "C03", avg_score: 0.6, delta_score: 0.15, bias: "BULLISH" }).bias).toBe("UP");
+    expect(normalizeSectorShift({ category: "C03", avg_score: 0.4, delta_score: -0.2, bias: "BEARISH" }).bias).toBe("DOWN");
+    expect(normalizeSectorShift({ category: "C03", avg_score: 0.5, delta_score: 0.0, bias: "MIXED" }).bias).toBe("FLAT");
+    // 기존 UI 표기(UP/DOWN)도 유지된다.
+    expect(normalizeSectorShift({ category: "C03", avg_score: 0.6, delta_score: 0.1, bias: "UP" }).bias).toBe("UP");
+    expect(normalizeSectorShift({ category: "C03", avg_score: 0.4, delta_score: -0.1, bias: "DOWN" }).bias).toBe("DOWN");
+    // 알 수 없는 값은 FLAT 폴백.
+    expect(normalizeSectorShift({ category: "C03", avg_score: 0.5, delta_score: 0, bias: "SOMETHING" }).bias).toBe("FLAT");
+  });
+
+  it("normalizePlaybook은 Rust enum 액션(HOLD 등)을 UI 별칭으로 매핑한다", () => {
+    const mk = (action: string): string =>
+      normalizePlaybook({ ticker: "005930", name_ko: "삼성전자", action }).action;
+    expect(mk("HOLD")).toBe("HOLD_TREND");
+    expect(mk("TRIM_PROFIT")).toBe("TAKE_PROFIT_PART");
+    expect(mk("DEFEND_WATCH")).toBe("RISK_CAUTION");
+    expect(mk("CUT_LOSS_ALERT")).toBe("STOP_LOSS_WARN");
+    expect(mk("ROTATE_CANDIDATE")).toBe("REPLACE_REVIEW");
+    // 이미 UI 표기면 그대로 유지된다.
+    expect(mk("HOLD_TREND")).toBe("HOLD_TREND");
+    expect(mk("TAKE_PROFIT_PART")).toBe("TAKE_PROFIT_PART");
+    expect(mk("RISK_CAUTION")).toBe("RISK_CAUTION");
+    expect(mk("STOP_LOSS_WARN")).toBe("STOP_LOSS_WARN");
+    expect(mk("REPLACE_REVIEW")).toBe("REPLACE_REVIEW");
+  });
 });
 
 describe("Wave 4: 종합상황실 API 계약", () => {
@@ -367,6 +436,32 @@ describe("Wave 4: 종합상황실 API 계약", () => {
     expect((fetchFn.mock.calls[0]?.[1] as RequestInit | undefined)?.method).toBe("POST");
     expect(r.ok).toBe(true);
     expect(r.situation?.regime).toBe("CAUTION");
+  });
+
+  it("triggerHourlyCheck은 { ok, latest } 래퍼도 situation으로 파싱한다", async () => {
+    const fetchFn = vi.fn(async (_path: string, _init?: RequestInit) =>
+      ({
+        ok: true,
+        json: async () => ({ ok: true, latest: { checked_at: "y", regime: "RISK_OFF", regime_changed: true } }),
+      }) as never,
+    );
+    const client = mkClient({ fetchFn: fetchFn as never });
+    const r = await client.triggerHourlyCheck();
+    expect(r.ok).toBe(true);
+    expect(r.situation?.regime).toBe("RISK_OFF");
+  });
+
+  it("triggerHourlyCheck은 situation과 latest가 모두 없으면 null을 반환한다", async () => {
+    const fetchFn = vi.fn(async (_path: string, _init?: RequestInit) =>
+      ({
+        ok: true,
+        json: async () => ({ ok: true }),
+      }) as never,
+    );
+    const client = mkClient({ fetchFn: fetchFn as never });
+    const r = await client.triggerHourlyCheck();
+    expect(r.ok).toBe(true);
+    expect(r.situation).toBeNull();
   });
 
   it("normalizeHourlySituation은 malformed 입력을 크래시 없이 빈 응답으로 만든다", () => {
