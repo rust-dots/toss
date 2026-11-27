@@ -1,0 +1,101 @@
+[
+  {
+    "name": "fsc_press_candidate_1",
+    "url": "https://www.fsc.go.kr/pr/list",
+    "status": 200,
+    "ms": 85,
+    "bytes": 1871,
+    "err": null,
+    "head": "<!-- style -->\n<style>\n\t.page-404{text-align:center; width:700px; height: 500px; margin:0 auto;padding:10px 0 }\n\t.page-404 .logo-404{position: relative; margin: 0 auto; height: 87px; padding-top:20px;}\n\t.page-404 .logo-404 .logo-cont{padding: 30px 0px 0px 0px;}\n\t.page-404 .logo-404 .logo-cont img{width: 170px;}\n\t.page-404 .content-404{margin-top:50px; padding:40px 30px 60px; background-color: #EBF0FA;}\n\t.page-404 .content-404 dl dt{font-weight: 600; font-size: 24px; line-height: 30px; color: #1C3455;}\n\t.page-404 .content-404 dl dd{font-weight: 500; font-size: 20px; line-height: 26px; color: #3"
+  },
+  {
+    "name": "fsc_press_candidate_2",
+    "url": "https://www.fsc.go.kr/press",
+    "status": 404,
+    "ms": 73,
+    "bytes": 2798,
+    "err": null,
+    "head": "<!DOCTYPE html>\n<html lang=\"ko\" class=\"ko\">\n<head>\n\n\t<meta charset=\"UTF-8\">\n\t<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n\t<meta name=\"viewport\" content=\"width=device-width, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no\">\n    <meta name=\"description\" content=\"\">\n    <meta name=\"keywords\" content=\"\">\n\n    <!-- Fonts -->\n    <link href=\"https://fonts.googleapis.com/css?family=Open+Sans:300,400,600,700,800%7CShadows+Into+Light\" rel=\"stylesheet\" type=\"text/css\">\n\n\t<!-- Vendor CSS -->\n\t<link rel=\"stylesheet\" href=\"/humanframe/theme/developers/assets/vendor/bootstrap/css/bootstrap."
+  },
+  {
+    "name": "fsc_main",
+    "url": "https://www.fsc.go.kr/",
+    "status": 200,
+    "ms": 194,
+    "bytes": 30000,
+    "err": null,
+    "head": "<!DOCTYPE html>\r\n<html lang=\"ko\" class=\"ko\">\r\n<head>\r\n\t<title>\r\n\t\t금융위원회</title> \r\n\r\n\t<meta charset=\"UTF-8\">\r\n\t<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\r\n\t<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0,minimum-scale=1.0,maximum-scale=1.0,user-scalable=no\">\r\n    <meta name=\"keywords\" content=\"금융위원회, 금융위\">\r\n\t<meta name=\"robots\" content=\"index,follow\" />\r\n\t<link rel=\"shortcut icon\" href=\"/humanframe/global/assets/image/icon/favicon.ico\" type=\"image/x-icon\"/>\r\n\t<link rel=\"icon\" href=\"/humanframe/global/assets/image/icon/favicon.ico\" type=\"image/x-icon\"/>\r\n\t\r\n\t<!-- N"
+  },
+  {
+    "name": "moef_press_list",
+    "url": "https://www.moef.go.kr/lw/press/list.do",
+    "status": 200,
+    "ms": 178,
+    "bytes": 1771,
+    "err": null,
+    "head": "\r\n\r\n \r\n<!doctype html>\r\n<html lang=\"ko\">\r\n<head>\r\n<meta charset=\"utf-8\" />\r\n<meta name = \"format-detection\" content=\"telephone=no\" />\r\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, target-densitydpi=medium-dpi\" />\r\n<title>Error</title>\r\n<link rel=\"apple-touch-icon\" href=\"#\" />\r\n<!--[if lt IE 9]>\r\n<link rel=\"stylesheet\" href=\"/css/layout_ie.css;jsessionid=Rb02LZoipzkD_VS1IllDXn3A0e5fq3wJbzPe3ENb.node40\" />\r\n<script src=\"/js/html5shiv.js;jsessionid=Rb02LZoipzkD_VS1IllDXn3A0e5fq3wJbzPe3ENb.node40\"></script>\r\n<script s"
+  },
+  {
+    "name": "moef_press_list2",
+    "url": "https://www.moef.go.kr/lw/synap/list.do?menuId=201",
+    "status": 200,
+    "ms": 209,
+    "bytes": 1771,
+    "err": null,
+    "head": "\r\n\r\n \r\n<!doctype html>\r\n<html lang=\"ko\">\r\n<head>\r\n<meta charset=\"utf-8\" />\r\n<meta name = \"format-detection\" content=\"telephone=no\" />\r\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, target-densitydpi=medium-dpi\" />\r\n<title>Error</title>\r\n<link rel=\"apple-touch-icon\" href=\"#\" />\r\n<!--[if lt IE 9]>\r\n<link rel=\"stylesheet\" href=\"/css/layout_ie.css;jsessionid=t2blPycR05052TqdcGMRkMDPWHoV94vQ6SzhCVrG.node10\" />\r\n<script src=\"/js/html5shiv.js;jsessionid=t2blPycR05052TqdcGMRkMDPWHoV94vQ6SzhCVrG.node10\"></script>\r\n<script s"
+  },
+  {
+    "name": "dart_list_nokev",
+    "url": "https://opendart.fss.or.kr/api/list.json?corp_code=00126380&bgn_de=20261101&end_de=20261127",
+    "status": 200,
+    "ms": 171,
+    "bytes": 4694,
+    "err": null,
+    "head": "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0,minimum-scale=1.0,maximum-scale=1.0,user-scalable=no\" />\n<meta http-equiv=\"X-UA-Compatible\" content=\"ie=edge\" />\n<title>OpenDART시스템</title>\n<style>\n/* default */\nhtml {height:100%;}\ndiv, p, ul, li, table, th, td, textarea, input,  form, h1, h2, h3, h4, h5, h6, dt, dl, dd, em, address, cite,\nul, ol, dl, dd, dt, li {list-style-type:none;margin:0;padding:0px;color:#333;box-sizing:border-box;}\nbody {width:100%;height:100%;margin:0px;padding:0px;font-family:\"맑은 고딕\", \"Malgun Got"
+  },
+  {
+    "name": "dart_fnltt_nokev",
+    "url": "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json?corp_code=00126380&bsns_year=2025&reprt_code=11011",
+    "status": 200,
+    "ms": 132,
+    "bytes": 4694,
+    "err": null,
+    "head": "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0,minimum-scale=1.0,maximum-scale=1.0,user-scalable=no\" />\n<meta http-equiv=\"X-UA-Compatible\" content=\"ie=edge\" />\n<title>OpenDART시스템</title>\n<style>\n/* default */\nhtml {height:100%;}\ndiv, p, ul, li, table, th, td, textarea, input,  form, h1, h2, h3, h4, h5, h6, dt, dl, dd, em, address, cite,\nul, ol, dl, dd, dt, li {list-style-type:none;margin:0;padding:0px;color:#333;box-sizing:border-box;}\nbody {width:100%;height:100%;margin:0px;padding:0px;font-family:\"맑은 고딕\", \"Malgun Got"
+  },
+  {
+    "name": "odcloud_StockPriceInformationSvc",
+    "url": "https://api.odcloud.kr/api/StockPriceInformationSvc/v1/getStockPriceInfo?page=1&perPage=1",
+    "status": 401,
+    "ms": 47,
+    "bytes": 60,
+    "err": null,
+    "head": "{\"code\":-401,\"msg\":\"인증키는 필수 항목 입니다.\"}\n"
+  },
+  {
+    "name": "odcloud_GetStockSecuritiesInfoService",
+    "url": "https://api.odcloud.kr/api/GetStockSecuritiesInfoService/v1/getStockPriceInfo?page=1&perPage=1",
+    "status": 401,
+    "ms": 48,
+    "bytes": 60,
+    "err": null,
+    "head": "{\"code\":-401,\"msg\":\"인증키는 필수 항목 입니다.\"}\n"
+  },
+  {
+    "name": "odcloud_FscStockPriceService",
+    "url": "https://api.odcloud.kr/api/FscStockPriceService/v1/getStockPriceInfo?page=1&perPage=1",
+    "status": 401,
+    "ms": 31,
+    "bytes": 60,
+    "err": null,
+    "head": "{\"code\":-401,\"msg\":\"인증키는 필수 항목 입니다.\"}\n"
+  },
+  {
+    "name": "naver_news_nokev",
+    "url": "https://openapi.naver.com/v1/search/news.json?query=%EC%A3%BC%EC%8B%9D&display=5",
+    "status": 401,
+    "ms": 57,
+    "bytes": 113,
+    "err": null,
+    "head": "{\"errorMessage\":\"Not Exist Client ID : Authentication failed. (인증에 실패했습니다.)\",\"errorCode\":\"024\"}"
+  }
+]

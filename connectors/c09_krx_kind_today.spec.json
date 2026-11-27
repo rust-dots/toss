@@ -1,0 +1,46 @@
+{
+  "site_id": "c09_krx_kind_today",
+  "category": "C09",
+  "domain": "kind.krx.co.kr",
+  "protocol": "html_xhr",
+  "route_tier": "T2_REA_PUBLIC_XHR",
+  "feasibility": "READY_NO_KEY",
+  "method": "POST",
+  "url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do",
+  "headers": {
+    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+    "X-Requested-With": "XMLHttpRequest",
+    "Referer": "https://kind.krx.co.kr/disclosure/todaydisclosure.do?method=searchTodayDisclosureMain",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; X64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/javascript, */*; q=0.01"
+  },
+  "body_template": "method=searchTodayDisclosureSub&currentPageSize=100&pageIndex=1&orderMode=0&orderStat=D&marketType=&forward=todaydisclosure_sub&searchMode=&searchCodeType=&chose=S&todayFlag=Y&repIsuSrtCd=&kosdaqSegment=&selDate={TODAY_YYYY-MM-DD}&searchCorpName=&copyUrl=",
+  "poll_sec": 20,
+  "trust_weight": 0.99,
+  "auth_env": [],
+  "extractors": {
+    "type": "html_css",
+    "selectors": {
+      "row": "section.scrarea table.list tbody tr",
+      "time": "td.first.txc (HH:MM)",
+      "corp": "tr td:nth-child(2) (회사명 + 시장구분 아이콘 img alt)",
+      "summary": "tr td:nth-child(3) (공시제목, a 요소)",
+      "detail_link": "tr td:nth-child(3) a onclick 시 dialogOpen('rcept_no=...') 파라미터",
+      "viewer_btn": "tr td:last-child (웹/등록 버튼)"
+    },
+    "notes": "REA 실증(rea-evidence/jonghwan_krx_kind_post_probe_result2.json): Akamai sensor 토큰·쿠키 없이 순수 POST 1회로 200 OK·15건 공시 행 반환(154ms, UTF-8 아닌 euc-kr/CP949 응답이므로 디코딩 주의). 현재 페이지 pageSize 15→100 상향 파라미터도 동일 폼으로 전송."
+  },
+  "default_cells": ["C09-01", "C09-03", "C09-04", "C09-05", "C09-06", "C09-07", "C09-08"],
+  "token_bucket_per_min": 3,
+  "rea_evidence_ref": "rea-evidence/krx_kind.evidence.json#request-91/92 (캡처 body sha256=8ad7eb9c...)",
+  "probe_override_url": null,
+  "limitations": [
+    "응답 charset이 euc-kr 계열(CP949) — UTF-8 고정 파싱 시 한글 깨짐.",
+    "Akamai CDN이 sensor XHR(/g929pR4Se0fGNAy3MA/...)을 함께 호출하나, 실측상 이 토큰 없이도 공시 목록 XHR은 성공 — 단, 동일 IP 고빈도 호출 시 Akamai 차단(403/챌린지) 전환 가능성은 상존(조건부 리스크). 20초 폴링·토큰버킷 3/min으로 완화.",
+    "공시 상세 본문은 dialog 뷰어(rcept_no)로 별도 호출 필요.",
+    "장외시간(자정~새벽) selDate=전일 처리 로직 필요."
+  ],
+  "fallback_site_id": "c09_opendart_list",
+  "spec_paths": [],
+  "spec_channels": []
+}

@@ -1,0 +1,20 @@
+{
+  "probe_url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do",
+  "captured_body_sha256": "8ad7eb9cb946df2073e26dc820e4c9e5cd00d46c743fd2a4d9f1c3545365ed5a",
+  "results": [
+    {
+      "tag": "direct_post_no_context",
+      "status": 200,
+      "ms": 149,
+      "err": null,
+      "snippet": "\r\n\r\n\r\n\r\n\r\n\r\n\r\n<section class=\"scrarea type-00\">\r\n\r\n\r\n\r\n\t<table class=\"list type-00 mt10\" summary=\"시간, 회사명, 공시제목, 제출인, 차트/주가\">\r\n\t\t<caption>목록</caption>\r\n\t\t<colgroup>\r\n\t\t\t<col width=\"9%\" />\r\n\t\t\t<col width=\"22%\" />\r\n\t\t\t<col width=\"*\" />\r\n\t\t\t<col width=\"16%\" />\r\n\t\r\n\t\t\t<col width=\"9%\" />\r\n\r\n\t\t</colgroup>\r\n\t\t<thead>\r\n\t\t\t<tr class=\"first active\" id=\"title-contents\">\r\n\t\t\t</tr>\r\n\t\t</thead>\r\n\t\t<tbody>\r\n\t\t\r\n\t\t\t\r\n\t\t\t\r\n\t\t\t<tr id=\"parkman\" class=\"first\">\r\n\t\t\t\t<td class=\"first txc\">20:14</td>\r\n\t\t\t\t<td><img src='/images/common/icn_t_konex.gif' class='vmiddle legend' alt='코넥스'> <a id=\"companysum\" href=\"#companysum\" onclick=\"companysummary_open('21231'); return false;\" title='오건에코텍'> 오건에코텍</a> </td>\r\n\t\t\t\t<td><a href=\"#viewer\" onclick=\"openDisclsViewer('20261127001173','')\" title='기타시장안내(정리매매 보류 관련)'>기타시장안내(정리매매 보류 관련)</a></td>\r\n\t\t\t\t<td>코넥스시장</td>\r\n\r\n\t\t\t\t<td class=\"txc\">\r\n\t\t\t\t\r\n\t\t\t\t\t<a href=\"#\" title=\"공시차트\" class=\"btn ico chart-00\" onclick=\"openDisclsChart('21231');return false;\"><span>공시차트</span></a>\r\n\t\t\t\t\t<a href=\"#\" title=\"주가차트\" class=\"btn ico chart-01\" onclick=\"fnPopStockPrices('21231');return false;\"><span>주가차트</span></a>\r\n\t\t\t\t\r\n\t\t\t\t</td>\t\r\n\r\n\t\t\t</tr>\r\n\t\t\t\r\n\t\t\t<tr id=\"parkman\" >\r\n\t\t\t\t<td class=\"first txc\">20:14</td>\r\n\t\t\t\t<td><img src='/images/common/icn_t_konex.gif' class='vmiddle legend' alt='코넥스'> <a id=\"companysum\" href=\"#companysum\" onclick=\"companysummary_open('21231'); return false;\" title='오건에코텍'> 오건에코텍</a> </td>\r\n\t\t\t\t<td><a href=\"#viewer\" onclick=\"openDisclsViewer('20261127001174',"
+    },
+    {
+      "tag": "get_then_post",
+      "status": 200,
+      "ms": 241,
+      "err": null,
+      "snippet": "\r\n\r\n\r\n\r\n\r\n\r\n\r\n<section class=\"scrarea type-00\">\r\n\r\n\r\n\r\n\t<table class=\"list type-00 mt10\" summary=\"시간, 회사명, 공시제목, 제출인, 차트/주가\">\r\n\t\t<caption>목록</caption>\r\n\t\t<colgroup>\r\n\t\t\t<col width=\"9%\" />\r\n\t\t\t<col width=\"22%\" />\r\n\t\t\t<col width=\"*\" />\r\n\t\t\t<col width=\"16%\" />\r\n\t\r\n\t\t\t<col width=\"9%\" />\r\n\r\n\t\t</colgroup>\r\n\t\t<thead>\r\n\t\t\t<tr class=\"first active\" id=\"title-contents\">\r\n\t\t\t</tr>\r\n\t\t</thead>\r\n\t\t<tbody>\r\n\t\t\r\n\t\t\t\r\n\t\t\t\r\n\t\t\t<tr id=\"parkman\" class=\"first\">\r\n\t\t\t\t<td class=\"first txc\">20:14</td>\r\n\t\t\t\t<td><img src='/images/common/icn_t_konex.gif' class='vmiddle legend' alt='코넥스'> <a id=\"companysum\" href=\"#companysum\" onclick=\"companysummary_open('21231'); return false;\" title='오건에코텍'> 오건에코텍</a> </td>\r\n\t\t\t\t<td><a href=\"#viewer\" onclick=\"openDisclsViewer('20261127001173','')\" title='기타시장안내(정리매매 보류 관련)'>기타시장안내(정리매매 보류 관련)</a></td>\r\n\t\t\t\t<td>코넥스시장</td>\r\n\r\n\t\t\t\t<td class=\"txc\">\r\n\t\t\t\t\r\n\t\t\t\t\t<a href=\"#\" title=\"공시차트\" class=\"btn ico chart-00\" onclick=\"openDisclsChart('21231');return false;\"><span>공시차트</span></a>\r\n\t\t\t\t\t<a href=\"#\" title=\"주가차트\" class=\"btn ico chart-01\" onclick=\"fnPopStockPrices('21231');return false;\"><span>주가차트</span></a>\r\n\t\t\t\t\r\n\t\t\t\t</td>\t\r\n\r\n\t\t\t</tr>\r\n\t\t\t\r\n\t\t\t<tr id=\"parkman\" >\r\n\t\t\t\t<td class=\"first txc\">20:14</td>\r\n\t\t\t\t<td><img src='/images/common/icn_t_konex.gif' class='vmiddle legend' alt='코넥스'> <a id=\"companysum\" href=\"#companysum\" onclick=\"companysummary_open('21231'); return false;\" title='오건에코텍'> 오건에코텍</a> </td>\r\n\t\t\t\t<td><a href=\"#viewer\" onclick=\"openDisclsViewer('20261127001174',"
+    }
+  ]
+}

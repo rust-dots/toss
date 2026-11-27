@@ -1,0 +1,46 @@
+{
+  "evidence_id": "ev_46c25fdaa1e189017751a5441150c611bf55a1e8957e782f9568f3ca1bad27c2",
+  "captured_at": "2026-11-27T12:06:52Z",
+  "target": "https://www.fsc.go.kr/no010101 (금융위 보도자료 목록)",
+  "browser": { "mode": "launch", "product": "Chromium", "version": "158.0.8127.38", "headless": true },
+  "capture_settings": { "events": ["network"], "network": { "request_body": true, "response_body": false, "header_values": false } },
+  "findings": {
+    "total_requests": 83,
+    "post_requests": 0,
+    "xhr_requests": 1,
+    "xhr_detail": [{ "transaction_id": "request-45", "method": "GET", "url": "https://www.fsc.go.kr/no010101" }],
+    "conclusion": "보도자료 목록(/no010101)은 서버사이드 렌더링 HTML이다. XHR/RSS 엔드포인트는 관측되지 않았다(83건 전부 document/css/js/img). DOM에는 board-list-wrap > ul > li 구조로 제목(title 속성) + 상세 링크(/no010101/<게시글ID>) + 날짜(.day)가 포함되며, 페이지네이션은 '페이지 1/1551', 총 15505건이다.",
+    "dom_sample": {
+      "structure": "div.board-list-wrap > ul > li > div.inner > div.cont > div.subject > a[href='/no010101/<id>'][title='<제목>'] + div.day='<YYYY-MM-DD>'",
+      "latest_rows": [
+        { "id": 88261, "title": "2026년도 금융회사 지역재투자 평가결과 발표", "date": "2026-11-27" },
+        { "id": 88256, "title": "금융시장 동향 및 증시안정조치 진행상황 점검", "date": "2026-11-27" },
+        { "id": 88250, "title": "금융회사 검사‧제재‧인허가 전반의 공공성과 투명성을 제고합니다 - 「금융행정 쇄신방안」 마련", "date": "2026-11-27" },
+        { "id": 88245, "title": "이억원 금융위원장, 메리츠지주 김용범 부회장과 만나 민간 자본시장 개혁기구 구성 및 운영방안 논의", "date": "2026-11-27" }
+      ],
+      "pagination": { "page": 1, "total_pages": 1551, "total_posts": 15505 }
+    }
+  },
+  "rss_check": {
+    "https://www.fsc.go.kr/rss/press": { "status": 200, "verdict": "soft-404 (HTML 404 페이지 반환, RSS 아님)" },
+    "legacy_rss_path": "구 RSS(503)와 신규 RSS 모두 소멸. RSS 경로 없음 확인."
+  },
+  "limitations": [
+    "response_body는 캡처하지 않았음(request_body만 true).",
+    "단일 세션 캡처로 사이트 개편 시 구조 변경 가능."
+  ],
+  "moef_confirmation": {
+    "evidence_id": "ev_680307487869859722f5819af545e11418024e11d233ad6117e68593647e08b5",
+    "target": "https://www.moef.go.kr/nw/nes/nesdta.do?bbsId=MOSFBBS_000000000028&menuNo=4010100 (기재부 보도·참고자료)",
+    "total_requests": 77,
+    "post_requests": 0,
+    "xhr_requests": 0,
+    "conclusion": "기재부 보도자료도 서버사이드 렌더링 HTML이다. XHR/RSS 없음. 목록은 ul.boardType3.explnList > li > h3 > a[href=javascript:fn_egov_select('MOSF_<id>')] 구조이며 제목+날짜(.date)가 포함된다. 상세 페이지는 POST 폼 제출(fn_egov_select)로 이동하므로 정적 링크가 아니어서 폼 파라미터 재현이 필요하다.",
+    "dom_sample": [
+      { "id": "MOSF_000000000080084", "title": "시장상황점검회의 개최", "date": "2026.11.27." },
+      { "id": "MOSF_000000000080066", "title": "「한중일 및 아세안+3 재무차관 및 중앙은행 부총재 회의」 참석 및 주요인사 면담 결과", "date": null },
+      { "id": "MOSF_000000000080049", "title": "개인투자용 국채 12월 발행 미실시", "date": "2026.11.26." },
+      { "id": "MOSF_000000000080077", "title": "26.12월 국고채, 재정증권, 원화표시 외평채 발행 계획", "date": null }
+    ]
+  }
+}

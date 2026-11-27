@@ -1,0 +1,39 @@
+{
+  "site_id": "c09_einfomax_rss",
+  "category": "C09",
+  "domain": "news.einfomax.co.kr",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://news.einfomax.co.kr/rss/allArticle.xml",
+  "headers": { "User-Agent": "radial-cockpit/0.1" },
+  "body_template": null,
+  "poll_sec": 20,
+  "trust_weight": 0.85,
+  "auth_env": [],
+  "extractors": {
+    "type": "xml",
+    "paths": {
+      "item": "rss.channel.item[*]",
+      "title": "item.title",
+      "link": "item.link",
+      "description": "item.description",
+      "pub_date": "item.pubDate",
+      "category": "item.category",
+      "author": "item.author"
+    },
+    "notes": "연합인포맥스 전체기사 RSS. 채권/통화/공시 속보 강점 — C09 속보 1차 원천. 인증·키 불필요 실측 완료(200 OK, application/xml)."
+  },
+  "default_cells": ["C09-01", "C09-09"],
+  "token_bucket_per_min": 3,
+  "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c09_einfomax_rss",
+  "probe_override_url": "https://news.einfomax.co.kr/rss/allArticle.xml",
+  "limitations": [
+    "RSS 항목 수는 최신 수십 건으로 제한 — 과거 조회 불가.",
+    "일부 기사 유료 전문(paywalled 본문)은 RSS 요약만 제공 — 본문 스크래핑 금지, 요약만 사용."
+  ],
+  "fallback_site_id": "c09_hankyung_rss",
+  "spec_paths": [],
+  "spec_channels": []
+}
