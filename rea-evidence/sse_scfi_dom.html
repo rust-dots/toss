@@ -1,0 +1,654 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Shanghai Shipping Exchange Institute(Prep.)</title>
+<link href="/resource/css/allen.css" rel="stylesheet" type="text/css">
+<link href="/resource/css/secondmenu.css" rel="stylesheet" type="text/css">
+<link href="/resource/css/indices_list.css" rel="stylesheet" type="text/css">
+<style rel="stylesheet" type="text/css">
+<!--
+.height1000 {
+    height: 440px;
+}
+
+.STYLE1 {
+    font-weight: bold
+
+.list_bottom1 {
+	height: 60px;
+	width: 755px;
+	text-align: left;
+}
+-->
+</style>
+<link href="../resource/css/indseasingle.css" rel="stylesheet" type="text/css">
+<script language="javascript" type="text/javascript" src="/resource/img/flash/flash.js"></script>
+<script language="javascript" type="text/javascript" src="/js/jquery/jquery.js"></script>
+<script language="javascript" type="text/javascript" src="/js/jquery/jquery.form.js"></script>
+<script language="javascript" type="text/javascript" src="/js/login/login.js"></script>
+<script language="javascript" type="text/javascript" src="/js/jquery.modal.js"></script>
+<link rel="stylesheet" href="/resource/css/jquery.modal.css">
+<link href="/resource/css/changePWD.css" rel="stylesheet" type="text/css">
+<script language="javascript" type="text/javascript" src="/js/singleIndex/single.js"></script>
+<script language="javascript" type="text/javascript" src="/js/domainname.js"></script>
+<script language="javascript" type="text/javascript">
+
+    $(document).ready(function () {
+
+        isLogin2();
+
+      $.ajax({
+          url:  "/currentIndex",
+          type: "GET",
+          dataType: "json",
+          data: {indexName:"scfi"},
+          success: function (result) {
+              var status = result["status"];
+              var msg = result["msg"];
+              if(status ==0){
+                  alert(msg);
+              }else {
+                  var data = result["data"];
+                  var currentDate =data["currentDate"];
+                  var lastDate = data["lastDate"];
+                  var lineDataList = data["lineDataList"];
+                  $("#currdate").text(currentDate);
+                  $("#lastdate").text(lastDate);
+                  for(var j=0;j<lineDataList.length;j++){
+                      var lineData = lineDataList[j];
+                      var properties = lineData["properties"];
+                      var lineName_EN;
+                      var unit_EN;
+                      var weighting_EN;
+                      for(var k in properties){
+                          if(k=="lineName_EN"){
+                              lineName_EN= properties[k];
+                          }
+                          if(k=="unit_EN"){
+                              unit_EN = properties[k];
+                          }
+                          if(k=="weighting_EN"){
+                              weighting_EN = properties[k];
+                          }
+                      }
+                      if(j==0){
+                          var currentContent = lineData["currentContent"];
+                          var lastContent = lineData["lastContent"];
+                          var absolute = lineData["absolute"];
+                          var trString = " <tr>\n" +
+                              "        <td height=\"28\" class=\"list_right\">"+ lineName_EN +"</td>\n" +
+                              "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx1\">"+unit_EN+"</span></td>\n" +
+                              "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx2\">"+weighting_EN+"</span></td>\n" +
+                              "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx3\">"+setPrecision(lastContent,2)+"</span></td>\n" +
+                              "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx4\">"+setPrecision(currentContent,2)+"</span></td>\n" +
+                              "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx5\">"+setPrecision(absolute,2)+"</span></td>\n" +
+                              "    </tr>";
+
+                      }else {
+                          var currentContent = lineData["currentContent"];
+                          var lastContent = lineData["lastContent"];
+                          var absolute = lineData["absolute"];
+                          var trString = " <tr>\n" +
+                              "        <td height=\"28\" class=\"list_right\">"+ lineName_EN +"</td>\n" +
+                              "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx1\">"+unit_EN+"</span></td>\n" +
+                              "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx2\">"+weighting_EN+"</span></td>\n" +
+                              "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx3\">"+showEmpty(setPrecision(lastContent,0))+"</span></td>\n" +
+                              "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx4\">"+showEmpty(setPrecision(currentContent,0))+"</span></td>\n" +
+                              "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx5\">"+showEmpty(setPrecision(absolute,0))+"</span></td>\n" +
+                              "    </tr>";
+
+                      }
+
+                      $('.indiceslist').append(trString);
+                  }
+
+                  var trEndString3 =
+                      " <tr>\n" +
+                      "        <td colspan=\"6\" class=\"list_bottom1\">" +
+                      "　<span class=\"STYLE1\">Issued by SSEI<br/></span>" +
+                      "　<span class=\"STYLE1\">For any inquiry or subscription issue, please contact: <br/></span>" +
+                      "　<span class=\"STYLE1\">Mr. Wang:&nbsp;&nbsp;008621-65151166#1708</span><br/>" +
+                      "　<span class=\"STYLE1\">Email:&nbsp;&nbsp;sales@sse.net.cn    <br/></span>"+
+                      "</td>\n" +
+                      "    </tr>";
+
+                  $(".indiceslist").append(trEndString3);
+              }
+          }
+      })
+    });
+
+    function querySCFI2(){
+
+        $.ajax({
+            type: "POST",
+            dataType: "json",
+            url: "/islogin2",
+            data: "",
+            success: function (result) {
+                if(result==false){
+                    alert("please login !");
+                }else {
+                    var d = $('#indexDateInput').val();
+                    if (!validInputDate(d)) {
+                        alert("The format of the date is wrong, please input the correct one(yyyy-mm-yy).");
+                    }else {
+                    $.ajax({
+                        url:  "/singleIndex/scfi",
+                        type: "GET",
+                        dataType: "json",
+                        data: {date: new Date(Date.parse($("#indexDateInput").val()+' 00:00:00'))},
+                        success: function (result) {
+                            var status = result["status"];
+                            var msg = result["msg"];
+                            if (status == 0) {
+                                alert(msg);
+                            } else {
+
+                                var data = result["data"];
+                                var currentDate = data["currentDate"];
+                                var lastDate = data["lastDate"];
+                                var lineDataList = data["lineDataList"];
+
+                                $(".indiceslist").empty();
+
+                             var trHead ="<tr>\n"+
+                                 "<td class=\"listtitle\" colspan=\"6\">Shanghai Containerized Freight Index</td>\n"+
+                                 "</tr>\n"+
+                                 "<tr>\n"+
+                                "<td width=\"330\" height=\"70\" align=\"center\" valign=\"middle\" class=\"list_head\">Description</td>\n"+
+                                 "   <td width=\"75\" align=\"center\" valign=\"middle\" class=\"list_head\"><p>Unit</p></td>\n" +
+                                "<td width=\"65\" class=\"list_head\"><p>Weighting</p></td>\n"+
+                                "<td width=\"95\" align=\"center\" valign=\"middle\" class=\"list_head\"><p>Previous Index</p>\n"+
+                                "<span id=\"lastdate\">"+ lastDate +"</span></td>\n"+
+                                "<td width=\"95\" align=\"center\" valign=\"middle\" class=\"list_head\"><p>Current Index</p>\n" +
+                                "<span id=\"currdate\">"+ currentDate +"</span></td>\n" +
+                                "<td align=\"center\" valign=\"middle\" class=\"list_head\"><p>Compare With Last Week</p></td>\n" +
+                                "</tr>";
+
+                                $(".indiceslist").append(trHead);
+
+                                for (var j = 0; j < lineDataList.length; j++) {
+                                    var lineData = lineDataList[j];
+                                    var properties = lineData["properties"];
+                                    var lineName_EN;
+                                    var unit_EN;
+                                    var weighting_EN;
+                                    for (var k in properties) {
+                                        if (k == "lineName_EN") {
+                                            lineName_EN = properties[k];
+                                        }
+                                        if(k=="unit_EN"){
+                                            unit_EN = properties[k];
+                                        }
+                                        if(k=="weighting_EN"){
+                                            weighting_EN = properties[k];
+                                        }
+                                    }
+                                    var currentContent = lineData["currentContent"];
+                                    var lastContent = lineData["lastContent"]
+                                    var absolute = lineData["absolute"];
+
+                                    var trString = " <tr>\n" +
+                                        "        <td height=\"28\" class=\"list_right\">"+ lineName_EN +"</td>\n" +
+                                        "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx1\">"+unit_EN+"</span></td>\n" +
+                                        "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx2\">"+weighting_EN+"</span></td>\n" +
+                                        "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx3\">"+showEmpty(setPrecision(lastContent,2))+"</span></td>\n" +
+                                        "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx4\">"+showEmpty(setPrecision(currentContent,2))+"</span></td>\n" +
+                                        "        <td align=\"center\" valign=\"middle\" class=\"ind_td\"><span class=\"idx5\">"+showEmpty(setPrecision(absolute,2))+"</span></td>\n" +
+                                        "    </tr>";
+                                    $('.indiceslist').append(trString);
+                                }
+                                var trEndString = " <tr>\n" +
+                                    "        <td colspan=\"6\" class=\"list_bottom\">　<span class=\"STYLE1\">Issued by SSEI </span></td>\n" +
+                                    "    </tr>";
+                                $(".indiceslist").append(trEndString);
+                            }
+
+                        }
+                    })
+                }
+                }
+            }
+        })
+
+    }
+
+</script>
+<link href="/resource/css/update2026.css" rel="stylesheet" type="text/css"></head>
+
+
+
+
+
+<body><div class="update_head">
+    <div class="chinese"><a href="https://www.sse.net.cn">进入中文版</a></div>
+</div>
+
+
+<div id="menu" class="whitezi">
+
+&nbsp;&nbsp;&nbsp;&nbsp;
+<a href="/home">Home</a>
+&nbsp;&nbsp;&nbsp;&nbsp;
+<a href="/brief/introen.jsp">About us </a>
+&nbsp;&nbsp;&nbsp;&nbsp;
+<a href="/indices/ccfinew.jsp">Freight Indices</a>
+
+&nbsp;&nbsp;&nbsp;&nbsp;
+<a href="/filingen/aboutfiling.jsp">Freight Rate Filing</a>
+&nbsp;&nbsp;&nbsp;&nbsp;
+
+</div>
+
+<div class="row">
+<div style="float: left; width: 180px; margin-right: 10px; margin-left: 15px">
+    
+    
+
+<h4 style="color: #999999; text-align: center; padding: 10px; font-size: 18px; font-weight: bold">Freight
+    Indices</h4>
+<ul class="nav nav-list bs-docs-sidenav" style="margin-bottom: 20px;">
+    <li style="line-height: 36px; font-size: 16px; font-weight: bold; background-color: #d3d3d3;">Introduction
+    </li>
+    <li style="text-indent: 20px">
+        <a href="introduction_ctfi_new.jsp"><i class="icon-chevron-right"></i>About Indices</a>
+    </li>
+
+
+
+    <li style="text-indent: 20px">
+        <a href="ContractTemplate.jsp"><i class="icon-chevron-right"></i>Contract Template</a>
+    </li>
+    <li style="line-height: 36px; font-size: 16px; font-weight: bold; background-color: #d3d3d3;">Indices</li>
+    <li style="text-indent: 20px">
+        <a href="./ccfinew.jsp"><i class="icon-chevron-right"></i>CCFI</a>
+    </li>
+    <li class="active" style="text-indent: 20px">
+        <a href="./scfinew.jsp"><i class="icon-chevron-right"></i>SCFI</a>
+    </li>
+    <li style="text-indent: 20px">
+        <a href="scfisnew.jsp"><i class="icon-chevron-right"></i>SCFIS</a>
+    </li>
+    <li style="text-indent: 20px">
+        <a href="cbfinew.jsp"><i class="icon-chevron-right"></i>CBFI</a>
+    </li>
+    <li style="text-indent: 60px">
+        <a href="cbcfinew.jsp"><i class="icon-chevron-right"></i>CBCFI</a>
+    </li>
+    <li style="text-indent: 60px">
+        <a href="./cbofinew.jsp"><i class="icon-chevron-right"></i>CBOFI</a>
+    </li>
+    <li style="text-indent: 60px">
+        <a href="./cbgfinew.jsp"><i class="icon-chevron-right"></i>CBGFI</a>
+    </li>
+    <li style="text-indent: 20px">
+        <a href="./cdfinew2.jsp"><i class="icon-chevron-right"></i>CDFI</a>
+    </li>
+    <li style="text-indent: 20px">
+        <a href="./fdinew2.jsp"><i class="icon-chevron-right"></i>FDI</a>
+    </li>
+    <li style="text-indent: 20px">
+        <a href="./ctfinew2.jsp"><i class="icon-chevron-right"></i>CTFI</a>
+    </li>
+    <li style="text-indent: 20px">
+        <a href="./csinew.jsp"><i class="icon-chevron-right"></i>CSI</a>
+    </li>
+    <li style="text-indent: 20px">
+        <a href="./cicfinew2.jsp"><i class="icon-chevron-right"></i>CICFI</a>
+    </li>
+    <li style="text-indent: 20px">
+        <a href="./seafinew2.jsp"><i class="icon-chevron-right"></i>SEAFI</a>
+    </li>
+    <li style="text-indent: 20px">
+        <a href="./srftinew2.jsp"><i class="icon-chevron-right"></i>SRFTI</a>
+    </li>
+    <li style="text-indent: 20px">
+        <a href="./brstinew2.jsp"><i class="icon-chevron-right"></i>BRSTI</a>
+    </li>
+    <li style="text-indent: 60px">
+        <a href="./brtvinew2.jsp"><i class="icon-chevron-right"></i>BRTVI</a>
+    </li>
+    <li style="text-indent: 60px">
+        <a href="./brcvinew2.jsp"><i class="icon-chevron-right"></i>BRCVI</a>
+    </li>
+    <li style="text-indent: 60px">
+        <a href="./srfinew2.jsp"><i class="icon-chevron-right"></i>SRFI</a>
+    </li>
+    
+    <li style="text-indent: 20px">
+        <a href="gcspi_main.jsp"><i class="icon-chevron-right"></i>GCSPI</a>
+    </li>
+    <li style="text-indent: 60px">
+        <a href="gcspi_main.jsp"><i class="icon-chevron-right"></i>MTSR</a>
+    </li>
+    <li style="text-indent: 60px">
+        <a href="gcspi_ca.jsp"><i class="icon-chevron-right"></i>CASR</a>
+    </li>
+    <li style="text-indent: 60px">
+        <a href="./gcspi_port.jsp"><i class="icon-chevron-right"></i>PCSR</a>
+    </li>
+    
+    
+    <li style="text-indent: 20px">
+        <a href="twfi.jsp"><i class="icon-chevron-right"></i>TWFI</a>
+    </li>
+    
+    <li style="text-indent: 20px">
+        <a href="ccri.jsp"><i class="icon-chevron-right"></i>CCRI</a>
+    </li>
+    
+    <li>
+        <a href="/eninfo/MarketReport/index.shtml"><i class="icon-chevron-right"></i>Report</a>
+    </li>
+
+
+
+    <li>
+        <a href="/eninfo/Bulletin/index.shtml"><i class="icon-chevron-right"></i>Bulletin</a>
+    </li>
+
+
+
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+</div>
+<div id="emb" style="margin-top: 10px; width: 760px; float: left;">
+<div id="indexImgLoginTip" class="login01" style="display: block; padding-right: 0">
+      <form id="form1" name="loginform" method="post" action="/authentication/form">
+          <div style="display: none">
+              <input type="text" name="CSRFToken" value="ce7ab91d-9748-4cd2-b6cf-fbff3ab311f0">
+          </div>
+        <table width="210" border="0" cellpadding="0" cellspacing="0">
+          <tbody><tr>
+            <td width="73" height="24" align="right" valign="middle">Username:</td>
+            <td width="137" align="left" valign="middle"><input id="indexUser" name="username" type="text" class="input2"></td>
+          </tr>
+
+          <tr>
+            <td height="24" align="right" valign="middle">Password:</td>
+            <td align="left" valign="middle"><input id="indexPWD" autocomplete="off" name="password" type="password" class="input2"></td>
+          </tr>
+
+          <tr>
+            <td height="35" align="right" valign="middle">Verification Code:</td>
+              <td align="left" valign="middle"><input id="indexCHK" name="imageCode" type="text" class="input2 input3" size="4" maxlength="4">
+                  <a href="javascript:changeIMG();" title="Click to change another picture">
+                  <img src="/code/image" width="42" height="20" hspace="10" align="absmiddle" id="indexCHKImg">
+              </a></td>
+          </tr>
+
+          <tr>
+            <td height="45" colspan="2" align="center" valign="middle"><img src="/resource/img/button/loginan_outen.gif" width="186" height="30" style="cursor:pointer" name="indexLoginButton" id="indexLoginButton" onclick="toLogin()"></td>
+          </tr>
+
+        </tbody></table>
+      </form>
+</div>
+<div id="loginIndexFront" class="login01" style="padding-right: 0px; display: none;">
+      <form id="form2" name="loginform" method="post" action="">
+          <div style="display: none">
+              <input type="text" name="CSRFToken" value="ce7ab91d-9748-4cd2-b6cf-fbff3ab311f0">
+          </div>
+	    <table width="210" border="0" cellpadding="0" cellspacing="0">
+	      <tbody><tr> 
+	        <td width="73" height="24" align="right" valign="middle">User:</td>
+	        <td width="137" align="left" valign="middle"><input id="indexUserInfo" name="indexUserInfo" type="text" class="input2"></td>
+	      </tr>
+	      <tr> 
+	        <td height="24" align="right" valign="middle">Username:</td>
+        <td align="left" valign="middle"><input id="indexUserName" name="indexUserName" type="text" class="input2"></td>
+	      </tr>
+	      <tr>
+              <td height="40" colspan="2" align="center" valign="middle"><img src="/resource/img/button/changepwden.png" width="186" height="30" style="cursor:pointer" name="changePwdButton" id="changePwdButton" onclick="showChangePwdDlg(true)"></td>
+	      </tr>
+	      <tr> 
+	        <td height="40" colspan="2" align="center" valign="middle"><img src="/resource/img/button/logout_outen.gif" width="186" height="30" style="cursor:pointer" name="indexLogoutButton" id="indexLogoutButton" onclick="tologout()"></td>
+	      </tr>
+	    </tbody></table>
+      </form>
+</div>
+<form class="login_form modal" id="changePwdForm" style="display:none;">
+    <h3>Please change your password</h3>
+    <p><label>Original password:</label><input type="password" autocomplete="off" id="originalPwd" name="originalPwd"></p>
+    <p><label>New password:</label><input type="password" autocomplete="off" id="newPwd" name="newPwd"></p>
+    <p><label>Confirm password:</label><input type="password" autocomplete="off" id="confirmPwd" name="confirmPwd"></p>
+    <div style="display: none">
+        <input type="text" name="CSRFToken" value="ce7ab91d-9748-4cd2-b6cf-fbff3ab311f0">
+    </div>
+    <p id="msg" style="display: none; color: red"></p>
+    <div style="text-align: center; margin: 10px 0 10px 0">
+        <input type="button" style="cursor:pointer; width: 150px;height: 30px; background-color: #1C80BE; color: white; font-weight: bold" value="Change" onclick="changePWD(true)">
+    </div>
+</form>
+<div class="indsea_back" style="height: 40px"><img src="../resource/img/2010/ind_single.gif" width="221" height="32" hspace="20" border="0" usemap="#Map">
+    <map name="Map" id="Map">
+        <area shape="rect" coords="109,0,221,30" href="scfiadvancenew.jsp">
+    </map>
+</div>
+<div id="divIndexDate" class="indsea_y indsea_d ind_adsea" style="height: 130px; padding-left: 10px; padding-right: 10px; width: 502px">
+    <table id="fSelLine" name="fSelLine" width="400" border="0" cellspacing="0" cellpadding="0" style="margin-left: 50px;">
+        <tbody><tr>
+            <td><span class="seatitl">Please input the period: (YYYY-MM-DD)</span></td>
+            <td><input id="indexDateInput" name="indexDateInput" type="text" class="seainput" size="20" maxlength="10">
+            </td>
+        </tr>
+        <tr>
+            <td align="center" colspan="2">
+                <a href="javascript:querySCFI2();">
+                    <img src="../resource/img/button/search_an.gif" width="87" height="23">
+                </a>
+            </td>
+        </tr>
+    </tbody></table>
+</div>
+<table width="670" border="0" cellpadding="0" cellspacing="0" class="indiceslist" style="margin-right: 0">
+    <tbody><tr>
+        <td class="listtitle" colspan="6">Shanghai Containerized Freight Index&nbsp;&nbsp;&nbsp;&nbsp;<a style="color: white;padding: 5px 5px 5px 5px;background-color: #4981C7FF;font-size: 15px" href="/indices/ContractTemplate.jsp">Contract Template</a></td>
+    </tr>
+    <tr>
+        <td width="330" height="70" align="center" valign="middle" class="list_head">Description</td>
+        <td width="75" align="center" valign="middle" class="list_head"><p>Unit</p></td>
+        <td width="65" class="list_head"><p>Weighting</p></td>
+        <td width="95" align="center" valign="middle" class="list_head"><p>Previous Index</p>
+            <span id="lastdate">2026-11-20</span></td>
+        <td width="95" align="center" valign="middle" class="list_head"><p>Current Index</p>
+            <span id="currdate">2026-11-27</span></td>
+        <td align="center" valign="middle" class="list_head"><p>Compare With Last Week</p></td>
+    </tr>
+
+</tbody> <tr>
+        <td height="28" class="list_right">Comprehensive Index</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1"></span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2"></span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3">3503.78</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4">3569.54</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5">65.75</span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">Europe 20ft (Base port)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">5.0%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">Europe 40ft (Base port)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/FEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">15.0%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">Mediterranean 20ft (Base port)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">2.5%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">Mediterranean 40ft (Base port)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/FEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">7.5%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">USWC 40ft (Base port)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/FEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">17.5%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">USEC 40ft (Base port)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/FEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">7.5%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">South America 20ft (Santos)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">0.0%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">South America 40ft (Santos)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/FEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">5.0%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">Central/South America West Coast 20ft (Manzanillo)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">0.0%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">Central/South America West Coast 40ft (Manzanillo)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/FEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">2.5%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">West Africa 20ft (Lagos)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">2.5%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">South Africa 20ft (Durban)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">2.5%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">East Africa 20ft (Mombasa)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">0.0%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">Persian Gulf and Red Sea 20ft (Dubai)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">5.0%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">India and Pakistan 20ft (Nhava Sheva)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">2.5%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">Australia/New Zealand 20ft (Melbourne)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">5.0%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">Southeast Asia 20ft (Singapore)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">10.0%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">West Japan 20ft (Base port)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">2.5%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">East Japan 20ft (Base port)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">5.0%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td height="28" class="list_right">Korea 20ft (Pusan)</td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx1">USD/TEU</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx2">2.5%</span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx3"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx4"> </span></td>
+        <td align="center" valign="middle" class="ind_td"><span class="idx5"> </span></td>
+    </tr> <tr>
+        <td colspan="6" class="list_bottom1">　<span class="STYLE1">Issued by SSEI<br></span>　<span class="STYLE1">For any inquiry or subscription issue, please contact: <br></span>　<span class="STYLE1">Mr. Wang:&nbsp;&nbsp;008621-65151166#1708</span><br>　<span class="STYLE1">Email:&nbsp;&nbsp;sales@sse.net.cn    <br></span></td>
+    </tr></table>
+
+<div class="mdir15 indicesimg" style="margin-right: 0"><img src="https://www.sse.net.cn/index/indexImg?name=scfi&amp;type=english" width="755" height="300" vspace="10">
+</div>
+</div>
+</div>
+
+
+<table width="980" border="0" cellspacing="0" cellpadding="0" id="bottom">
+  <tbody><tr>
+    <td height="10"></td>
+    <td></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">© 2001-2026Shanghai Shipping Exchange Institute(Prep.) All Rights   Reserved.</td>
+    <td width="20%">&nbsp;</td>
+    <td width="32%" align="center">
+
+      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+      <a href="/brief/contactusen.jsp" target="_blank"><font color="#FFFFFF">Contact us</font></a></td>
+  </tr>
+  <tr>
+    <td align="center">沪ICP备2026028769号-2</td>
+    <td>&nbsp;</td>
+    <td>&nbsp;</td>
+  </tr>
+  <tr>
+    <td height="10"></td>
+    <td></td>
+    <td></td>
+  </tr>
+</tbody></table>
+
+
+
+</body></html>

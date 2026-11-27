@@ -1,0 +1,24 @@
+[workspace]
+# Standalone workspace so `cargo test --manifest-path
+# crates/cockpit-parsers/Cargo.toml` works without touching the repo-root
+# workspace manifest; the main integration folds this crate into the root
+# workspace and drops this table.
+
+[package]
+name = "cockpit-parsers"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Radial intelligence trading cockpit parsers: multi-protocol real-data parsers (FRED CSV, GDELT export TSV zip, KRX KIND CP949 HTML, government/press HTML boards, JSON feeds) with offline unit tests"
+license = "MIT"
+
+[dependencies]
+cockpit-core = { path = "../cockpit-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = { version = "0.4", features = ["serde"] }
+encoding_rs = "0.8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+url = "2"
+sha2 = "0.10"
