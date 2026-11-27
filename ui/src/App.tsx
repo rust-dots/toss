@@ -370,7 +370,7 @@ export default function App(): JSX.Element {
       </header>
 
       {/* 단일 canvas 흐름선 오버레이 */}
-      <FlowCanvas arcs={arcs} />
+      <FlowCanvas arcs={tab === "cockpit" ? arcs : []} />
 
       {/* 외곽 10개 창 */}
       {WINDOWS.map((w) => (
