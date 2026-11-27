@@ -1,0 +1,42 @@
+{
+  "$schema": "route_schema.json",
+  "site_id": "c03_sec_edgar",
+  "category": "C03",
+  "domain": "data.sec.gov",
+  "protocol": "rest_json",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://data.sec.gov/submissions/{cik}.json",
+  "headers": {
+    "User-Agent": "${SEC_USER_AGENT}",
+    "Accept": "application/json"
+  },
+  "body_template": null,
+  "poll_sec": 300,
+  "trust_weight": 0.98,
+  "auth_env": ["SEC_USER_AGENT"],
+  "extractors": {
+    "entity_name": "$.name",
+    "tickers": "$.tickers[*]",
+    "latest_accession": "$.filings.recent.accessionNumber[0]",
+    "latest_filing_date": "$.filings.recent.filingDate[0]",
+    "latest_form": "$.filings.recent.form[0]",
+    "latest_primary_doc": "$.filings.recent.primaryDocument[0]",
+    "recent_8k_forms": "$.filings.recent.form[..].select(form=='8-K')",
+    "report_period": "$.filings.recent.reportDate[0]"
+  },
+  "default_cells": ["C03-01", "C03-03", "C03-10"],
+  "token_bucket_per_min": 10,
+  "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+  "probe_override_url": "https://data.sec.gov/submissions/CIK0001045810.json",
+  "limitations": [
+    "SEC 공식 EDGAR 공개 API. 무료·인증키 불필요하나 User-Agent 식별 문자열(이메일 포함) 헤더가 사실상 필수이며(SEC 공식 요청 예절), 10 req/s 상한.",
+    "cik은 10자리 0-패딩 필수: NVDA=CIK0001045810, TSM=CIK0001046179, MU=CIK0000723125, AVGO=CIK0001730168.",
+    "실측(2026-11-27): NVDA 200 OK/61ms, TSM 200 OK/30ms, MU 200 OK/58ms, AVGO 200 OK/50ms.",
+    "TSMC는 외국인기업(20-F/6-K 위주)이라 8-K 빈도가 미국 기업보다 낮음."
+  ],
+  "fallback_site_id": null,
+  "spec_paths": ["data.sec.gov/submissions/CIK*.json"],
+  "spec_channels": ["rest_json"]
+}

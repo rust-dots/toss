@@ -1,0 +1,117 @@
+{
+  "evidence_id": "ev_seongyeong_http_probes_20261127",
+  "captured_at": "2026-11-27T12:00:00Z",
+  "captured_by": "seongyeong (C03~C06 worker)",
+  "method": "Direct HTTP GET (fetch, Chrome/158 UA, follow redirects) from local Windows machine — no browser automation, no login, no CAPTCHA/Cloudflare bypass",
+  "probes": [
+    {
+      "name": "SSE SCFI JSON (REA 최단 루트 재실증)",
+      "url": "https://en.sse.net.cn/currentIndex?indexName=scfi",
+      "headers_sent": ["User-Agent (Chrome/158)", "Referer: https://en.sse.net.cn/indices/scfinew.jsp", "X-Requested-With: XMLHttpRequest"],
+      "status": 200, "elapsed_ms": 472, "content_type": "application/json;charset=UTF-8", "bytes": 6641,
+      "schema_confirmed": {
+        "top_keys": ["data", "msg", "status"],
+        "data_keys": ["currentDate", "lastDate", "lineDataList", "display"],
+        "currentDate": "2026-11-27", "lastDate": "2026-11-20", "lineDataList_len": 21,
+        "entry_shape": { "dataItemTypeName": "SCFI_T|SCFI_L1..L31", "properties": ["lineName_EN", "lineName_ZH", "unit_EN", "unit_ZH", "weighting_EN", "weighting_ZH"], "currentContent": "number|null", "lastContent": "number|null", "absolute": "number|null", "percentage": "number|null" },
+        "comprehensive_index_sample": { "SCFI_T_current": 3569.5377, "SCFI_T_last": 3503.7828, "absolute": 65.7549, "percentage": 1.8767 },
+        "display_field": null
+      }
+    },
+    {
+      "name": "SSE BDI (추가 무료 인덱스 확인)",
+      "url": "https://en.sse.net.cn/currentIndex?indexName=bdi",
+      "status": 500, "elapsed_ms": 388,
+      "body_sample": "{\"timestamp\":\"2026-11-27T12:00:21.150+0000\",\"status\":500,\"error\":\"Internal Server Error\",\"message\":\"No message available\",\"path\":\"/currentIndex\"}",
+      "conclusion": "BDI는 본 루트 제공 불가"
+    },
+    {
+      "name": "SSE CCFI", "url": "https://en.sse.net.cn/currentIndex?indexName=ccfi",
+      "status": 200, "elapsed_ms": 397, "conclusion": "라인 13개, 동일 스키마"
+    },
+    {
+      "name": "SSE CBFI", "url": "https://en.sse.net.cn/currentIndex?indexName=cbfi",
+      "status": 200, "elapsed_ms": 477, "conclusion": "라인 27개, 동일 스키마"
+    },
+    {
+      "name": "SSE QBPI", "url": "https://en.sse.net.cn/currentIndex?indexName=qbpi",
+      "status": 500, "elapsed_ms": 245, "conclusion": "제공 불가"
+    },
+    {
+      "name": "SEC EDGAR NVDA", "url": "https://data.sec.gov/submissions/CIK0001045810.json",
+      "headers_sent": ["User-Agent: RadialResearch research@example.com"],
+      "status": 200, "elapsed_ms": 61, "content_type": "application/json", "bytes": 160578,
+      "confirmed_fields": ["cik", "name=NVIDIA CORP", "tickers[NVDA]", "sic=3674", "filings.recent.accessionNumber[]", "filings.recent.filingDate[]", "filings.recent.form[]"]
+    },
+    { "name": "SEC EDGAR TSM", "url": "https://data.sec.gov/submissions/CIK0001046179.json", "status": 200, "elapsed_ms": 30, "confirmed": "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD" },
+    { "name": "SEC EDGAR MU", "url": "https://data.sec.gov/submissions/CIK0000723125.json", "status": 200, "elapsed_ms": 58, "confirmed": "MICRON TECHNOLOGY INC" },
+    { "name": "SEC EDGAR AVGO", "url": "https://data.sec.gov/submissions/CIK0001730168.json", "status": 200, "elapsed_ms": 50, "confirmed": "Broadcom Inc." },
+    {
+      "name": "TrendForce press list", "url": "https://www.trendforce.com/presscenter/news",
+      "status": 200, "elapsed_ms": 248, "content_type": "text/html; charset=UTF-8", "bytes": 136452,
+      "findings": {
+        "server_rendered_article_anchors": 5,
+        "anchor_pattern": "/presscenter/news/YYYYMMDD-<id>.html",
+        "samples": ["20261127-13327.html (DRAM contract price 2028 리스크)", "20261126-13324.html (3Q26 NEV sales +7.6% YoY)", "20261125-13321.html (Chinese CSP demand → memory)", "20261124-13318.html (AI demand → glass fiber/PCB/LED)", "20261119-13314.html (NAND 2027 가격 전망)"],
+        "recaptcha_script_loaded": true, "doubleclick_ads_loaded": true, "csrf_token_present": true
+      }
+    },
+    { "name": "TrendForce /rss", "url": "https://www.trendforce.com/rss", "status": 404, "elapsed_ms": 267, "conclusion": "RSS 피드 없음(HTML 404 페이지 반환)" },
+    { "name": "TrendForce rss.html", "url": "https://www.trendforce.com/presscenter/rss.html", "status": 200, "elapsed_ms": 157, "conclusion": "페이지는 있으나 유효 RSS URL 없음(크롬 확장 링크만 존재)" },
+    { "name": "TrendForce Substack feed", "url": "https://trendforce.substack.com/feed", "status": 200, "elapsed_ms": 305, "bytes": 1567, "conclusion": "RSS XML이지만 item 0개 — 빈 피드, 소스로 불가" },
+    {
+      "name": "TrendForce article page", "url": "https://www.trendforce.com/presscenter/news/20261127-13327.html",
+      "status": 200, "elapsed_ms": 128, "bytes": 146759,
+      "confirmed_fields": ["<title>", "og:title"], "conclusion": "개별 기사 페이지도 무로그인 파싱 가능"
+    },
+    {
+      "name": "Google News RSS (TrendForce DRAM)", "url": "https://news.google.com/rss/search?q=TrendForce%20DRAM&hl=en-US&gl=US&ceid=US:en",
+      "status": 200, "elapsed_ms": 1266, "bytes": 118765, "conclusion": "TrendForce 콘텐츠의 무료 RSS 대체 루트 가능"
+    },
+    {
+      "name": "EIA v2 (키 없음)", "url": "https://api.eia.gov/v2/electricity/retail-sales/data/?frequency=monthly&data[0]=price",
+      "status": 403, "elapsed_ms": 554,
+      "body_sample": "{\"error\":{\"code\":\"API_KEY_MISSING\",\"message\":\"No api_key was supplied. Please register for one at https://www.eia.gov/opendata/register.php\"}}",
+      "conclusion": "루트·에러 스키마 유효. 본 데이터는 무료 키 발급 후 검증"
+    },
+    {
+      "name": "Google News RSS (산업통상자원부 보도자료)", "url": "https://news.google.com/rss/search?q=산업통상자원부%20보도자료&hl=ko&gl=KR&ceid=KR:ko",
+      "status": 200, "elapsed_ms": 402, "items": 29, "conclusion": "MOTIE RSS 폐쇄 대체 루트"
+    },
+    { "name": "korea.kr rssIndex.do", "url": "https://www.korea.kr/rss/rssIndex.do", "status": 200, "conclusion": "HTTP 200이지만 본문이 '정책브리핑 - Error' HTML 페이지 — RSS 서비스 중단(REA 캡처와 동일 결과)" },
+    { "name": "korea.kr rssSection/rssDept", "url": "https://www.korea.kr/rss/rssSection.do?sid1=100 / rssDept.do?deptId=203", "status": 200, "conclusion": "모두 Error HTML — korea.kr RSS 전면 불가 확정" },
+    { "name": "MOTIE rss 후보 1", "url": "https://www.motie.go.kr/korea/antenna/rss/rss.do", "status": 404, "elapsed_ms": 150, "conclusion": "없음" },
+    { "name": "MOTIE rss 후보 2", "url": "https://www.motie.go.kr/rss/pressReleases.do", "status": 404, "elapsed_ms": 184, "conclusion": "없음 — 산업부 구 RSS 405/404 폐쇄 확정" },
+    {
+      "name": "관세청 10일 잠정치 (키 없음)", "url": "https://apis.data.go.kr/1220000/prlstMmUtPrviExpAcrs/getPrlstMmUtPrviExpAcrs?strtYymm=202611&endYymm=202611",
+      "status": 401, "elapsed_ms": 52,
+      "body_sample": "<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE_KEY_IS_NULL</errMsg><returnAuthMsg>서비스 접근거부</returnAuthMsg><returnReasonCode>20</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>",
+      "conclusion": "루트 유효. 무료 키 발급 후 검증"
+    },
+    {
+      "name": "관세청 HS 월간 (키 없음)", "url": "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList?strtYymm=202610&endYymm=202610&hsSgn=850760",
+      "status": 401, "elapsed_ms": 15, "conclusion": "동일 — 루트 유효"
+    },
+    { "name": "Yahoo SOXX", "url": "https://query1.finance.yahoo.com/v8/finance/chart/SOXX?range=1d&interval=1d", "status": 200, "elapsed_ms": 363, "price": 127.98 },
+    { "name": "Yahoo NVDA", "url": "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?range=1d&interval=1d", "status": 200, "elapsed_ms": 365, "price": 149.3 },
+    { "name": "Yahoo TSM", "url": "https://query1.finance.yahoo.com/v8/finance/chart/TSM?range=1d&interval=1d", "status": 200, "elapsed_ms": 387, "price": 342.34 },
+    { "name": "Yahoo MU", "url": "https://query1.finance.yahoo.com/v8/finance/chart/MU?range=1d&interval=1d", "status": 200, "elapsed_ms": 385, "price": 601.25 },
+    { "name": "Yahoo CL=F (WTI)", "url": "https://query1.finance.yahoo.com/v8/finance/chart/CL=F?range=1d&interval=1d", "status": 200, "elapsed_ms": 338, "price": 85.33, "exchange": "NYM" },
+    { "name": "Yahoo NG=F", "url": "https://query1.finance.yahoo.com/v8/finance/chart/NG=F?range=1d&interval=1d", "status": 200, "elapsed_ms": 344, "price": 3.558, "exchange": "NYM" },
+    { "name": "Yahoo HG=F (구리)", "url": "https://query1.finance.yahoo.com/v8/finance/chart/HG=F?range=1d&interval=1d", "status": 200, "elapsed_ms": 340, "price": 5.658, "exchange": "CMX" },
+    { "name": "Yahoo GC=F (금)", "url": "https://query1.finance.yahoo.com/v8/finance/chart/GC=F?range=1d&interval=1d", "status": 200, "elapsed_ms": 326, "price": 3695.6, "exchange": "CMX" },
+    { "name": "Yahoo SI=F (은)", "url": "https://query1.finance.yahoo.com/v8/finance/chart/SI=F?range=1d&interval=1d", "status": 200, "elapsed_ms": 342, "price": 44.225, "exchange": "CMX" },
+    { "name": "Yahoo ZC=F (옥수수)", "url": "https://query1.finance.yahoo.com/v8/finance/chart/ZC=F?range=1d&interval=1d", "status": 200, "elapsed_ms": 349, "price": 439.5, "note": "currency=USX(센트)" },
+    { "name": "Yahoo ZW=F (밀)", "url": "https://query1.finance.yahoo.com/v8/finance/chart/ZW=F?range=1d&interval=1d", "status": 200, "elapsed_ms": 353, "price": 564, "note": "currency=USX(센트)" },
+    { "name": "Yahoo LI=F (리튬 시도)", "url": "https://query1.finance.yahoo.com/v8/finance/chart/LI=F?range=1d&interval=1d", "status": 404, "error": "No data found, symbol may be delisted", "conclusion": "리튬 선물 심볼 없음" },
+    { "name": "Yahoo CO=F (코발트 시도)", "url": "https://query1.finance.yahoo.com/v8/finance/chart/CO=F?range=1d&interval=1d", "status": 404, "conclusion": "코발트 선물 심볼 없음" },
+    { "name": "Yahoo NICKEL=F (니켈 시도)", "url": "https://query1.finance.yahoo.com/v8/finance/chart/NICKEL=F?range=1d&interval=1d", "status": 404, "conclusion": "니켈 선물 심볼 없음" },
+    { "name": "Yahoo ALI=F (알루미늄)", "url": "https://query1.finance.yahoo.com/v8/finance/chart/ALI=F?range=1d&interval=1d", "status": 200, "price": 2839, "conclusion": "알루미늄만 존재(참고)" }
+  ],
+  "limitations": [
+    "모든 프로브는 2026-11-27 단일 시점 직접 HTTP GET 실측이며, 응답 본문은 일부만 샘플링해 저장함.",
+    "키가 필요한 루트(EIA·관세청)는 키 발급 전 상태라 에러 스키마와 루트 유효성만 실증했고 실제 데이터 페이로드는 미검증임.",
+    "TrendForce는 페이지당 최신 기사 5개만 서버 렌더링 확인됨. 페이지네이션 파라미터는 미확인.",
+    "Yahoo 차트 API는 공식 문서화되지 않은 엔드포인트로, 시점에 따라 레이트리밋/인증 요구가 강화될 수 있음."
+  ]
+}

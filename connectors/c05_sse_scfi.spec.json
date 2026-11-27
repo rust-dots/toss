@@ -1,0 +1,48 @@
+{
+  "$schema": "route_schema.json",
+  "site_id": "c05_sse_scfi",
+  "category": "C05",
+  "domain": "en.sse.net.cn",
+  "protocol": "rest_json",
+  "route_tier": "T2_REA_PUBLIC_XHR",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://en.sse.net.cn/currentIndex?indexName={index}",
+  "headers": {
+    "User-Agent": "${BROWSER_UA}",
+    "Accept": "application/json",
+    "Referer": "https://en.sse.net.cn/indices/scfinew.jsp",
+    "X-Requested-With": "XMLHttpRequest"
+  },
+  "body_template": null,
+  "poll_sec": 3600,
+  "trust_weight": 0.93,
+  "auth_env": ["BROWSER_UA"],
+  "extractors": {
+    "current_date": "$.data.currentDate",
+    "last_date": "$.data.lastDate",
+    "line_count": "$.data.lineDataList.length",
+    "comprehensive_index": "$.data.lineDataList[?(@.dataItemTypeName=='SCFI_T')].currentContent",
+    "comprehensive_last": "$.data.lineDataList[?(@.dataItemTypeName=='SCFI_T')].lastContent",
+    "wow_change_abs": "$.data.lineDataList[?(@.dataItemTypeName=='SCFI_T')].absolute",
+    "wow_change_pct": "$.data.lineDataList[?(@.dataItemTypeName=='SCFI_T')].percentage",
+    "line_by_type": "$.data.lineDataList[?(@.dataItemTypeName=='{SCFI_L*}')].{lineName_EN, currentContent, lastContent, absolute, percentage, properties.unit_EN, properties.weighting_EN}",
+    "ccfi_t": "$.data.lineDataList[?(@.dataItemTypeName=='CCFI_T')].currentContent (indexName=ccfi)",
+    "cbfi_t": "$.data.lineDataList[?(@.dataItemTypeName=='CBFI_T')].currentContent (indexName=cbfi)"
+  },
+  "default_cells": ["C05-04"],
+  "token_bucket_per_min": 4,
+  "rea_evidence_ref": "rea-evidence/sse_scfi.evidence.json",
+  "probe_override_url": "https://en.sse.net.cn/currentIndex?indexName=scfi",
+  "limitations": [
+    "REA 실측 XHR 캡처(request-31, 200 OK, elapsed 168ms) + HTTP 직접 GET 재실증(2026-11-27): 200 OK/472ms, application/json;charset=UTF-8, 6,641 bytes — 로그인·키·쿠키 불필요(POST /islogin은 UI 상태 확인용, 데이터 조회와 무관).",
+    "JSON 스키마: {data:{currentDate:'2026-11-27', lastDate:'2026-11-20', lineDataList[21], display}, msg, status}. lineDataList 항목 = {properties:{lineName_EN, lineName_ZH, unit_EN, unit_ZH, weighting_EN, weighting_ZH}, currentContent, lastContent, absolute, percentage, dataItemTypeName}.",
+    "SCFI_T=종합지수(3569.5377, 전주 3503.7828, +1.8767%), 세부 항선(SCFI_L1~L31)은 주간 발표 직후 null → 익일 채워짐(null 허용 처리 필수).",
+    "indexName 파라미터 확장 실측: scfi 200, ccfi 200(라인 13), cbfi 200(라인 27) — BDI는 500 Internal Server Error, qbpi도 500 (BDI는 본 루트 불가, Bloomberg/무료 대체 별도 확보 필요).",
+    "갱신 주기: SCFI 매주 금요일 발표 → poll_sec 3600이면 충분(일일 확인 수준).",
+    "default_cells C05-04(해상운임 SCFI/BDI): SCFI/CCFI/CBFI로 커버, BDI 부분만 제한."
+  ],
+  "fallback_site_id": null,
+  "spec_paths": ["currentIndex?indexName=scfi|ccfi|cbfi"],
+  "spec_channels": ["rest_json"]
+}

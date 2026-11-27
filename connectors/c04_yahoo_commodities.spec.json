@@ -1,0 +1,41 @@
+{
+  "$schema": "route_schema.json",
+  "site_id": "c04_yahoo_commodities",
+  "category": "C04",
+  "domain": "query1.finance.yahoo.com",
+  "protocol": "rest_json",
+  "route_tier": "T2_REA_PUBLIC_XHR",
+  "feasibility": "CONDITIONAL",
+  "method": "GET",
+  "url": "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1d&interval=1d",
+  "headers": {
+    "User-Agent": "${BROWSER_UA}",
+    "Accept": "application/json"
+  },
+  "body_template": null,
+  "poll_sec": 30,
+  "trust_weight": 0.85,
+  "auth_env": ["BROWSER_UA"],
+  "extractors": {
+    "symbol": "$.chart.result[0].meta.symbol",
+    "price": "$.chart.result[0].meta.regularMarketPrice",
+    "currency": "$.chart.result[0].meta.currency",
+    "exchange": "$.chart.result[0].meta.exchangeName",
+    "prev_close": "$.chart.result[0].meta.chartPreviousClose",
+    "change_pct": "$.compute((price - prev_close) / prev_close * 100)"
+  },
+  "default_cells": ["C04-04", "C04-05", "C04-08", "C04-09", "C04-10", "C06-01"],
+  "token_bucket_per_min": 30,
+  "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+  "probe_override_url": "https://query1.finance.yahoo.com/v8/finance/chart/CL=F?range=1d&interval=1d",
+  "limitations": [
+    "유료 LME의 무료 대체: COMEX/NYMEX 선물로 비철·귀금속 커버 — HG=F(구리), GC=F(금), SI=F(은), CL=F(WTI), NG=F(천연가스), ZC=F(옥수수), ZW=F(밀).",
+    "실측(2026-11-27): CL=F 200 OK/338ms(85.33), NG=F 200 OK/344ms(3.558), HG=F 200 OK/340ms(5.658), GC=F 200 OK/326ms(3695.6), SI=F 200 OK/342ms(44.225), ZC=F 200 OK/349ms(439.5 USX), ZW=F 200 OK/353ms(564 USX) — 전 심볼 성공.",
+    "LME 니켈·납·주석 등은 COMEX 대체 심볼이 없어 미커버 — Yahoo에 LI=F/CO=F/NICKEL=F 모두 404 실측(리튬·코발트 선물 없음). 해당 셀(C06-01)은 관세청 HS코드 수출통계 + 뉴스 결합으로 대체.",
+    "곡물(ZC/ZW) 응답 currency가 'USX'(센트 단위)로 표기 — 단위 변환 주의.",
+    "비공개 차트 API 성격은 c03_yahoo_semi와 동일 — CONDITIONAL, 낮은 빈도 운용."
+  ],
+  "fallback_site_id": "c04_eia_api",
+  "spec_paths": ["v8/finance/chart/{symbol}"],
+  "spec_channels": ["rest_json"]
+}

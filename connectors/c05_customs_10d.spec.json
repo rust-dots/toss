@@ -1,0 +1,42 @@
+{
+  "$schema": "route_schema.json",
+  "site_id": "c05_customs_10d",
+  "category": "C05",
+  "domain": "apis.data.go.kr",
+  "protocol": "rest_xml",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_WITH_FREE_KEY",
+  "method": "GET",
+  "url": "https://apis.data.go.kr/1220000/prlstMmUtPrviExpAcrs/getPrlstMmUtPrviExpAcrs?serviceKey=${DATA_GO_KR_API_KEY}&strtYymm={YYYYMM}&endYymm={YYYYMM}",
+  "headers": {
+    "User-Agent": "${BROWSER_UA}",
+    "Accept": "application/xml"
+  },
+  "body_template": null,
+  "poll_sec": 43200,
+  "trust_weight": 0.96,
+  "auth_env": ["DATA_GO_KR_API_KEY"],
+  "extractors": {
+    "result_code": "$.OpenAPI_ServiceResponse..returnReasonCode (오류시) / 정상시 XML 본문",
+    "error_shape": "$..errMsg=='SERVICE_KEY_IS_NULL' && returnReasonCode==20 (401)",
+    "export_amount_kusd": "$.item.expDlr (단위: 천 달러, 쉼표 포함 문자열)",
+    "period": "$.item.prdYymm / strtYymm~endYymm 요청 에코",
+    "item_class": "$.item.statKor (성질별 10대 품목명)",
+    "total_count": "$.totalCount"
+  },
+  "default_cells": ["C05-01", "C05-05", "C09-10"],
+  "token_bucket_per_min": 10,
+  "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+  "probe_override_url": "https://apis.data.go.kr/1220000/prlstMmUtPrviExpAcrs/getPrlstMmUtPrviExpAcrs?strtYymm=202611&endYymm=202611",
+  "limitations": [
+    "공공데이터포털(data.go.kr) 무료 키 + 서비스별 활용신청(자동승인) 필요. 개발계정 일 10,000회.",
+    "실증(2026-11-27): 키 없이 GET → 401 + XML OpenAPI_ServiceResponse{errMsg: SERVICE_KEY_IS_NULL, returnReasonCode: 20} 52ms — 루트·에러 스키마 유효 확인, 본 데이터는 키 발급 후 검증 필요(조건부 통과).",
+    "제약(명시): 10일/20일 잠정치는 전체 수출금액 + 성질별 10대 주요 품목(반도체, 철강제품, 승용차, 석유제품, 무선통신기기, 선박, 자동차부품, 컴퓨터 주변기기, 정밀기기, 가전제품)만 제공 — 세부 HS코드 불가.",
+    "공표 일정: 1~10일분은 11일, 1~20일분은 21일, 1일~말일분은 익월 1일 공표. 금액은 천 달러 단위·쉼표 포함 문자열.",
+    "선박·자동차 품목이 10대 품목에 포함되어 C05(조선·자동차) 실시간 잠정수출로 적합. C09-10(관세청 10/20일 수출) 셀과 공용.",
+    "10년 이내 조회 가능, 당월 수치는 잠정치(이후 정정·현행화됨)."
+  ],
+  "fallback_site_id": "c05_customs_hs_monthly",
+  "spec_paths": ["1220000/prlstMmUtPrviExpAcrs/getPrlstMmUtPrviExpAcrs"],
+  "spec_channels": ["rest_xml"]
+}
