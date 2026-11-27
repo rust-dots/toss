@@ -6,7 +6,13 @@
 //! (OpenBot) drop atomic JSON files instead of touching SQLite.
 //!
 //! Tables: `raw_items`, `cell_state`, `openbot_briefings`, `jev_decisions`,
-//! `shadow_orders`, `cell_pins`.
+//! `recommended_picks`, `cell_pins`.
+//!
+//! **Read-only trading boundary (owner directive 2026-11-27)**: this crate
+//! never places, routes or executes orders. It collects, dedups, gates and
+//! scores signals, and records *recommendations* only (`recommended_picks`).
+//! The user trades manually outside the app; `jev_decisions` likewise stores
+//! advisory verdicts, not orders.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -38,10 +44,13 @@ pub enum Table {
     CellState,
     /// OpenBot daily briefings (atomic JSON bridge).
     OpenbotBriefings,
-    /// Jev decisions (BUY/SELL/HOLD/NEUTRAL/ROTATE/RISK_OFF).
+    /// Jev advisory decisions (BUY/SELL/HOLD/NEUTRAL/ROTATE/RISK_OFF) —
+    /// verdicts only, never orders.
     JevDecisions,
-    /// Shadow (paper) orders, Phase 1.
-    ShadowOrders,
+    /// Recommended picks: recommended stocks with evidence cells, reference
+    /// price guides and forward-scoring history. Informational only; the
+    /// user trades manually.
+    RecommendedPicks,
     /// User pin/mute weights per cell.
     CellPins,
 }
@@ -54,7 +63,7 @@ impl Table {
             Table::CellState => "cell_state",
             Table::OpenbotBriefings => "openbot_briefings",
             Table::JevDecisions => "jev_decisions",
-            Table::ShadowOrders => "shadow_orders",
+            Table::RecommendedPicks => "recommended_picks",
             Table::CellPins => "cell_pins",
         }
     }
@@ -118,21 +127,33 @@ pub struct CellPinRow {
     pub weight: f64,
 }
 
-/// A shadow (paper) order to insert into `shadow_orders`.
+/// A recommended pick row for `recommended_picks`.
+///
+/// This is **advisory data only** — a recommendation with its evidence, a
+/// reference price guide and forward-scoring history. Nothing here places or
+/// routes an order; the user trades manually outside the app.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ShadowOrder {
-    /// Client-supplied idempotency key.
+pub struct RecommendedPick {
+    /// Client-supplied idempotency key (e.g. `pick-YYYYMMDD-<ticker>`).
     pub id: String,
+    /// Recommendation date (`YYYY-MM-DD`, KST trading day).
+    pub pick_date: String,
     /// Ticker code (e.g. `005930`).
     pub ticker: String,
-    /// `buy` or `sell`.
-    pub side: String,
-    /// Limit price.
-    pub limit_price: f64,
-    /// Order quantity.
-    pub quantity: i64,
-    /// Optional OCO take-profit price.
-    pub oco_price: Option<f64>,
+    /// Company name (display).
+    pub company_name: String,
+    /// Advisory verdict (`BUY`/`WATCH`/`HOLD`/`AVOID`) from Jev scoring.
+    pub verdict: String,
+    /// Rank within the day's designated picks (1 = top).
+    pub rank: i64,
+    /// Evidence heatmap cells backing the recommendation (e.g. `C03-01`).
+    pub evidence_cells: String,
+    /// Reference price guide (e.g. suggested limit price zone low).
+    pub reference_price_low: Option<f64>,
+    /// Reference price guide (e.g. suggested limit price zone high).
+    pub reference_price_high: Option<f64>,
+    /// Forward-scoring history / rationale payload as JSON text.
+    pub score_history_json: String,
 }
 
 impl Db {
@@ -211,16 +232,20 @@ impl Db {
                 payload_json TEXT NOT NULL DEFAULT '{}'
             );
 
-            CREATE TABLE IF NOT EXISTS shadow_orders (
-                id           TEXT PRIMARY KEY,
-                created_at   TEXT NOT NULL,
-                ticker       TEXT NOT NULL,
-                side         TEXT NOT NULL,
-                limit_price  REAL NOT NULL,
-                quantity     INTEGER NOT NULL,
-                oco_price    REAL,
-                status       TEXT NOT NULL DEFAULT 'pending'
+            CREATE TABLE IF NOT EXISTS recommended_picks (
+                id                  TEXT PRIMARY KEY,
+                pick_date           TEXT NOT NULL,
+                ticker              TEXT NOT NULL,
+                company_name        TEXT NOT NULL DEFAULT '',
+                verdict             TEXT NOT NULL DEFAULT 'WATCH',
+                rank                INTEGER NOT NULL DEFAULT 0,
+                evidence_cells      TEXT NOT NULL DEFAULT '',
+                reference_price_low  REAL,
+                reference_price_high REAL,
+                score_history_json  TEXT NOT NULL DEFAULT '[]',
+                created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
             );
+            CREATE INDEX IF NOT EXISTS idx_recommended_picks_date ON recommended_picks(pick_date);
 
             CREATE TABLE IF NOT EXISTS cell_pins (
                 cell_id      TEXT PRIMARY KEY,
@@ -397,35 +422,51 @@ impl Db {
         Ok(w)
     }
 
-    /// Inserts a shadow order; returns the rowid.
-    pub fn insert_shadow_order(
-        &self,
-        order: &ShadowOrder,
-        now: DateTime<Utc>,
-    ) -> Result<(), DbError> {
+    /// Upserts a recommended pick (advisory data only — never an order).
+    pub fn upsert_recommended_pick(&self, pick: &RecommendedPick) -> Result<(), DbError> {
         self.conn.execute(
-            "INSERT INTO shadow_orders (id, created_at, ticker, side, limit_price, quantity, oco_price, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending')",
+            "INSERT INTO recommended_picks (id, pick_date, ticker, company_name, verdict, rank,
+                                            evidence_cells, reference_price_low, reference_price_high,
+                                            score_history_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET
+                pick_date=excluded.pick_date,
+                ticker=excluded.ticker,
+                company_name=excluded.company_name,
+                verdict=excluded.verdict,
+                rank=excluded.rank,
+                evidence_cells=excluded.evidence_cells,
+                reference_price_low=excluded.reference_price_low,
+                reference_price_high=excluded.reference_price_high,
+                score_history_json=excluded.score_history_json",
             params![
-                order.id,
-                now.to_rfc3339(),
-                order.ticker,
-                order.side,
-                order.limit_price,
-                order.quantity,
-                order.oco_price
+                pick.id,
+                pick.pick_date,
+                pick.ticker,
+                pick.company_name,
+                pick.verdict,
+                pick.rank,
+                pick.evidence_cells,
+                pick.reference_price_low,
+                pick.reference_price_high,
+                pick.score_history_json
             ],
         )?;
         Ok(())
     }
 
-    /// Updates a shadow order status.
-    pub fn update_shadow_order_status(&self, id: &str, status: &str) -> Result<bool, DbError> {
-        let n = self.conn.execute(
-            "UPDATE shadow_orders SET status = ?2 WHERE id = ?1",
-            params![id, status],
+    /// Lists recommended picks for a date, ranked ascending.
+    pub fn recommended_picks_for_date(
+        &self,
+        pick_date: &str,
+    ) -> Result<Vec<RecommendedPick>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, pick_date, ticker, company_name, verdict, rank,
+                    evidence_cells, reference_price_low, reference_price_high, score_history_json
+             FROM recommended_picks WHERE pick_date = ?1 ORDER BY rank ASC, ticker ASC",
         )?;
-        Ok(n > 0)
+        let rows = stmt.query_map(params![pick_date], map_recommended_pick)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// Inserts a Jev decision.
@@ -473,6 +514,21 @@ fn map_raw_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawItem> {
     })
 }
 
+fn map_recommended_pick(r: &rusqlite::Row<'_>) -> rusqlite::Result<RecommendedPick> {
+    Ok(RecommendedPick {
+        id: r.get(0)?,
+        pick_date: r.get(1)?,
+        ticker: r.get(2)?,
+        company_name: r.get(3)?,
+        verdict: r.get(4)?,
+        rank: r.get(5)?,
+        evidence_cells: r.get(6)?,
+        reference_price_low: r.get(7)?,
+        reference_price_high: r.get(8)?,
+        score_history_json: r.get(9)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,7 +558,7 @@ mod tests {
             Table::CellState,
             Table::OpenbotBriefings,
             Table::JevDecisions,
-            Table::ShadowOrders,
+            Table::RecommendedPicks,
             Table::CellPins,
         ] {
             assert!(
@@ -591,20 +647,41 @@ mod tests {
     }
 
     #[test]
-    fn shadow_order_insert_and_status_update() {
+    fn recommended_pick_upsert_and_list_by_date() {
         let db = Db::open_in_memory().unwrap();
-        let now = Utc::now();
-        let order = ShadowOrder {
-            id: "so-1".into(),
-            ticker: "005930".into(),
-            side: "buy".into(),
-            limit_price: 75_000.0,
-            quantity: 10,
-            oco_price: Some(80_000.0),
+        let pick = |rank: i64, ticker: &str| RecommendedPick {
+            id: format!("pick-20261127-{ticker}"),
+            pick_date: "2026-11-27".into(),
+            ticker: ticker.into(),
+            company_name: "테스트전자".into(),
+            verdict: if rank == 1 { "BUY" } else { "WATCH" }.into(),
+            rank,
+            evidence_cells: "C03-01,C09-02,C10-06".into(),
+            reference_price_low: Some(70_000.0),
+            reference_price_high: Some(75_000.0),
+            score_history_json: r#"[{"at":"2026-11-27T09:00:00Z","score":0.83}]"#.into(),
         };
-        db.insert_shadow_order(&order, now).unwrap();
-        assert!(db.update_shadow_order_status("so-1", "filled").unwrap());
-        assert!(!db.update_shadow_order_status("so-x", "filled").unwrap());
+        db.upsert_recommended_pick(&pick(2, "000660")).unwrap();
+        db.upsert_recommended_pick(&pick(1, "005930")).unwrap();
+        // Idempotent upsert on the same id.
+        db.upsert_recommended_pick(&pick(1, "005930")).unwrap();
+        let picks = db.recommended_picks_for_date("2026-11-27").unwrap();
+        assert_eq!(picks.len(), 2);
+        assert_eq!(picks[0].ticker, "005930"); // rank 1 first
+        assert_eq!(picks[0].verdict, "BUY");
+        assert_eq!(picks[1].ticker, "000660");
+        // Update overwrites (verdict changes on re-upsert).
+        let mut updated = pick(1, "005930");
+        updated.verdict = "HOLD".into();
+        db.upsert_recommended_pick(&updated).unwrap();
+        let picks = db.recommended_picks_for_date("2026-11-27").unwrap();
+        assert_eq!(picks.len(), 2);
+        assert_eq!(picks[0].verdict, "HOLD");
+        // No picks on another date.
+        assert!(db
+            .recommended_picks_for_date("2026-11-28")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
