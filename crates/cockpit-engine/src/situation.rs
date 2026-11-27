@@ -461,6 +461,7 @@ fn kst_hour_bucket(now: DateTime<Utc>) -> String {
 }
 
 /// Builds the Korean one-paragraph situation summary.
+#[allow(clippy::too_many_arguments)] // flat summary builder combining sections already validated in compute_hourly_situation
 fn build_summary_ko(
     regime: MarketRegime,
     regime_changed: bool,
