@@ -1,0 +1,76 @@
+{
+  "site_id": "c10_shadow_feed",
+  "category": "C10",
+  "title": "C10 ShadowFeed (토스 모의투자 부재 대체 로컬 시세 어댑터 — READ-ONLY)",
+  "domain": "local://shadow-feed",
+  "protocol": "shadow_local",
+  "route_tier": "T3_FALLBACK",
+  "feasibility": "READY_NO_KEY",
+  "method": "LOCAL",
+  "url": "local://shadow-feed/c10",
+  "poll_sec": 0,
+  "trust_weight": 0.3,
+  "auth_env": [],
+  "extractors": {
+    "why_shadow": {
+      "reason": [
+        "토스증권 Open API는 모의투자(모의계좌)를 제공하지 않음 — 실계좌 키 없이는 Phase 1에서 C10 셀 로직을 검증할 수 없음.",
+        "Open API 키는 WTS 설정 > Open API 발급 + 허용 IP 등록이 필요해 초기 개발 단계에서 부재.",
+        "본인 매매 전용 정책상 키를 공유·배포할 수 없으므로, 키 등록 전 단계에서는 로컬 합성 피드로 100셀 파이프라인만 검증."
+      ],
+      "policy": "Phase 1(Shadow) 전용. TOSS_CLIENT_ID/SECRET 발급·허용 IP 등록 즉시 c10_toss_openapi_ws + c10_toss_openapi_rest(READ-ONLY)로 교체(T3 → T0 승격). 앱은 어떤 단계에서도 주문을 실행하지 않는다(Zero Order Surface).",
+      "boundary": "비공개 웹(WTS/MTS 내부 API) 스크래핑·우회 금지 — Shadow는 외부 호출이 전혀 없는 로컬 합성기이며, 토스 비공개 API를 대행하지 않음."
+    },
+    "synthetic_market_data": {
+      "engine": "로컬 결정론적 난수 시세 합성기 (GBM + 세션 스케줄). 외부 호출 0건 — 오프라인 동작",
+      "generates": [
+        "체결 틱(가격·수량·타임스탬프·KRW) — c10_toss_openapi_ws trade:kr 프레임과 동일 스키마 {price, volume, timestamp, currency}",
+        "호가 스냅샷(asks/bids 전체 배열) — orderbook:kr 프레임 및 GET /api/v1/orderbook 응답과 동일 스키마",
+        "1m/1d 캔들 {timestamp, openPrice, highPrice, lowPrice, closePrice, volume} — 캔들 API와 동일 스키마",
+        "일별 투자자별/프로그램/공매도 시계열 — investor-trading·program-trades·short-selling 응답과 동일 스키마",
+        "랭킹·섹터 시계열 — rankings·sectors/rankings 응답과 동일 스키마"
+      ],
+      "schema_compatibility": "합성 프레임은 토스 공식 스키마와 동일 필드명·타입(decimal-string, ISO8601+09:00)을 사용 — 실전 전환 시 어댑터 코드 무수정 교체 목표",
+      "sessions": "market-calendar KR 세션(프리마켓 08:01~ / 정규장 / 애프터마켓 ~20:00) 흉내 — 세션 게이트·EOD Flat 판정 로직 테스트 가능"
+    },
+    "shadow_orders": {
+      "scope_note": "READ-ONLY 스코프(소유자 확정 2026-11-27, msg_58d21a08066b)로 주문 시뮬레이션은 스코프 제외. 과거 설계의 shadow_orders 테이블·OCO 시뮬레이션·ROTATE 리허설은 제거되었다 — 앱은 주문을 내지 않으므로 주문 수명주기를 합성할 필요가 없다.",
+      "submit_shadow_order_removed": "Tauri IPC 계약의 submit_shadow_order(ticker, side, limit, oco)는 주문 실행 UI이므로 스코프 제외 — 추천 표시(read-only)로 대체",
+      "cell_mapping_test": {
+        "purpose": "C10-01~C10-10 히트맵 셀 수식(attention_score, polarity)을 합성 수급 이벤트로 사전 검증",
+        "convergence_gate": "Phase 1 Shadow 게이트 U>=2, K>=2 충족 여부를 합성 이벤트로 검증"
+      }
+    }
+  },
+  "default_cells": [
+    "C10-01",
+    "C10-02",
+    "C10-03",
+    "C10-04",
+    "C10-05",
+    "C10-06",
+    "C10-07",
+    "C10-08",
+    "C10-09",
+    "C10-10"
+  ],
+  "token_bucket_per_min": 0,
+  "limitations": [
+    "신뢰도 0.3 — 합성 데이터는 히트맵 실제 판단 근거로 쓰지 않고 파이프라인·UI 검증에만 사용.",
+    "READ-ONLY 스코프(소유자 확정 2026-11-27): 주문 시뮬레이션·OCO 시뮬레이션·ROTATE 리허설 제거 — 앱은 주문을 내지 않으므로 합성 주문 수명주기도 필요 없음.",
+    "합성 체결에는 매수/매도 구분도 없음(공식 스펙과 동일 한계) — 체결강도 근사 로직을 Shadow 단계에서부터 동일하게 검증.",
+    "토스 실제 시세·수급과 무관한 데이터이며, Shadow 결과는 전진 채점(Forward Scoring)에서 실전 결과와 분리 집계.",
+    "주문은 절대 외부로 전송되지 않으며 이제 내부 합성 주문도 없음 — 앱은 추천 종목·가격 가이드·리스크 감시까지만 제공.",
+    "제3자 배포 금지 정책은 Shadow에도 동일 적용 — 합성 피드라도 저장소 밖 반출·공유하지 않음."
+  ],
+  "fallback_site_id": null,
+  "rea_evidence_ref": "rea-evidence/toss_dev_portal.evidence.json",
+  "probe_override_url": null,
+  "source_specs": {
+    "openapi": "specs/tossinvest/openapi.json (스키마 호환성 기준)",
+    "asyncapi": "specs/tossinvest/asyncapi.json (이벤트·프레임 스키마 호환성 기준)",
+    "overview": "specs/tossinvest/overview.md",
+    "design": "docs/radial_intelligence_trading_design.md §5, §6",
+    "owner_directive": "msg_58d21a08066b — 소유자 확정: 앱 내 주문 일체 제외, 추천 종목까지만"
+  }
+}
