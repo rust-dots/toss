@@ -1,0 +1,53 @@
+{
+  "site_id": "c02_google_news_geo_rss",
+  "category": "C02",
+  "domain": "news.google.com",
+  "protocol": "rss",
+  "route_tier": "T3_FALLBACK",
+  "feasibility": "CONDITIONAL",
+  "method": "GET",
+  "url": "https://news.google.com/rss/search?hl=ko&gl=KR&ceid=KR:ko&q=%EA%B4%80%EC%84%B8",
+  "headers": {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0 Safari/537.36"
+  },
+  "poll_sec": 300,
+  "trust_weight": 0.5,
+  "auth_env": [],
+  "extractors": {
+    "item_path": "rss.channel.item",
+    "fields": {
+      "title": "title",
+      "link": "link",
+      "published": "pubDate",
+      "source": "source"
+    },
+    "query_map": {
+      "C02-04": "USTR OR 관세",
+      "C02-05": "한반도 OR 북한",
+      "C02-08": "희토류 OR 핵심광물",
+      "C02-09": "호르무즈 OR 수에즈"
+    }
+  },
+  "default_cells": [
+    "C02-04",
+    "C02-05",
+    "C02-08",
+    "C02-09"
+  ],
+  "token_bucket_per_min": 4,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=USTR+tariff",
+  "limitations": [
+    "Google News 검색 RSS(집계 피드). 중단된 Reuters/AP 공식 RSS의 대체 및 쿼리별 세부 셀 수집용.",
+    "CONDITIONAL 사유: 검색 쿼리에 따라 결과 품질이 좌우되고, 언론 원문이 아닌 집계 링크(redirect)라 trust_weight 0.5.",
+    "실측(2026-11-27): 한글 '관세' 쿼리 200 OK 570ms, USTR tariff 쿼리 200 OK 520ms, 둘 다 RSS item 반환.",
+    "Reuters 공식 RSS는 401, AP는 Cloudflare 403(2026-11-27 실측) - 집계 피드로만 대체 가능하고 원사 복원은 별도 협의 필요."
+  ],
+  "fallback_site_id": "c02_naver_news_gov",
+  "spec_paths": [
+    "connectors/c02_naver_news_gov.spec.json"
+  ],
+  "spec_channels": [
+    "search/rss"
+  ]
+}

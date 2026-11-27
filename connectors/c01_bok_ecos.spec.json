@@ -1,0 +1,53 @@
+{
+  "site_id": "c01_bok_ecos",
+  "category": "C01",
+  "domain": "ecos.bok.or.kr",
+  "protocol": "rest_json",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_WITH_FREE_KEY",
+  "method": "GET",
+  "url": "https://ecos.bok.or.kr/api/StatisticSearch/{ECOS_API_KEY}/json/kr/1/10/722Y001/M/202501/202511/0101000",
+  "headers": {
+    "User-Agent": "radial-cockpit/0.1 (macro heatmap collector)"
+  },
+  "poll_sec": 1800,
+  "trust_weight": 0.95,
+  "auth_env": [
+    "ECOS_API_KEY"
+  ],
+  "extractors": {
+    "root": "StatisticSearch.row",
+    "fields": {
+      "stat_code": "STAT_CODE",
+      "item_code": "ITEM_CODE1",
+      "time": "TIME",
+      "value": "DATA_VALUE"
+    },
+    "table_id": "722Y001",
+    "item_codes": {
+      "기준금리": "0101000",
+      "국고채3년": "0102000",
+      "M2": "03A0010"
+    }
+  },
+  "default_cells": [
+    "C01-06"
+  ],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://ecos.bok.or.kr/api/StatisticSearch/TESTKEY/json/kr/1/1/722Y001/M/202501/202510/0101000",
+  "limitations": [
+    "한국은행 ECOS Open API(무료 키, https://ecos.bok.or.kr/jsp/openapi/OpenApiController.jsp). URL의 {ECOS_API_KEY}는 실행 시 치환.",
+    "실측(2026-11-27): TESTKEY로 200 OK JSON 반환, RESULT.CODE=INFO-100(유효하지 않은 키) - 엔드포인트 생존 및 응답 스키마 확인.",
+    "서버가 content-type은 utf-8로 표기하지만 한글 메시지는 CP949 바이트로 내려옴(메시지 필드 깨짐). 코드 필드(INFO-xxx)는 ASCII라 파싱에 영향 없음.",
+    "월별 통계(기준금리)는 발표 빈도가 낮아 실질 갱신은 월 1회+일별 국고채 병행 권장."
+  ],
+  "fallback_site_id": null,
+  "spec_paths": [
+    "connectors/c01_koreaexim_fx.spec.json"
+  ],
+  "spec_channels": [
+    "722Y001/0101000",
+    "722Y001/0102000"
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "site_id": "c02_aljazeera_rss",
+  "category": "C02",
+  "domain": "www.aljazeera.com",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.aljazeera.com/xml/rss/all.xml",
+  "headers": {
+    "User-Agent": "radial-cockpit/0.1 (geo heatmap collector)"
+  },
+  "poll_sec": 300,
+  "trust_weight": 0.7,
+  "auth_env": [],
+  "extractors": {
+    "item_path": "rss.channel.item",
+    "fields": {
+      "title": "title",
+      "link": "link",
+      "published": "pubDate",
+      "description": "description"
+    }
+  },
+  "default_cells": [
+    "C02-01",
+    "C02-09"
+  ],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": null,
+  "limitations": [
+    "Al Jazeera 공식 전체 뉴스 RSS(중동 셀 C02-01의 1차 매체 원천). 실측(2026-11-27): 200 OK 158ms RSS 확인."
+  ],
+  "fallback_site_id": "c02_bbc_world_rss",
+  "spec_paths": [
+    "connectors/c02_bbc_world_rss.spec.json"
+  ],
+  "spec_channels": [
+    "all"
+  ]
+}

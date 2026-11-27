@@ -1,0 +1,55 @@
+{
+  "site_id": "c01_koreaexim_fx",
+  "category": "C01",
+  "domain": "oapi.koreaexim.go.kr",
+  "protocol": "rest_json",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_WITH_FREE_KEY",
+  "method": "GET",
+  "url": "https://oapi.koreaexim.go.kr/site/program/financial/exchangeJSON?auth={EXIM_API_KEY}&data=AP01",
+  "headers": {
+    "User-Agent": "radial-cockpit/0.1 (macro heatmap collector)"
+  },
+  "poll_sec": 1800,
+  "trust_weight": 0.95,
+  "auth_env": [
+    "EXIM_API_KEY"
+  ],
+  "extractors": {
+    "root": "$[0]",
+    "fields": {
+      "currency": "cur_unit",
+      "base_rate": "deal_bas_r",
+      "ttb": "ttb",
+      "tts": "tts",
+      "book_price": "bkpr",
+      "name": "cur_nm"
+    },
+    "data_codes": {
+      "AP01": "환율",
+      "AP02": "대금환율",
+      "AP03": "서울외국환중개"
+    }
+  },
+  "default_cells": [
+    "C01-03"
+  ],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://oapi.koreaexim.go.kr/site/program/financial/exchangeJSON?auth=TESTKEY&data=AP01",
+  "limitations": [
+    "한국수출입은행 공식 환율 Open API(무료 키, 영업일 10:30AM KST 발표). URL의 {EXIM_API_KEY}는 실행 시 치환.",
+    "실측(2026-11-27): oapi.koreaexim.go.kr 200 OK 112ms, TESTKEY는 result=3(인증실패) null 필드 배열 반환 - 엔드포인트 생존 확인.",
+    "www.koreaexim.go.kr 호스트는 TLS 인증서 체인 오류(unable to verify the first certificate)와 ECONNRESET이 동시 관찰됨 - 반드시 oapi 호스트 사용.",
+    "발표가 하루 1회이므로 장중 폴링은 30분 이상 간격으로 충분."
+  ],
+  "fallback_site_id": "c01_yahoo_macro",
+  "spec_paths": [
+    "connectors/c01_yahoo_macro.spec.json"
+  ],
+  "spec_channels": [
+    "AP01/USD",
+    "AP01/JPY(100)",
+    "AP01/EUR"
+  ]
+}

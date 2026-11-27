@@ -1,0 +1,41 @@
+{
+  "site_id": "c01_binance_ws",
+  "category": "C01",
+  "domain": "stream.binance.com",
+  "protocol": "ws_json",
+  "route_tier": "T0_OFFICIAL_WS",
+  "feasibility": "READY_NO_KEY",
+  "method": "WS",
+  "url": "wss://stream.binance.com:9443/ws/btcusdt@ticker",
+  "poll_sec": 0,
+  "trust_weight": 0.9,
+  "auth_env": [],
+  "extractors": {
+    "message_type": "json_object_per_frame",
+    "fields": {
+      "symbol": "s",
+      "price_change_pct": "P",
+      "last_price": "c",
+      "volume_24h": "v"
+    },
+    "push_interval_ms": 1000
+  },
+  "default_cells": [
+    "C01-09"
+  ],
+  "token_bucket_per_min": 0,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
+  "limitations": [
+    "바이낸스 공식 WebSocket(24hr ticker 스트림, 1초 푸시). 키 불필요(시세는 공개).",
+    "REST probe_override_url 실측(2026-11-27): 200 OK 77ms, BTCUSDT 61,680.23 USDT.",
+    "일부 국가/리전 IP는 접근 제한될 수 있음 - 차단 시 c01_upbit_ws가 1차 폴백(KRW-BTC 리스크 심리는 상동)."
+  ],
+  "fallback_site_id": "c01_upbit_ws",
+  "spec_paths": [
+    "connectors/c01_upbit_ws.spec.json"
+  ],
+  "spec_channels": [
+    "btcusdt@ticker"
+  ]
+}

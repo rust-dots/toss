@@ -1,0 +1,53 @@
+{
+  "site_id": "c02_naver_news_gov",
+  "category": "C02",
+  "domain": "openapi.naver.com",
+  "protocol": "rest_json",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_WITH_FREE_KEY",
+  "method": "GET",
+  "url": "https://openapi.naver.com/v1/search/news.json?query=%EA%B4%80%EC%84%B8&display=20&sort=date",
+  "headers": {
+    "X-Naver-Client-Id": "{NAVER_CLIENT_ID}",
+    "X-Naver-Client-Secret": "{NAVER_CLIENT_SECRET}",
+    "User-Agent": "radial-cockpit/0.1 (geo heatmap collector)"
+  },
+  "poll_sec": 300,
+  "trust_weight": 0.6,
+  "auth_env": [
+    "NAVER_CLIENT_ID",
+    "NAVER_CLIENT_SECRET"
+  ],
+  "extractors": {
+    "root": "items",
+    "fields": {
+      "title": "title",
+      "link": "link",
+      "published": "pubDate",
+      "description": "description"
+    },
+    "query_map": {
+      "C02-05": "방위사업청",
+      "C02-06": "국방부 OR 외교부 보도자료"
+    }
+  },
+  "default_cells": [
+    "C02-05",
+    "C02-06"
+  ],
+  "token_bucket_per_min": 10,
+  "rea_evidence_ref": null,
+  "probe_override_url": null,
+  "limitations": [
+    "네이버 뉴스 검색 공식 Open API(무료 키, 일 25,000회). 막힌 한국 부처 사이트(외교부·기재부·국방부·방위사업청)의 폴백 원천.",
+    "키 미보유로 실측 미실시(스키마는 공식 문서 기준). READY_NO_KEY가 아니므로 실측 의무 대상 아님.",
+    "언론 보도 경유라 trust_weight 0.6 - 공시급 확정 정보는 korea.kr 원문 링크로 상위 검증 권장."
+  ],
+  "fallback_site_id": null,
+  "spec_paths": [
+    "connectors/c02_korea_gov_press.spec.json"
+  ],
+  "spec_channels": [
+    "search/news.json"
+  ]
+}

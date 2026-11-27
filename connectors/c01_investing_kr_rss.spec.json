@@ -1,0 +1,43 @@
+{
+  "site_id": "c01_investing_kr_rss",
+  "category": "C01",
+  "domain": "kr.investing.com",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://kr.investing.com/rss/news.rss",
+  "headers": {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0 Safari/537.36"
+  },
+  "poll_sec": 300,
+  "trust_weight": 0.6,
+  "auth_env": [],
+  "extractors": {
+    "item_path": "rss.channel.item",
+    "fields": {
+      "title": "title",
+      "link": "link",
+      "published": "pubDate",
+      "description": "description"
+    },
+    "media_enclosure": true
+  },
+  "default_cells": [
+    "C01-01",
+    "C01-03"
+  ],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": null,
+  "limitations": [
+    "인베스팅.com 한국판 공개 뉴스 RSS(경제 전반). 공식 제공 피드이나 매체 보도이므로 trust_weight 0.6.",
+    "실측(2026-11-27): 200 OK application/rss+xml 129ms, item 10개 확인.",
+    "경제캘린더 전용 RSS는 별도(https://kr.investing.com/rss/news_285.rss 등) - 본 스펙은 전체 뉴스 피드만 담보."
+  ],
+  "fallback_site_id": "c02_google_news_geo_rss",
+  "spec_paths": [],
+  "spec_channels": [
+    "news.rss"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "site_id": "c01_upbit_ws",
+  "category": "C01",
+  "domain": "api.upbit.com",
+  "protocol": "ws_json",
+  "route_tier": "T0_OFFICIAL_WS",
+  "feasibility": "READY_NO_KEY",
+  "method": "WS",
+  "url": "wss://api.upbit.com/websocket/v1",
+  "poll_sec": 0,
+  "trust_weight": 0.9,
+  "auth_env": [],
+  "extractors": {
+    "subscribe_template": "[{\"ticket\":\"radial-c01\"},{\"type\":\"ticker\",\"codes\":[\"KRW-BTC\",\"KRW-ETH\"]},{\"format\":\"DEFAULT\"}]",
+    "message_type": "json_object_per_frame",
+    "fields": {
+      "market": "code",
+      "price": "trade_price",
+      "change_rate": "change_rate",
+      "acc_trade_volume_24h": "acc_trade_volume_24h",
+      "timestamp": "timestamp"
+    },
+    "ping_required_sec": 120
+  },
+  "default_cells": [
+    "C01-09"
+  ],
+  "token_bucket_per_min": 0,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://api.upbit.com/v1/ticker?markets=KRW-BTC",
+  "limitations": [
+    "업비트 공식 WebSocket 시세(quotation websocket). 키 불필요(시세는 공개).",
+    "공식 제약: 동시 WS 접속 수 제한(문서 기준 5개)과 주기적 PING 전송 필요 - 컬렉터는 단일 연결 + 120초 PING.",
+    "REST probe_override_url 실측(2026-11-27): 200 OK 61ms, KRW-BTC 체결가 83,287,000 KRW 정상 응답."
+  ],
+  "fallback_site_id": "c01_binance_ws",
+  "spec_paths": [
+    "connectors/c01_binance_ws.spec.json"
+  ],
+  "spec_channels": [
+    "KRW-BTC",
+    "KRW-ETH"
+  ]
+}

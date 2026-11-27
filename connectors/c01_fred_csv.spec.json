@@ -1,0 +1,72 @@
+{
+  "site_id": "c01_fred_csv",
+  "category": "C01",
+  "domain": "fred.stlouisfed.org",
+  "protocol": "csv",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10,DGS2",
+  "headers": {
+    "User-Agent": "radial-cockpit/0.1 (macro heatmap collector)"
+  },
+  "poll_sec": 1800,
+  "trust_weight": 0.95,
+  "auth_env": [],
+  "extractors": {
+    "format": "text/csv",
+    "header_row": true,
+    "column_delimiter": ",",
+    "date_column": "observation_date",
+    "series_columns": [
+      "DGS10",
+      "DGS2"
+    ],
+    "channel_series_map": {
+      "C01-01": [
+        "FEDFUNDS"
+      ],
+      "C01-02": [
+        "DGS10",
+        "DGS2"
+      ],
+      "C01-04": [
+        "CPIAUCSL",
+        "PCEPI",
+        "PAYEMS"
+      ],
+      "C01-08": [
+        "BAMLH0A0HYM2"
+      ]
+    },
+    "update_cadence": "daily"
+  },
+  "default_cells": [
+    "C01-01",
+    "C01-02",
+    "C01-04",
+    "C01-08"
+  ],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10",
+  "limitations": [
+    "무인증 fredgraph.csv는 FRED 공식 차트 다운로드 엔드포인트. 시리즈는 매일 1회 갱신되므로 15초급 폴링은 무의미(새벽 배치 권장).",
+    "실측(2026-11-27): id=DGS10 단일 200 OK application/csv 97ms, id=DGS10,DGS2 2계열 200 OK 일반 CSV 338KB.",
+    "7계열 한 번에 요청(id=DGS10,DGS2,FEDFUNDS,CPIAUCSL,PCEPI,PAYEMS,BAMLH0A0HYM2)하면 일반 CSV가 아니라 application/zip으로 반환됨 - 요청당 1~2계열로 유지할 것.",
+    "BAMLH0A0HYM2(하이일드 신용스프레드)는 일반 CSV 모드에서 2023-11-27 이후 데이터만 반환됨."
+  ],
+  "fallback_site_id": "c01_fred_api",
+  "spec_paths": [
+    "connectors/c01_fred_api.spec.json"
+  ],
+  "spec_channels": [
+    "DGS10",
+    "DGS2",
+    "FEDFUNDS",
+    "CPIAUCSL",
+    "PCEPI",
+    "PAYEMS",
+    "BAMLH0A0HYM2"
+  ]
+}

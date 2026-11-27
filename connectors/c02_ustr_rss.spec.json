@@ -1,0 +1,47 @@
+{
+  "site_id": "c02_ustr_rss",
+  "category": "C02",
+  "domain": "ustr.gov",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://ustr.gov/rss.xml",
+  "headers": {
+    "User-Agent": "radial-cockpit/0.1 (geo heatmap collector)"
+  },
+  "poll_sec": 600,
+  "trust_weight": 0.85,
+  "auth_env": [],
+  "extractors": {
+    "item_path": "rss.channel.item",
+    "fields": {
+      "title": "title",
+      "link": "link",
+      "published": "pubDate",
+      "description": "description"
+    }
+  },
+  "default_cells": [
+    "C02-03",
+    "C02-04"
+  ],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": "rea-evidence/sumin_ustr.evidence.json",
+  "probe_override_url": "https://ustr.gov/about-us/policy-offices/press-office/press-releases",
+  "limitations": [
+    "미 무역대표부(USTR) 공식 RSS - C02-04(미 관세·USTR 제재)의 1차 공식 원천.",
+    "실측(2026-11-27): rss.xml 200 OK 145ms item 10개(최신 'Weekly Trade Focus: APEC'), 보도자료 목록 페이지도 200 OK.",
+    "REA 실측(sumin_ustr.evidence.json): 보도자료 페이지 document 200, 사이트 내 XHR/API 프런트 없이 서버 렌더링 HTML - RSS가 최단 루트.",
+    "commerce.gov(미 상무부)는 Cloudflare 'Just a moment...' 403으로 무인증 수집 불가 - USTR + 백악관 + Google News로 대체."
+  ],
+  "fallback_site_id": "c02_google_news_geo_rss",
+  "spec_paths": [
+    "connectors/c02_whitehouse_rss.spec.json",
+    "connectors/c02_google_news_geo_rss.spec.json"
+  ],
+  "spec_channels": [
+    "press",
+    "blog"
+  ]
+}
