@@ -1,117 +1,399 @@
 //! Background loops: live no-key collector, Toss/shadow C10 loop, OpenBot
-//! folder watcher and the 4Hz dirty-cell diff broadcaster input feed.
+//! folder watcher, 1H hourly situation check, and the 4Hz dirty-cell diff
+//! broadcaster input feed.
 //!
 //! All loops are advisory-only data pumps: they collect, parse, gate and
 //! mark cells dirty. Nothing here touches an order surface.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
+
+use cockpit_collector::fetcher::RawItemBuilder;
+use cockpit_collector::{CollectorScheduler, ConnectorSpec};
+use cockpit_core::{
+    evaluate_signal_quality, AttentionInputs, Catalog, CellId, QualityGrade, RawItemSignalRow,
+    SignalQualityInput,
+};
+use futures_util::stream::{self, StreamExt};
 
 use crate::server::AppState;
 use crate::service::CockpitService;
 
-/// Live no-key collection loop: every `due_specs` poll, fetch, parse,
-/// dedup/lexicon-gate and persist raw items + dirty cells.
+/// Ingestion counters returned for one connector fetch.
+#[derive(Debug, Default)]
+struct IngestionStats {
+    ingested: u64,
+    filtered_noise: u64,
+    deduped: u64,
+    latest_published: Option<String>,
+}
+
+/// Per-cell accumulated live signal summary before heatmap update.
+#[derive(Debug, Default)]
+struct CellAccumulation {
+    count: u32,
+    sites: HashSet<String>,
+    categories: HashSet<String>,
+    weighted_polarity: f64,
+    weight_sum: f64,
+    max_cluster_u: u32,
+}
+
+/// Live no-key collection loop: executes an immediate initial pass, then every
+/// 20s polls `due_specs`, parses signals through quality/dedup/lexicon gates,
+/// lights C01..C09 cells and persists connector health.
 pub fn spawn_collector_loop(state: AppState) {
     tokio::spawn(async move {
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(12))
             .build()
             .expect("reqwest client");
-        let mut scheduler = cockpit_collector::CollectorScheduler::new(state.service.specs.clone());
+        let mut scheduler = CollectorScheduler::new(state.service.specs.clone());
+        scheduler.register_default_post_bodies();
+
+        // Immediate initial pass so live data populates shortly after server boot.
+        run_collector_round(&state.service, &http, &mut scheduler).await;
+
         let mut ticker = tokio::time::interval(Duration::from_secs(20));
+        ticker.tick().await;
         loop {
             ticker.tick().await;
-            let now_ms = chrono::Utc::now().timestamp_millis() as u64;
-            let due: Vec<String> = scheduler
-                .due_specs(now_ms)
-                .into_iter()
-                .map(|d| d.spec.site_id.clone())
-                .collect();
-            for site_id in due {
-                let Some(spec) = scheduler.spec(&site_id).cloned() else {
-                    continue;
-                };
-                scheduler.mark_polled(&site_id, now_ms);
-                let remaining = site_bucket_tokens(&scheduler, &site_id);
-                let fetched = scheduler.fetch_spec_bytes(&http, &spec).await;
-                match fetched {
-                    Ok((bytes, latency_ms)) => {
-                        ingest_parsed(&state.service, &spec.site_id, &spec.url, &bytes);
-                        scheduler.health.record_success(
-                            &site_id,
-                            latency_ms,
-                            remaining,
-                            &chrono::Utc::now().to_rfc3339(),
-                        );
-                    }
-                    Err(err) => {
-                        scheduler.health.record_failure(
-                            &site_id,
-                            err,
-                            remaining,
-                            &chrono::Utc::now().to_rfc3339(),
-                        );
-                    }
-                }
-            }
-            persist_health(&state.service, &scheduler);
+            run_collector_round(&state.service, &http, &mut scheduler).await;
         }
     });
 }
 
-/// Parses fetched bytes and ingests resulting signals into the DB.
-fn ingest_parsed(service: &Arc<CockpitService>, site_id: &str, url: &str, bytes: &[u8]) {
-    let signals = match cockpit_parsers::parse_payload(site_id, url, bytes) {
+/// Executes one concurrent collection round across all currently due specs.
+async fn run_collector_round(
+    service: &Arc<CockpitService>,
+    http: &reqwest::Client,
+    scheduler: &mut CollectorScheduler,
+) {
+    let now_ms = chrono::Utc::now().timestamp_millis() as u64;
+    let due_specs: Vec<ConnectorSpec> = scheduler
+        .due_specs(now_ms)
+        .into_iter()
+        .map(|d| d.spec.clone())
+        .collect();
+    if due_specs.is_empty() {
+        return;
+    }
+
+    for spec in &due_specs {
+        scheduler.mark_polled(&spec.site_id, now_ms);
+    }
+
+    let results = stream::iter(due_specs.into_iter().map(|spec| {
+        let sched_ref = &*scheduler;
+        async move {
+            let started = std::time::Instant::now();
+            let res = sched_ref.fetch_live_bytes(http, &spec).await;
+            let final_res = match res {
+                Ok((bytes, latency_ms, effective_url)) if spec.site_id == "c02_gdelt_v2_bulk" => {
+                    match sched_ref.fetch_gdelt_latest_export_zip(http, &bytes).await {
+                        Ok(Some((zip_url, zip_bytes))) => {
+                            let elapsed = (started.elapsed().as_millis() as u64).max(latency_ms);
+                            Ok((zip_bytes, elapsed, zip_url))
+                        }
+                        _ => Ok((bytes, latency_ms, effective_url)),
+                    }
+                }
+                other => other,
+            };
+            (spec, final_res)
+        }
+    }))
+    .buffer_unordered(6)
+    .collect::<Vec<_>>()
+    .await;
+
+    for (spec, outcome) in results {
+        let remaining = scheduler.remaining_tokens_for(&spec.site_id);
+        let ts_iso = chrono::Utc::now().to_rfc3339();
+        match outcome {
+            Ok((bytes, latency_ms, effective_url)) => {
+                let stats = ingest_parsed(service, &spec, &effective_url, &bytes);
+                if matches!(
+                    spec.site_id.as_str(),
+                    "c09_opendart_list" | "c09_krx_kind_today"
+                ) {
+                    service
+                        .freshness
+                        .lock()
+                        .unwrap()
+                        .record_success(chrono::Utc::now());
+                }
+                scheduler
+                    .health
+                    .record_success(&spec.site_id, latency_ms, remaining, &ts_iso);
+                scheduler.health.record_ingestion_stats(
+                    &spec.site_id,
+                    stats.ingested,
+                    stats.filtered_noise,
+                    stats.deduped,
+                    stats.latest_published.as_deref(),
+                );
+            }
+            Err(err) => {
+                scheduler
+                    .health
+                    .record_failure(&spec.site_id, err.to_string(), remaining, &ts_iso);
+            }
+        }
+    }
+
+    persist_health(service, scheduler);
+}
+
+/// Parses fetched bytes, gates/scores signals, persists raw items + evidence
+/// signals, lights touched C01..C09 cells and refreshes recommendations.
+fn ingest_parsed(
+    service: &Arc<CockpitService>,
+    spec: &ConnectorSpec,
+    effective_url: &str,
+    bytes: &[u8],
+) -> IngestionStats {
+    let mut stats = IngestionStats::default();
+    let signals = match cockpit_parsers::parse_payload(&spec.site_id, effective_url, bytes) {
         Ok(signals) => signals,
-        Err(_) => return,
+        Err(_) => return stats,
     };
-    for s in signals.iter().take(20) {
-        let builder = RawItemBuilder::new(site_id, category_of(service, site_id));
-        if let Ok(item) = builder.build(&s.title, &s.url, &s.published_at, s.payload_json.clone()) {
-            let _ = service.ingest_signal(&item);
+    if signals.is_empty() {
+        return stats;
+    }
+
+    let catalog = Catalog::default_embedded();
+    let now = chrono::Utc::now();
+    let now_ms = now.timestamp_millis().max(0) as u64;
+    let now_iso = now.to_rfc3339();
+    let route_tier_label = CockpitService::route_tier_str(spec.route_tier).to_string();
+    let default_set: HashSet<&str> = spec.default_cells.iter().map(String::as_str).collect();
+    let mut cell_acc: HashMap<CellId, CellAccumulation> = HashMap::new();
+
+    for sig in signals.iter().take(40) {
+        if cockpit_parsers::is_noise_headline(&sig.title)
+            || service.lexicon.evaluate(&sig.title).blocked
+        {
+            stats.filtered_noise += 1;
+            continue;
+        }
+
+        let item_url = if sig.url.trim().is_empty() {
+            effective_url
+        } else {
+            sig.url.trim()
+        };
+        let reg = match service
+            .dedup
+            .lock()
+            .unwrap()
+            .register(&sig.title, item_url, now_ms)
+        {
+            Ok(reg) => reg,
+            Err(_) => continue,
+        };
+        if !reg.is_new_event && reg.independent_sources == 1 {
+            stats.deduped += 1;
+            continue;
+        }
+
+        let mut cell_strs: Vec<String> = Vec::new();
+        let matched = catalog.match_cells_for_text(&spec.default_cells, &sig.title);
+        let matched_non_default = matched.iter().any(|c| !default_set.contains(c.as_str()));
+        for c in matched {
+            if !cell_strs.contains(&c) {
+                cell_strs.push(c);
+            }
+        }
+        for hint in &sig.ticker_hints {
+            if let Some(meta) = catalog.lookup_ticker(hint) {
+                let extra = if sig.polarity_hint < -0.15 {
+                    &meta.risk_cells
+                } else {
+                    &meta.bullish_cells
+                };
+                for c in extra {
+                    if !cell_strs.contains(c) {
+                        cell_strs.push(c.clone());
+                    }
+                }
+            }
+        }
+
+        let valid_cells: Vec<(String, CellId)> = cell_strs
+            .into_iter()
+            .filter_map(|s| s.parse::<CellId>().ok().map(|id| (s, id)))
+            .collect();
+        let valid_cell_strs: Vec<String> = valid_cells.iter().map(|(s, _)| s.clone()).collect();
+
+        let sig_polarity = if sig.polarity_hint.abs() > f64::EPSILON {
+            sig.polarity_hint.clamp(-1.0, 1.0)
+        } else if let Some((first_str, _)) = valid_cells.first() {
+            catalog
+                .estimate_polarity(first_str, &sig.title)
+                .clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+
+        let distinct_windows: HashSet<u8> = valid_cells.iter().map(|(_, id)| id.row()).collect();
+        let k_count = (distinct_windows.len() as u32).max(1);
+        let assessment = evaluate_signal_quality(&SignalQualityInput {
+            route_tier: route_tier_label.clone(),
+            trust_weight: spec.trust_weight,
+            age_minutes: None,
+            independent_sources_u: reg.independent_sources.max(1),
+            cross_window_k: k_count,
+            lexicon_blocked: false,
+            is_noise: false,
+            entity_matched: !sig.ticker_hints.is_empty() || matched_non_default,
+        });
+        if assessment.grade == QualityGrade::Reject {
+            continue;
+        }
+
+        let builder = RawItemBuilder::new(&spec.site_id, &spec.category);
+        let Ok(item) = builder.build(
+            &sig.title,
+            item_url,
+            &sig.published_at,
+            sig.payload_json.clone(),
+        ) else {
+            continue;
+        };
+
+        let signal_row = RawItemSignalRow {
+            item_hash: item.id.clone(),
+            site_id: spec.site_id.clone(),
+            category: spec.category.clone(),
+            route_tier: route_tier_label.clone(),
+            title: sig.title.clone(),
+            url: item.url.clone(),
+            published_at: item.published_at.clone(),
+            cell_ids_json: serde_json::to_string(&valid_cell_strs)
+                .unwrap_or_else(|_| "[]".to_string()),
+            ticker_hints_json: serde_json::to_string(&sig.ticker_hints)
+                .unwrap_or_else(|_| "[]".to_string()),
+            polarity: sig_polarity,
+            trust_weight: spec.trust_weight,
+            quality_score: assessment.score as i64,
+            quality_grade: assessment.grade.as_str().to_string(),
+            cluster_u: reg.independent_sources as i64,
+            ingested_at: now_iso.clone(),
+        };
+
+        {
+            let db = service.db.lock().unwrap();
+            let _ = db.upsert_raw_item(&item);
+            let _ = db.upsert_raw_item_signal(&signal_row);
+        }
+
+        stats.ingested += 1;
+        if !item.published_at.is_empty()
+            && stats
+                .latest_published
+                .as_ref()
+                .map(|cur| item.published_at > *cur)
+                .unwrap_or(true)
+        {
+            stats.latest_published = Some(item.published_at.clone());
+        }
+
+        for (_, cid) in valid_cells {
+            if cid.row() > 9 {
+                continue;
+            }
+            let entry = cell_acc.entry(cid).or_default();
+            entry.count += 1;
+            entry.sites.insert(spec.site_id.clone());
+            entry.categories.insert(spec.category.clone());
+            let w = spec.trust_weight.max(0.2);
+            entry.weighted_polarity += sig_polarity * w;
+            entry.weight_sum += w;
+            entry.max_cluster_u = entry.max_cluster_u.max(reg.independent_sources);
         }
     }
-    // Signals mark their cells dirty via the heatmap text matcher.
-    let catalog = cockpit_core::Catalog::default_embedded();
-    let heatmap = service.heatmap.lock().unwrap();
-    for s in &signals {
-        let defaults = default_cells_of(service, site_id);
-        let cells = catalog.match_cells_for_text(&defaults, &s.title);
-        for cell in cells {
-            let _ = service.db.lock().unwrap().mark_cell_dirty(&cell);
+
+    if !cell_acc.is_empty() {
+        let mut db_stats: HashMap<CellId, (u32, usize, HashSet<String>)> = HashMap::new();
+        {
+            let db = service.db.lock().unwrap();
+            for &cid in cell_acc.keys() {
+                let rows = db
+                    .list_recent_evidence_for_cell(&cid.to_string(), 16)
+                    .unwrap_or_default();
+                let mut sites = HashSet::new();
+                let mut cats = HashSet::new();
+                for r in &rows {
+                    sites.insert(r.site_id.clone());
+                    cats.insert(r.category.clone());
+                }
+                db_stats.insert(cid, (rows.len() as u32, sites.len(), cats));
+            }
         }
+
+        {
+            let mut heatmap = service.heatmap.lock().unwrap();
+            for (cid, acc) in cell_acc {
+                let (db_count, db_sites, db_cats) =
+                    db_stats.remove(&cid).unwrap_or((0, 0, HashSet::new()));
+                let existing = heatmap.cell(cid).cloned();
+                let existing_u = existing
+                    .as_ref()
+                    .map(|c| c.independent_sources)
+                    .unwrap_or(0);
+                let existing_k = existing.as_ref().map(|c| c.categories).unwrap_or(0);
+                let existing_v5m = existing.as_ref().map(|c| c.velocity_5m).unwrap_or(0);
+                let existing_pol = existing.as_ref().map(|c| c.polarity).unwrap_or(0.0);
+
+                let batch_pol = if acc.weight_sum > 0.0 {
+                    (acc.weighted_polarity / acc.weight_sum).clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
+                let combined_pol = if existing_u > 0 {
+                    ((existing_pol + batch_pol) * 0.5).clamp(-1.0, 1.0)
+                } else {
+                    batch_pol
+                };
+
+                let mut cats = acc.categories;
+                cats.extend(db_cats);
+                let multi_signal_boost = if acc.count + db_count >= 2 { 2 } else { 1 };
+                let u = existing_u
+                    .max(acc.max_cluster_u)
+                    .max(acc.sites.len() as u32)
+                    .max(db_sites as u32)
+                    .max(multi_signal_boost)
+                    .min(6);
+                let k = existing_k.max(cats.len() as u32).max(1);
+                let v5m = existing_v5m
+                    .saturating_add(acc.count)
+                    .max(db_count.min(6))
+                    .min(20);
+
+                heatmap.update_cell(
+                    cid,
+                    AttentionInputs {
+                        independent_sources: u,
+                        categories: k,
+                        velocity_5m: v5m,
+                        polarity: combined_pol,
+                    },
+                );
+            }
+        }
+
+        let _ = service.persist_heatmap_dirty();
+        let _ = service.recalculate_picks();
     }
-    drop(heatmap);
-}
 
-use cockpit_collector::fetcher::RawItemBuilder;
-
-/// Category (`C01`..`C10`) of a loaded spec.
-fn category_of(service: &CockpitService, site_id: &str) -> String {
-    service
-        .specs
-        .iter()
-        .find(|s| s.site_id == site_id)
-        .map(|s| s.category.clone())
-        .unwrap_or_default()
-}
-
-/// Default cells of a loaded spec.
-fn default_cells_of(service: &CockpitService, site_id: &str) -> Vec<String> {
-    service
-        .specs
-        .iter()
-        .find(|s| s.site_id == site_id)
-        .map(|s| s.default_cells.clone())
-        .unwrap_or_default()
+    stats
 }
 
 /// Persists scheduler health into the DB (40 rows).
-fn persist_health(
-    service: &Arc<CockpitService>,
-    scheduler: &cockpit_collector::CollectorScheduler,
-) {
+fn persist_health(service: &Arc<CockpitService>, scheduler: &CollectorScheduler) {
     let now_iso = chrono::Utc::now().to_rfc3339();
     for h in scheduler.health.all() {
         let existing = service
@@ -125,7 +407,7 @@ fn persist_health(
         let row = cockpit_core::ConnectorHealthRow {
             site_id: h.site_id.clone(),
             category: h.category,
-            route_tier: format!("{:?}", h.route_tier),
+            route_tier: CockpitService::route_tier_str(h.route_tier).to_string(),
             feasibility: format!("{:?}", h.feasibility),
             circuit_state: circuit_state_name(h.circuit_state).to_string(),
             consecutive_failures: h.consecutive_failures as i64,
@@ -151,18 +433,6 @@ fn persist_health(
     }
 }
 
-/// Remaining tokens of a site's bucket (0.0 when unregistered).
-/// Uses only the public `RateLimiter` surface.
-fn site_bucket_tokens(scheduler: &cockpit_collector::CollectorScheduler, site_id: &str) -> f64 {
-    if scheduler.limiter.has_bucket(site_id) {
-        // Buckets refill continuously; a conservative 1.0 keeps `tokens_available`
-        // meaningful without reaching into private state.
-        1.0
-    } else {
-        0.0
-    }
-}
-
 /// Circuit state DB string.
 fn circuit_state_name(state: cockpit_collector::CircuitState) -> &'static str {
     match state {
@@ -172,7 +442,22 @@ fn circuit_state_name(state: cockpit_collector::CircuitState) -> &'static str {
     }
 }
 
-/// Toss/Shadow C10 loop: keys present ??read-only REST polling; otherwise
+/// Hourly situation loop: runs an initial snapshot 12s after startup, then
+/// evaluates 1-hour market regime transitions every 3600s.
+pub fn spawn_hourly_situation_loop(state: AppState) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        let _ = state.service.run_hourly_situation_check();
+        let mut ticker = tokio::time::interval(Duration::from_secs(3600));
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let _ = state.service.run_hourly_situation_check();
+        }
+    });
+}
+
+/// Toss/Shadow C10 loop: keys present -> read-only REST polling; otherwise
 /// the keyless shadow feed drives the C10 cells.
 pub fn spawn_toss_loop(state: AppState) {
     tokio::spawn(async move {

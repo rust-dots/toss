@@ -1,4 +1,4 @@
-﻿//! `CockpitService`: the integration runtime that boots the 40-connector
+//! `CockpitService`: the integration runtime that boots the 40-connector
 //! collector, the 100-cell heatmap state, the Jev recommender and the Toss
 //! read-only shadow loop, and feeds the 4Hz dirty-cell diff broadcaster.
 //!
@@ -6,25 +6,35 @@
 //! signals, and records recommendations only. Nothing here places, routes or
 //! executes an order.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use chrono::{FixedOffset, Utc};
+use cockpit_collector::spec::RouteTier;
 use cockpit_collector::{load_dotenv_if_present, SpecLoader};
 use cockpit_core::catalog::Catalog;
 use cockpit_core::db::{ConnectorHealthRow, RawItem};
 use cockpit_core::dedup::SyndicationDedup;
 use cockpit_core::gate::{FreshnessGate, LexiconFilter};
 use cockpit_core::heatmap::Heatmap;
-use cockpit_core::Db;
+use cockpit_core::{
+    evaluate_signal_quality, AttentionInputs, CellId, Db, HourlySituationSnapshotRow,
+    RawItemSignalRow, SignalQualityInput,
+};
 use cockpit_engine::openbot::{read_briefing_verified, OpenBotBriefing};
+use cockpit_engine::playbook::build_holding_playbook;
 use cockpit_engine::recommender::{generate_recommended_picks, trace_ticker, TickerMapEntry};
 use cockpit_engine::scoring::{score_picks, PickScoreInput};
+use cockpit_engine::situation::{
+    compute_hourly_situation, CellSnapshotEntry, EvidenceHeadline, HourlySituationReport,
+    MarketRegime,
+};
 use cockpit_engine::timeline::{kst_phase_at, KstMarketPhase, KST_OFFSET_SEC};
 use cockpit_toss::cells::{C10CellEvaluator, C10Signals};
 use cockpit_toss::shadow::{ShadowFeed, ShadowSnapshot};
+use serde_json::{json, Value};
 
 /// Poll tick of the dirty-cell diff broadcaster (4Hz).
 pub const BROADCAST_INTERVAL_MS: u64 = 250;
@@ -112,7 +122,7 @@ impl CockpitService {
             let row = ConnectorHealthRow {
                 site_id: spec.site_id.clone(),
                 category: spec.category.clone(),
-                route_tier: format!("{:?}", spec.route_tier),
+                route_tier: Self::route_tier_str(spec.route_tier).to_string(),
                 feasibility: format!("{:?}", spec.feasibility),
                 bucket_per_min: spec.token_bucket_per_min,
                 key_configured: spec
@@ -181,6 +191,17 @@ impl CockpitService {
         Self::boot(root, db)
     }
 
+    /// Canonical SCREAMING_SNAKE_CASE name for a connector `RouteTier`.
+    pub fn route_tier_str(tier: RouteTier) -> &'static str {
+        match tier {
+            RouteTier::T0OfficialWs => "T0_OFFICIAL_WS",
+            RouteTier::T0OfficialRest => "T0_OFFICIAL_REST",
+            RouteTier::T1OfficialFeed => "T1_OFFICIAL_FEED",
+            RouteTier::T2ReaPublicXhr => "T2_REA_PUBLIC_XHR",
+            RouteTier::T3Fallback => "T3_FALLBACK",
+        }
+    }
+
     /// Current KST market phase.
     pub fn kst_phase(&self) -> KstMarketPhase {
         kst_phase_at(Utc::now())
@@ -208,10 +229,46 @@ impl CockpitService {
     /// updates the heatmap and marks changed cells dirty.
     pub fn run_shadow_tick(&self, scenarios: &[&str]) -> Result<usize, String> {
         let scenario = scenarios.first().copied().unwrap_or("normal");
-        let mut feed = ShadowFeed::with_scenario(scenario)
+        let base_scenario = match scenario {
+            "hourly_regime_shift" => "semiconductor_surge",
+            "macro_shock" => "geopolitical_risk_off",
+            other => other,
+        };
+        let mut feed = ShadowFeed::with_scenario(base_scenario)
             .ok_or_else(|| format!("unknown scenario: {scenario}"))?;
         let snaps = feed.next_tick();
         *self.scenario.lock().unwrap() = scenario.to_string();
+        if scenario == "macro_shock" {
+            let mut heatmap = self.heatmap.lock().unwrap();
+            for cell in ["C01-01", "C01-02", "C02-01", "C02-02"] {
+                if let Ok(id) = cell.parse::<CellId>() {
+                    heatmap.update_cell(
+                        id,
+                        AttentionInputs {
+                            independent_sources: 4,
+                            categories: 3,
+                            velocity_5m: 8,
+                            polarity: -0.75,
+                        },
+                    );
+                }
+            }
+        } else if scenario == "hourly_regime_shift" {
+            let mut heatmap = self.heatmap.lock().unwrap();
+            for cell in ["C01-01", "C03-01", "C03-02"] {
+                if let Ok(id) = cell.parse::<CellId>() {
+                    heatmap.update_cell(
+                        id,
+                        AttentionInputs {
+                            independent_sources: 4,
+                            categories: 3,
+                            velocity_5m: 7,
+                            polarity: 0.72,
+                        },
+                    );
+                }
+            }
+        }
         self.apply_shadow_snapshots(&snaps)
     }
 
@@ -535,8 +592,17 @@ impl CockpitService {
                 self.run_eod_scoring()?;
                 0
             }
-            "normal" | "semiconductor_surge" | "geopolitical_risk_off" | "mine_dilution_alert" => {
-                self.run_shadow_tick(&[scenario])?
+            "normal"
+            | "semiconductor_surge"
+            | "geopolitical_risk_off"
+            | "mine_dilution_alert"
+            | "hourly_regime_shift"
+            | "macro_shock" => {
+                let count = self.run_shadow_tick(&[scenario])?;
+                if matches!(scenario, "hourly_regime_shift" | "macro_shock") {
+                    let _ = self.run_hourly_situation_check();
+                }
+                count
             }
             other => return Err(format!("unknown scenario: {other}")),
         };
@@ -708,6 +774,603 @@ impl CockpitService {
         let heatmap = self.heatmap.lock().unwrap();
         trace_ticker(code, entry.as_ref(), &heatmap)
     }
+
+    /// Runs a 1-hour market situation check against the previous snapshot,
+    /// computes regime transitions and persists a new `HourlySituationSnapshotRow`.
+    pub fn run_hourly_situation_check(&self) -> Result<Value, String> {
+        let catalog = Catalog::default_embedded();
+        let all_cells = catalog.all_cells();
+        let cell_titles: HashMap<String, String> = all_cells
+            .iter()
+            .map(|c| (c.cell_id.clone(), c.title_ko.clone()))
+            .collect();
+        let all_cell_ids: Vec<String> = all_cells.iter().map(|c| c.cell_id.clone()).collect();
+        let cell_refs: Vec<&str> = all_cell_ids.iter().map(String::as_str).collect();
+
+        let (prev_row, watchlist, avg_score, evidence_rows) = {
+            let db = self.db.lock().unwrap();
+            let prev_row = db.latest_hourly_snapshot().map_err(|e| e.to_string())?;
+            let watchlist = db.list_active_watchlist().map_err(|e| e.to_string())?;
+            let (_, _, _, avg_score) = db.raw_item_quality_breakdown().unwrap_or((0, 0, 0, 0.0));
+            let evidence_rows = db
+                .list_recent_evidence_for_cells(&cell_refs, 64)
+                .unwrap_or_default();
+            (prev_row, watchlist, avg_score, evidence_rows)
+        };
+
+        let prev_report = prev_row
+            .as_ref()
+            .and_then(|row| serde_json::from_str::<HourlySituationReport>(&row.snapshot_json).ok());
+        let prev_cells: Option<&[CellSnapshotEntry]> =
+            prev_report.as_ref().map(|r| r.snapshot_cells.as_slice());
+        let prev_regime: Option<MarketRegime> = prev_report.as_ref().map(|r| r.regime);
+
+        let holding_tickers: Vec<(String, String, Vec<String>)> = watchlist
+            .into_iter()
+            .map(|h| {
+                let risk_cells: Vec<String> =
+                    serde_json::from_str(&h.risk_cells).unwrap_or_default();
+                (h.ticker, h.name_ko, risk_cells)
+            })
+            .collect();
+
+        let top_evidence = dedup_evidence_headlines(evidence_rows, 8);
+
+        let report = {
+            let heatmap = self.heatmap.lock().unwrap();
+            compute_hourly_situation(
+                prev_cells,
+                prev_regime,
+                &heatmap,
+                &cell_titles,
+                top_evidence.clone(),
+                &holding_tickers,
+                avg_score,
+                Utc::now(),
+            )
+        };
+
+        let snapshot_json = serde_json::to_string(&report).map_err(|e| e.to_string())?;
+        let rv = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+        let row = HourlySituationSnapshotRow {
+            id: 0,
+            checked_at: rv
+                .get("checked_at")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| Utc::now().to_rfc3339()),
+            kst_hour_bucket: rv
+                .get("kst_hour_bucket")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            regime: rv
+                .get("regime")
+                .and_then(Value::as_str)
+                .unwrap_or("NEUTRAL")
+                .to_string(),
+            prev_regime: rv
+                .get("prev_regime")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            lit_cells_count: rv
+                .get("lit_cells_count")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            avg_quality_score: rv
+                .get("avg_quality_score")
+                .and_then(Value::as_f64)
+                .unwrap_or(avg_score),
+            newly_lit_json: rv
+                .get("newly_lit")
+                .or_else(|| rv.get("newly_lit_cells"))
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "[]".to_string()),
+            cooled_json: rv
+                .get("cooled")
+                .or_else(|| rv.get("cooled_cells"))
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "[]".to_string()),
+            flipped_json: rv
+                .get("flipped")
+                .or_else(|| rv.get("polarity_flipped"))
+                .or_else(|| rv.get("flipped_cells"))
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "[]".to_string()),
+            summary_ko: rv
+                .get("summary_ko")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            evidence_digest_json: rv
+                .get("top_evidence")
+                .or_else(|| rv.get("evidence_digest"))
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| {
+                    serde_json::to_string(&top_evidence).unwrap_or_else(|_| "[]".to_string())
+                }),
+            snapshot_json,
+        };
+
+        let history = {
+            let db = self.db.lock().unwrap();
+            db.insert_hourly_snapshot(&row).map_err(|e| e.to_string())?;
+            let rows = db.list_hourly_snapshots(12).map_err(|e| e.to_string())?;
+            format_hourly_history(&rows)
+        };
+
+        Ok(json!({
+            "ok": true,
+            "situation": report,
+            "latest": report,
+            "history": history,
+        }))
+    }
+
+    /// Returns the latest hourly situation snapshot and up to 12 historical summaries.
+    pub fn hourly_situation_json(&self) -> Result<Value, String> {
+        let (latest_row, rows) = {
+            let db = self.db.lock().unwrap();
+            let latest_row = db.latest_hourly_snapshot().map_err(|e| e.to_string())?;
+            let rows = db.list_hourly_snapshots(12).map_err(|e| e.to_string())?;
+            (latest_row, rows)
+        };
+        let latest = latest_row
+            .and_then(|row| serde_json::from_str::<HourlySituationReport>(&row.snapshot_json).ok())
+            .and_then(|r| serde_json::to_value(r).ok())
+            .unwrap_or(Value::Null);
+        let history = format_hourly_history(&rows);
+        Ok(json!({
+            "ok": true,
+            "latest": latest,
+            "history": history,
+        }))
+    }
+
+    /// Computes advisory playbooks for every active watchlist/holding entry.
+    pub fn holding_playbooks_json(&self) -> Result<Value, String> {
+        let (latest_snap, watchlist, mut picks) = {
+            let db = self.db.lock().unwrap();
+            let latest_snap = db.latest_hourly_snapshot().map_err(|e| e.to_string())?;
+            let watchlist = db.list_active_watchlist().map_err(|e| e.to_string())?;
+            let picks = db
+                .list_rich_picks_for_date(&kst_today_compact())
+                .map_err(|e| e.to_string())?;
+            (latest_snap, watchlist, picks)
+        };
+
+        let (regime, situation_flip_ko) = match latest_snap {
+            Some(ref snap) => {
+                let report =
+                    serde_json::from_str::<HourlySituationReport>(&snap.snapshot_json).ok();
+                let reg = report.map(|r| r.regime).unwrap_or(MarketRegime::Neutral);
+                let flipped = snap
+                    .prev_regime
+                    .as_deref()
+                    .is_some_and(|p| !p.is_empty() && p != snap.regime)
+                    || (!snap.flipped_json.is_empty() && snap.flipped_json != "[]");
+                let note = if flipped && !snap.summary_ko.is_empty() {
+                    Some(snap.summary_ko.clone())
+                } else {
+                    None
+                };
+                (reg, note)
+            }
+            None => (MarketRegime::Neutral, None),
+        };
+
+        picks.sort_by(|a, b| {
+            b.confidence
+                .unwrap_or(0.0)
+                .partial_cmp(&a.confidence.unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.rank.cmp(&b.rank))
+        });
+
+        let catalog = Catalog::default_embedded();
+        let prices_map = self.prices.lock().unwrap().clone();
+        let mut playbooks = Vec::with_capacity(watchlist.len());
+
+        for h in &watchlist {
+            let risk_cells: Vec<String> = serde_json::from_str(&h.risk_cells).unwrap_or_default();
+            let bullish_cells: Vec<String> = catalog
+                .lookup_ticker(&h.ticker)
+                .map(|t| t.bullish_cells.clone())
+                .unwrap_or_default();
+            let current_price_ref = prices_map.get(&h.ticker).copied().or(h.avg_price);
+            let pnl_pct = match (h.avg_price, current_price_ref) {
+                (Some(avg), Some(cur)) if avg > 0.0 => Some((cur - avg) / avg * 100.0),
+                _ => None,
+            };
+
+            let mut combined_cells: Vec<String> = Vec::new();
+            for c in bullish_cells.iter().chain(risk_cells.iter()) {
+                if !combined_cells.contains(c) {
+                    combined_cells.push(c.clone());
+                }
+            }
+            let cell_refs: Vec<&str> = combined_cells.iter().map(String::as_str).collect();
+            let evidence_rows = if cell_refs.is_empty() {
+                Vec::new()
+            } else {
+                self.db
+                    .lock()
+                    .unwrap()
+                    .list_recent_evidence_for_cells(&cell_refs, 6)
+                    .unwrap_or_default()
+            };
+            let evidence_headlines = dedup_evidence_headlines(evidence_rows, 6);
+            let replace_hint = picks.iter().find(|p| p.ticker != h.ticker).map(|p| {
+                (
+                    p.ticker.as_str(),
+                    p.company_name.as_str(),
+                    p.confidence.unwrap_or(0.75),
+                )
+            });
+
+            let playbook = {
+                let heatmap = self.heatmap.lock().unwrap();
+                build_holding_playbook(
+                    h.id,
+                    &h.ticker,
+                    &h.name_ko,
+                    &h.kind,
+                    h.avg_price,
+                    current_price_ref,
+                    h.quantity,
+                    pnl_pct,
+                    &heatmap,
+                    &risk_cells,
+                    &bullish_cells,
+                    regime,
+                    situation_flip_ko.as_deref(),
+                    evidence_headlines,
+                    replace_hint,
+                )
+            };
+            playbooks.push(playbook);
+        }
+
+        Ok(json!({
+            "ok": true,
+            "playbooks": playbooks,
+        }))
+    }
+
+    /// Returns cell state metadata and up to 10 recent source evidence headlines for `cell_id`.
+    pub fn cell_evidence_json(&self, cell_id: &str) -> Result<Value, String> {
+        let catalog = Catalog::default_embedded();
+        let Some(meta) = catalog.cell_meta(cell_id) else {
+            return Err("cell_not_found".to_string());
+        };
+        let (cell_state, rows) = {
+            let db = self.db.lock().unwrap();
+            let cell_state = db
+                .list_all_cell_states()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|c| c.cell_id == cell_id);
+            let rows = db
+                .list_recent_evidence_for_cell(cell_id, 10)
+                .map_err(|e| e.to_string())?;
+            (cell_state, rows)
+        };
+        let cell_state_json = cell_state
+            .map(|c| {
+                json!({
+                    "cell_id": c.cell_id,
+                    "attention_score": c.attention_score,
+                    "polarity": c.polarity,
+                    "color": c.color,
+                    "independent_sources": c.independent_sources,
+                    "categories": c.categories,
+                    "velocity_5m": c.velocity_5m,
+                    "updated_at": c.updated_at,
+                    "w_pin": c.w_pin,
+                    "dirty": c.dirty,
+                    "is_mine": c.is_mine,
+                    "focus_tickers": c.focus_tickers,
+                })
+            })
+            .unwrap_or(Value::Null);
+        let evidence = dedup_evidence_headlines(rows, 10);
+        Ok(json!({
+            "ok": true,
+            "cell_id": cell_id,
+            "title_ko": meta.title_ko,
+            "cell_state": cell_state_json,
+            "evidence": evidence,
+        }))
+    }
+
+    /// Formats today's recommended picks enriched with live quality & evidence metadata.
+    pub fn picks_json_value(&self) -> Vec<Value> {
+        let date = kst_today_compact();
+        let rows = self
+            .db
+            .lock()
+            .unwrap()
+            .list_rich_picks_for_date(&date)
+            .unwrap_or_default();
+        rows.iter()
+            .map(|p| {
+                let trace_cells: Vec<&str> = p
+                    .evidence_cells
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                let (max_u, max_k, peak_attention, c09_backed) = {
+                    let heatmap = self.heatmap.lock().unwrap();
+                    let mut max_u = 0u32;
+                    let mut max_k = 0u32;
+                    let mut peak_att = 0.0f64;
+                    let mut c09 = false;
+                    for cell_str in &trace_cells {
+                        if let Ok(cid) = cell_str.parse::<CellId>() {
+                            if let Some(st) = heatmap.cell(cid) {
+                                max_u = max_u.max(st.independent_sources);
+                                max_k = max_k.max(st.categories);
+                                peak_att = peak_att.max(st.attention_score);
+                                if cid.row() == 9
+                                    && (st.attention_score > 0.0 || st.independent_sources > 0)
+                                {
+                                    c09 = true;
+                                }
+                            }
+                        }
+                    }
+                    (max_u, max_k, peak_att, c09)
+                };
+
+                let evidence_rows = if trace_cells.is_empty() {
+                    Vec::new()
+                } else {
+                    self.db
+                        .lock()
+                        .unwrap()
+                        .list_recent_evidence_for_cells(&trace_cells, 8)
+                        .unwrap_or_default()
+                };
+                let db_official = evidence_rows.iter().any(|r| {
+                    r.route_tier.starts_with("T0_")
+                        || r.route_tier == "T1_OFFICIAL_FEED"
+                        || r.site_id.starts_with("c09_")
+                });
+                let official_source_backed = c09_backed || db_official || p.dart_fresh == 1;
+
+                let eval = evaluate_signal_quality(&SignalQualityInput {
+                    route_tier: if official_source_backed {
+                        "T1_OFFICIAL_FEED".to_string()
+                    } else {
+                        "T2_REA_PUBLIC_XHR".to_string()
+                    },
+                    trust_weight: if official_source_backed { 0.90 } else { 0.72 },
+                    age_minutes: Some(if p.dart_fresh == 1 { 5 } else { 30 }),
+                    independent_sources_u: max_u.max(1),
+                    cross_window_k: max_k.max(1),
+                    lexicon_blocked: false,
+                    is_noise: false,
+                    entity_matched: true,
+                });
+                let evidence_top_score = evidence_rows
+                    .iter()
+                    .map(|r| r.quality_score.clamp(0, 100) as u8)
+                    .max()
+                    .unwrap_or(0);
+                let attention_bonus = (peak_attention * 15.0).round() as u8;
+                let quality_score = eval
+                    .score
+                    .max(evidence_top_score)
+                    .saturating_add(attention_bonus)
+                    .min(100);
+                let quality_grade = if quality_score >= 75 {
+                    "A"
+                } else if quality_score >= 50 {
+                    "B"
+                } else {
+                    "C"
+                };
+                let evidence_items = dedup_evidence_headlines(evidence_rows, 3);
+
+                json!({
+                    "id": p.id,
+                    "pick_date": p.pick_date,
+                    "rank_no": p.rank,
+                    "ticker": p.ticker,
+                    "name_ko": p.company_name,
+                    "jev_action": p.verdict,
+                    "trace_cells": trace_cells,
+                    "catalyst_summary_ko": p.catalyst_summary_ko,
+                    "entry_price_guide": p.reference_price_low,
+                    "take_profit_guide": p.take_profit_guide,
+                    "stop_loss_guide": p.stop_loss_guide,
+                    "confidence": p.confidence,
+                    "dart_fresh": p.dart_fresh,
+                    "gate_ok": p.gate_ok,
+                    "mine_cells_clear": p.mine_cells_clear,
+                    "status": p.status,
+                    "forward_score": p.forward_score,
+                    "scored_at": p.scored_at,
+                    "scored_result": p.scored_result,
+                    "quality_score": quality_score,
+                    "quality_grade": quality_grade,
+                    "independent_sources_u": max_u,
+                    "cross_window_k": max_k,
+                    "official_source_backed": official_source_backed,
+                    "evidence_items": evidence_items,
+                })
+            })
+            .collect()
+    }
+
+    /// Builds the full `/api/snapshot` JSON payload shared by HTTP and Tauri callers.
+    pub fn snapshot_json(&self) -> Value {
+        let (cells_rows, health, holdings, live_items_ingested, quality_tuple) = {
+            let db = self.db.lock().unwrap();
+            let cells_rows = db.list_all_cell_states().unwrap_or_default();
+            let health = db.list_connector_health().unwrap_or_default();
+            let holdings = db.list_active_watchlist().unwrap_or_default();
+            let live_items_ingested = db.count_raw_item_signals().unwrap_or(0);
+            let quality_tuple = db.raw_item_quality_breakdown().unwrap_or((0, 0, 0, 0.0));
+            (
+                cells_rows,
+                health,
+                holdings,
+                live_items_ingested,
+                quality_tuple,
+            )
+        };
+        let cells: Vec<Value> = cells_rows
+            .iter()
+            .map(|c| {
+                json!({
+                    "cell_id": c.cell_id,
+                    "attention_score": c.attention_score,
+                    "polarity": c.polarity,
+                    "color": c.color,
+                    "independent_sources": c.independent_sources,
+                    "categories": c.categories,
+                    "velocity_5m": c.velocity_5m,
+                    "updated_at": c.updated_at,
+                    "w_pin": c.w_pin,
+                    "dirty": c.dirty,
+                    "is_mine": c.is_mine,
+                    "focus_tickers": c.focus_tickers,
+                })
+            })
+            .collect();
+        let tracker_health = summarize_health_rows(&health);
+        let (dart_age, dart_ok) = self.dart_state();
+        let picks = self.picks_json_value();
+        let hourly_situation = self
+            .hourly_situation_json()
+            .ok()
+            .and_then(|v| v.get("latest").cloned())
+            .unwrap_or(Value::Null);
+        let playbooks = self
+            .holding_playbooks_json()
+            .ok()
+            .and_then(|v| v.get("playbooks").cloned())
+            .unwrap_or_else(|| json!([]));
+        let (q_total, grade_a, grade_b, avg_score) = quality_tuple;
+
+        json!({
+            "ok": true,
+            "ts_ms": Utc::now().timestamp_millis(),
+            "phase": self.kst_phase_name(),
+            "kst_phase": self.kst_phase_name(),
+            "dart_fresh_sec": dart_age,
+            "dart_fail_closed": !dart_ok,
+            "cells": cells,
+            "picks": picks,
+            "holdings": holdings_json_rows(&holdings),
+            "connectors_summary": tracker_health,
+            "live_items_ingested": live_items_ingested,
+            "quality_summary": {
+                "total": q_total,
+                "grade_a": grade_a,
+                "grade_b": grade_b,
+                "avg_score": avg_score,
+            },
+            "hourly_situation": hourly_situation,
+            "playbooks": playbooks,
+        })
+    }
+}
+
+/// Maps a persisted `RawItemSignalRow` to an engine `EvidenceHeadline`.
+fn raw_signal_to_headline(row: &RawItemSignalRow) -> EvidenceHeadline {
+    EvidenceHeadline {
+        site_id: row.site_id.clone(),
+        title: row.title.clone(),
+        url: row.url.clone(),
+        published_at: row.published_at.clone(),
+        route_tier: row.route_tier.clone(),
+        quality_score: row.quality_score.clamp(0, 100) as u8,
+        polarity: row.polarity,
+    }
+}
+
+/// Sorts evidence rows by quality descending, deduplicates by `(title, url)` and caps at `limit`.
+fn dedup_evidence_headlines(
+    mut rows: Vec<RawItemSignalRow>,
+    limit: usize,
+) -> Vec<EvidenceHeadline> {
+    rows.sort_by(|a, b| {
+        b.quality_score
+            .cmp(&a.quality_score)
+            .then_with(|| b.ingested_at.cmp(&a.ingested_at))
+    });
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut out = Vec::with_capacity(limit.min(rows.len()));
+    for row in rows {
+        let key = (row.title.clone(), row.url.clone());
+        if !seen.insert(key) {
+            continue;
+        }
+        out.push(raw_signal_to_headline(&row));
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+/// Formats compact hourly snapshot history items shared across endpoints.
+fn format_hourly_history(rows: &[HourlySituationSnapshotRow]) -> Vec<Value> {
+    rows.iter()
+        .map(|r| {
+            let regime_changed = r
+                .prev_regime
+                .as_deref()
+                .is_some_and(|p| !p.is_empty() && p != r.regime);
+            json!({
+                "checked_at": r.checked_at,
+                "kst_hour_bucket": r.kst_hour_bucket,
+                "regime": r.regime,
+                "prev_regime": r.prev_regime,
+                "regime_changed": regime_changed,
+                "lit_cells_count": r.lit_cells_count,
+                "avg_quality_score": r.avg_quality_score,
+                "summary_ko": r.summary_ko,
+            })
+        })
+        .collect()
+}
+
+/// Summarizes connector health into the snapshot counters.
+fn summarize_health_rows(rows: &[ConnectorHealthRow]) -> Value {
+    let total = rows.len();
+    let ok = rows
+        .iter()
+        .filter(|r| r.circuit_state == "CLOSED" && r.key_configured == 1)
+        .count();
+    let waiting_key = rows.iter().filter(|r| r.key_configured == 0).count();
+    let degraded = total.saturating_sub(ok + waiting_key);
+    json!({ "total": total, "ok": ok, "degraded": degraded, "waiting_key": waiting_key })
+}
+
+/// Maps watchlist rows to the API JSON contract.
+pub fn holdings_json_rows(rows: &[cockpit_core::WatchlistHolding]) -> Vec<Value> {
+    rows.iter()
+        .map(|h| {
+            json!({
+                "id": h.id,
+                "ticker": h.ticker,
+                "name_ko": h.name_ko,
+                "kind": h.kind,
+                "quantity": h.quantity,
+                "avg_price": h.avg_price,
+                "risk_cells": h.risk_cells,
+                "alert_level": h.alert_level,
+                "last_alert_cell": h.last_alert_cell,
+                "replace_hint_ticker": h.replace_hint_ticker,
+                "replace_hint_reason": h.replace_hint_reason,
+                "notes": h.notes,
+                "active": h.active,
+            })
+        })
+        .collect()
 }
 
 /// Trigger result payload for `POST /api/replay/trigger`.
