@@ -1,7 +1,7 @@
 //! Radial Intelligence Cockpit — Tauri v2 desktop shell.
 //!
 //! Boots the Wave-2 `cockpit-app` integration runtime in-process and exposes
-//! exactly 11 read-only/watch-only IPC commands matching `ui/src/api/client.ts`
+//! exactly 15 read-only/watch-only IPC commands matching `ui/src/api/client.ts`
 //! (snake_case args, same JSON shapes as the axum HTTP contract).
 //!
 //! **Zero order surface**: no command here places, routes or executes an
@@ -42,22 +42,34 @@ fn find_runtime_dir() -> PathBuf {
 }
 
 /// Boots the cockpit service and registers it on the Tauri app state.
+///
+/// Prefers the persistent SQLite WAL file DB under the runtime root so
+/// collector/toss/openbot/hourly loops keep state across restarts; falls back
+/// to an in-memory DB only when the file DB cannot be opened.
 fn setup_service(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let root = find_runtime_dir();
-    let service =
-        cockpit_app::CockpitService::boot(root.clone(), cockpit_core::Db::open_in_memory()?)
-            .map_err(std::io::Error::other)?;
+    let service = match CockpitService::boot_with_file_db(root.clone()) {
+        Ok(service) => service,
+        Err(file_db_err) => {
+            eprintln!(
+                "cockpit: persistent file DB unavailable ({file_db_err}); falling back to in-memory DB"
+            );
+            CockpitService::boot(root.clone(), cockpit_core::Db::open_in_memory()?)
+                .map_err(std::io::Error::other)?
+        }
+    };
     app.manage(service);
     Ok(())
 }
 
-/// Forwards 4Hz dirty-cell ticks from the service broadcaster to the
-/// frontend as `cockpit:tick` events.
+/// Spawns the Wave-5B live runtime inside the Tauri app: the 4Hz dirty-cell
+/// tick forwarder plus the four live background loops (collector, toss,
+/// openbot, hourly situation) driving the cockpit service in-process.
 fn spawn_tick_forwarder(app: AppHandle, service: std::sync::Arc<CockpitService>) {
     use cockpit_app::server::AppState;
-    tokio::spawn(async move {
-        // Reuse the Wave-2 broadcaster: build an AppState whose sender feeds
-        // this forwarder, then let it drive the 4Hz dirty-cell diff loop.
+    tauri::async_runtime::spawn(async move {
+        // Build one AppState whose broadcast sender feeds this forwarder,
+        // then start the Wave-5A/5B live loops on the Tokio runtime.
         let (tx, mut rx) = tokio::sync::broadcast::channel::<TickMessage>(256);
         let seq = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let state = AppState {
@@ -65,6 +77,10 @@ fn spawn_tick_forwarder(app: AppHandle, service: std::sync::Arc<CockpitService>)
             tick_tx: tx,
             tick_seq: seq,
         };
+        cockpit_app::background::spawn_collector_loop(state.clone());
+        cockpit_app::background::spawn_toss_loop(state.clone());
+        cockpit_app::background::spawn_openbot_loop(state.clone());
+        cockpit_app::background::spawn_hourly_situation_loop(state.clone());
         cockpit_app::server::spawn_broadcaster_for_tests(state);
         while let Ok(msg) = rx.recv().await {
             let _ = app.emit("cockpit:tick", &msg);
@@ -74,22 +90,16 @@ fn spawn_tick_forwarder(app: AppHandle, service: std::sync::Arc<CockpitService>)
 
 #[tauri::command(rename_all = "snake_case")]
 fn get_initial_snapshot(service: ServiceState) -> Result<Value, String> {
-    Ok(snapshot_json(&service))
+    Ok(service.snapshot_json())
 }
 
 #[tauri::command(rename_all = "snake_case")]
 fn get_recommended_picks(service: ServiceState, date: Option<String>) -> Result<Value, String> {
-    let date = date.unwrap_or_else(cockpit_app::service::kst_today_compact);
-    let rows = service
-        .db
-        .lock()
-        .unwrap()
-        .list_rich_picks_for_date(&date)
-        .map_err(|e| e.to_string())?;
+    let _ = date;
     Ok(serde_json::json!({
         "ok": true,
-        "pick_date": date,
-        "picks": picks_json(&rows),
+        "pick_date": cockpit_app::service::kst_today_compact(),
+        "picks": service.picks_json_value(),
     }))
 }
 
@@ -405,132 +415,31 @@ fn trigger_shadow_cycle(service: ServiceState, scenario: Option<String>) -> Resu
         "ingested_items": result.ingested_items,
         "dirty_count": result.dirty_count,
         "picks_count": result.picks_count,
-        "snapshot": snapshot_json(&service),
+        "snapshot": service.snapshot_json(),
     }))
 }
 
-/// Snapshot JSON identical to `GET /api/snapshot` (same field names).
-fn snapshot_json(service: &CockpitService) -> Value {
-    let cells: Vec<Value> = service
-        .db
-        .lock()
-        .unwrap()
-        .list_all_cell_states()
-        .unwrap_or_default()
-        .iter()
-        .map(|c| {
-            serde_json::json!({
-                "cell_id": c.cell_id,
-                "attention_score": c.attention_score,
-                "polarity": c.polarity,
-                "color": c.color,
-                "independent_sources": c.independent_sources,
-                "categories": c.categories,
-                "velocity_5m": c.velocity_5m,
-                "updated_at": c.updated_at,
-                "w_pin": c.w_pin,
-                "dirty": c.dirty,
-                "is_mine": c.is_mine,
-                "focus_tickers": c.focus_tickers,
-            })
-        })
-        .collect();
-    let health = service
-        .db
-        .lock()
-        .unwrap()
-        .list_connector_health()
-        .unwrap_or_default();
-    let total = health.len();
-    let ok = health
-        .iter()
-        .filter(|r| r.circuit_state == "CLOSED" && r.key_configured == 1)
-        .count();
-    let waiting_key = health.iter().filter(|r| r.key_configured == 0).count();
-    let degraded = total.saturating_sub(ok + waiting_key);
-    let (dart_age, dart_ok) = service.dart_state();
-    let picks = service
-        .db
-        .lock()
-        .unwrap()
-        .list_rich_picks_for_date(&cockpit_app::service::kst_today_compact())
-        .map(|p| picks_json(&p))
-        .unwrap_or_default();
-    let holdings = service
-        .db
-        .lock()
-        .unwrap()
-        .list_active_watchlist()
-        .unwrap_or_default();
-    let holdings_json: Vec<Value> = holdings
-        .iter()
-        .map(|h| {
-            serde_json::json!({
-                "id": h.id.to_string(),
-                "ticker": h.ticker,
-                "name_ko": h.name_ko,
-                "kind": h.kind,
-                "quantity": h.quantity,
-                "avg_price": h.avg_price,
-                "risk_cells": h.risk_cells,
-                "alert_level": h.alert_level,
-                "last_alert_cell": h.last_alert_cell,
-                "replace_hint_ticker": h.replace_hint_ticker,
-                "replace_hint_reason": h.replace_hint_reason,
-                "notes": h.notes,
-                "active": h.active != 0,
-            })
-        })
-        .collect();
-    serde_json::json!({
-        "ok": true,
-        "ts_ms": chrono::Utc::now().timestamp_millis(),
-        "phase": service.kst_phase_name(),
-        "kst_phase": service.kst_phase_name(),
-        "dart_fresh_sec": dart_age,
-        "dart_fail_closed": !dart_ok,
-        "cells": cells,
-        "picks": picks,
-        "holdings": holdings_json,
-        "connectors_summary": {
-            "total": total,
-            "ok": ok,
-            "degraded": degraded,
-            "waiting_key": waiting_key,
-        },
-    })
+#[tauri::command(rename_all = "snake_case")]
+fn get_hourly_situation(service: ServiceState) -> Result<Value, String> {
+    service.hourly_situation_json()
 }
 
-/// Rich-pick rows mapped exactly like `picks_json` in `server.rs`.
-fn picks_json(rows: &[cockpit_core::RichRecommendedPick]) -> Vec<Value> {
-    rows.iter()
-        .map(|p| {
-            serde_json::json!({
-                "id": p.id,
-                "pick_date": p.pick_date,
-                "rank_no": p.rank,
-                "ticker": p.ticker,
-                "name_ko": p.company_name,
-                "jev_action": p.verdict,
-                "trace_cells": p.evidence_cells.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>(),
-                "catalyst_summary_ko": p.catalyst_summary_ko,
-                "entry_price_guide": p.reference_price_low,
-                "take_profit_guide": p.take_profit_guide,
-                "stop_loss_guide": p.stop_loss_guide,
-                "confidence": p.confidence,
-                "dart_fresh": p.dart_fresh,
-                "gate_ok": p.gate_ok,
-                "mine_cells_clear": p.mine_cells_clear,
-                "status": p.status,
-                "forward_score": p.forward_score,
-                "scored_at": p.scored_at,
-                "scored_result": p.scored_result,
-            })
-        })
-        .collect()
+#[tauri::command(rename_all = "snake_case")]
+fn trigger_hourly_check(service: ServiceState) -> Result<Value, String> {
+    service.run_hourly_situation_check()
 }
 
-/// Builds the Tauri application with the 11 read-only commands registered.
+#[tauri::command(rename_all = "snake_case")]
+fn get_holding_playbooks(service: ServiceState) -> Result<Value, String> {
+    service.holding_playbooks_json()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn get_cell_evidence(service: ServiceState, cell_id: String) -> Result<Value, String> {
+    service.cell_evidence_json(&cell_id)
+}
+
+/// Builds the Tauri application with the 15 read-only commands registered.
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -555,6 +464,10 @@ pub fn run() {
             get_connector_health,
             get_forward_scorecard,
             trigger_shadow_cycle,
+            get_hourly_situation,
+            trigger_hourly_check,
+            get_holding_playbooks,
+            get_cell_evidence,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -564,7 +477,7 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// READ-ONLY contract guard: only the 11 whitelisted read/watch command
+    /// READ-ONLY contract guard: only the 15 whitelisted read/watch command
     /// names may ever appear in this crate's handler registration.
     #[test]
     fn assert_read_only_command_surface() {
@@ -580,6 +493,10 @@ mod tests {
             "get_connector_health",
             "get_forward_scorecard",
             "trigger_shadow_cycle",
+            "get_hourly_situation",
+            "trigger_hourly_check",
+            "get_holding_playbooks",
+            "get_cell_evidence",
         ];
         for name in ALLOWED {
             assert!(
@@ -587,7 +504,7 @@ mod tests {
                 "order-shaped command leaked into surface: {name}"
             );
         }
-        assert_eq!(ALLOWED.len(), 11);
+        assert_eq!(ALLOWED.len(), 15);
     }
 
     #[test]

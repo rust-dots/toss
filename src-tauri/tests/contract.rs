@@ -86,7 +86,7 @@ fn icons_are_valid_rgba_assets() {
 }
 
 /// Zero Order Surface guard: tauri.conf.json and capabilities never declare
-/// an order surface; commands are only the 11 read/watch handlers (asserted
+/// an order surface; commands are only the 15 read/watch handlers (asserted
 /// in the unit test `assert_read_only_command_surface`).
 #[test]
 fn no_order_surface_in_manifests() {
