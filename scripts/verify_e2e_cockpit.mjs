@@ -26,6 +26,19 @@
  *       (Zero Order Surface 구조적 차단 실증)
  *   10. GET /                     → HTML 응답 (정적 UI 서빙, 상태 200)
  *
+ *   --- Wave 4 확장 (기본 실행에 포함, --phase3 선택 시 1~10만) ---
+ *   11. POST /api/situation/check → 200 + ok===true + latest.{regime, summary_ko, checked_at}
+ *       GET /api/situation/hourly → 200 + ok===true (1시간 주기 정세 이력)
+ *   12. 매수 보유종목 대응책: POST /api/watchlist {005930, HOLDING, 10 @70000} →
+ *       GET /api/holdings/playbooks → playbooks[]에 005930 포함, 각 항목
+ *       action/urgency/stop_loss_ref/take_profit_1_ref/action_steps_ko>=1/
+ *       invalidation_triggers_ko>=1/read_only_notice_ko 확인 →
+ *       DELETE /api/watchlist/:id 로 원상복구
+ *   13. GET /api/cells/C03-02/evidence → 200 + ok===true + cell_id==="C03-02" +
+ *       evidence[] 스키마 (source_type/items/item_count 필수)
+ *   14. GET /api/snapshot 실데이터 유입·품질 계약 → live_items_ingested>=1 또는
+ *       quality_summary 존재 + picks[] 각 항목에 quality_score/quality_grade
+ *
  * 서버 기동: docs/RUNBOOK_AND_QA.md 참조.
  *
  * Node 22 내장 모듈만 사용 (fetch 내장, WebSocket 은 Node 22 전역).
@@ -406,12 +419,180 @@ async function step10_index() {
   record(10, "GET / (정적 UI)", "PASS", r.ms, `HTTP 200, HTML ${r.text.length.toLocaleString()}바이트`);
 }
 
+// ---------------------------------------------------------------- Wave 4 확장 (단계 11~14)
+
+/** 11. 정세(situation) 체크 + 시간별 이력 */
+async function step11_situation() {
+  const check = await api("POST", "/api/situation/check", {});
+  if (check.error) return record(11, "situation check + hourly", "FAIL", check.ms, `연결 실패: ${check.error}`);
+  if (check.status === 404) return record(11, "situation check + hourly", "FAIL", check.ms, "POST /api/situation/check 404 — 서버가 Wave 4 상황판 엔드포인트 미구현");
+  if (check.status !== 200) return record(11, "situation check + hourly", "FAIL", check.ms, `HTTP ${check.status}`);
+  const cj = check.json ?? {};
+  if (cj.ok !== true) return record(11, "situation check + hourly", "FAIL", check.ms, `ok=${JSON.stringify(cj.ok)} (기대 true)`);
+  const latest = cj.latest ?? cj.situation ?? null;
+  if (!latest || typeof latest !== "object") {
+    return record(11, "situation check + hourly", "FAIL", check.ms, "latest 객체 없음 (기대 latest.{regime, summary_ko, checked_at})");
+  }
+  const problems = [];
+  if (typeof latest.regime !== "string" || latest.regime.length === 0) problems.push(`latest.regime=${JSON.stringify(latest.regime)}`);
+  if (typeof latest.summary_ko !== "string" || latest.summary_ko.length === 0) problems.push(`latest.summary_ko=${JSON.stringify(latest.summary_ko)}`);
+  if (typeof latest.checked_at !== "string" || latest.checked_at.length === 0) problems.push(`latest.checked_at=${JSON.stringify(latest.checked_at)}`);
+  const knownRegimes = ["RiskOn", "Neutral", "Caution", "RiskOff"];
+  if (typeof latest.regime === "string" && !knownRegimes.includes(latest.regime)) {
+    problems.push(`latest.regime=${latest.regime} (기대 ${knownRegimes.join("/")})`);
+  }
+  const hourly = await api("GET", "/api/situation/hourly");
+  if (hourly.error || hourly.status === 404) {
+    problems.push(`GET /api/situation/hourly ${hourly.status === 404 ? "404" : `실패: ${hourly.error ?? hourly.status}`}`);
+  } else if (hourly.status !== 200 || hourly.json?.ok !== true) {
+    problems.push(`hourly: HTTP ${hourly.status}, ok=${JSON.stringify(hourly.json?.ok)}`);
+  }
+  if (problems.length > 0) return record(11, "situation check + hourly", "FAIL", check.ms + hourly.ms, problems.join(", "));
+  record(
+    11,
+    "situation check + hourly",
+    "PASS",
+    check.ms + hourly.ms,
+    `regime=${latest.regime}, summary_ko ${latest.summary_ko.length}자, checked_at=${latest.checked_at}${hourly.json ? ", hourly OK" : ""}`
+  );
+}
+
+/** 12. 매수 보유종목 대응책(playbook) — 임시 HOLDING 등록 → 조회 → 삭제 원상복구 */
+async function step12_playbooks() {
+  const add = await api("POST", "/api/watchlist", { ticker: "005930", kind: "HOLDING", quantity: 10, avg_price: 70000 });
+  if (add.error || add.status >= 400) {
+    return record(12, "GET /api/holdings/playbooks", "FAIL", add.ms, `임시 HOLDING 등록 실패: HTTP ${add.status} ${add.error ?? ""}`);
+  }
+  const added = add.json ?? {};
+  const id = added.id ?? added.holding?.id;
+
+  // 원상복구는 finally에서 반드시 실행 (검증 결과와 무관하게 임시 HOLDING을 치운다)
+  let cleaned = false;
+  try {
+    const r = await api("GET", "/api/holdings/playbooks");
+    if (r.error) {
+      return record(12, "GET /api/holdings/playbooks", "FAIL", r.ms, `연결 실패: ${r.error}`);
+    }
+    if (r.status === 404) {
+      return record(12, "GET /api/holdings/playbooks", "FAIL", r.ms, "404 — 서버가 Wave 4 대응책 엔드포인트 미구현");
+    }
+    if (r.status !== 200) {
+      return record(12, "GET /api/holdings/playbooks", "FAIL", r.ms, `HTTP ${r.status}`);
+    }
+    const j = r.json ?? {};
+    const playbooks = Array.isArray(j.playbooks) ? j.playbooks : null;
+    if (!playbooks) return record(12, "GET /api/holdings/playbooks", "FAIL", r.ms, "playbooks 배열 없음");
+    const mine = playbooks.filter((p) => String(p.ticker ?? p.code ?? "") === "005930");
+    if (mine.length === 0) {
+      return record(12, "GET /api/holdings/playbooks", "FAIL", r.ms, `playbooks ${playbooks.length}건 중 005930 없음`);
+    }
+    const required = ["action", "urgency", "stop_loss_ref", "take_profit_1_ref"];
+    const koMin = [["action_steps_ko", 1], ["invalidation_triggers_ko", 1]];
+    const problems = [];
+    for (const [i, p] of mine.entries()) {
+      for (const f of required) {
+        if (!(f in p) || p[f] === null || p[f] === undefined || p[f] === "") problems.push(`playbooks[${i}].${f} 없음`);
+      }
+      for (const [f, min] of koMin) {
+        const arr = Array.isArray(p[f]) ? p[f] : null;
+        if (!arr || arr.length < min) problems.push(`playbooks[${i}].${f} ${arr ? arr.length : "없음"}건 (기대 >=${min})`);
+      }
+      if (typeof p.read_only_notice_ko !== "string" || p.read_only_notice_ko.length === 0) {
+        problems.push(`playbooks[${i}].read_only_notice_ko 없음`);
+      }
+    }
+    if (problems.length > 0) return record(12, "GET /api/holdings/playbooks", "FAIL", r.ms, problems.join(", "));
+    record(
+      12,
+      "GET /api/holdings/playbooks",
+      "PASS",
+      r.ms,
+      `005930 대응책 ${mine.length}건: action=${mine[0].action}, urgency=${mine[0].urgency}, 손절/익절 참조·행동절차·무효트리거·읽기전용 안내 모두 충족`
+    );
+  } finally {
+    // 원상복구: 임시 HOLDING 삭제 (등록 id → 실패 시 조회로 찾음)
+    let delId = id;
+    if (delId == null) {
+      const list = await api("GET", "/api/watchlist");
+      const holdings = Array.isArray(list.json?.holdings) ? list.json.holdings : [];
+      delId = holdings.find((h) => (h.ticker ?? h.code) === "005930" && (h.kind ?? "") === "HOLDING")?.id ?? null;
+    }
+    if (delId != null) {
+      const del = await api("DELETE", `/api/watchlist/${delId}`);
+      cleaned = !del.error && del.status < 400;
+    }
+    if (!cleaned) {
+      console.log("  ⚠ [12] 임시 HOLDING(005930) 삭제 실패 — 테스트 데이터 잔여. 수동 DELETE /api/watchlist/:id 필요");
+    }
+  }
+}
+
+/** 13. 셀 근거(evidence) API — C03-02 */
+async function step13_cellEvidence() {
+  const r = await api("GET", "/api/cells/C03-02/evidence");
+  if (r.error) return record(13, "GET /api/cells/C03-02/evidence", "FAIL", r.ms, `연결 실패: ${r.error}`);
+  if (r.status === 404) return record(13, "GET /api/cells/C03-02/evidence", "FAIL", r.ms, "404 — 서버가 Wave 4 셀 근거 엔드포인트 미구현");
+  if (r.status !== 200) return record(13, "GET /api/cells/C03-02/evidence", "FAIL", r.ms, `HTTP ${r.status}`);
+  const j = r.json ?? {};
+  const problems = [];
+  if (j.ok !== true) problems.push(`ok=${JSON.stringify(j.ok)}`);
+  if (j.cell_id !== "C03-02") problems.push(`cell_id=${JSON.stringify(j.cell_id)} (기대 "C03-02")`);
+  const evidence = Array.isArray(j.evidence) ? j.evidence : null;
+  if (!evidence) {
+    problems.push("evidence 배열 없음");
+  } else {
+    // 스키마: 각 항목은 source_type(원천 유형)과 아이템 식별 정보를 지녀야 한다.
+    const required = ["source_type", "items", "item_count"];
+    for (const [i, ev] of evidence.entries()) {
+      for (const f of required) {
+        if (!(f in ev)) {
+          problems.push(`evidence[${i}].${f} 없음`);
+          if (problems.length >= 4) break;
+        }
+      }
+      if (problems.length >= 4) break;
+    }
+  }
+  if (problems.length > 0) return record(13, "GET /api/cells/C03-02/evidence", "FAIL", r.ms, problems.join(", "));
+  record(13, "GET /api/cells/C03-02/evidence", "PASS", r.ms, `ok=true, cell_id=C03-02, evidence ${evidence.length}건 스키마 충족`);
+}
+
+/** 14. 실데이터 유입·품질 계약 (snapshot 확장 필드) */
+async function step14_qualityContract() {
+  const r = await api("GET", "/api/snapshot");
+  if (r.error || r.status !== 200) return record(14, "GET /api/snapshot (품질 계약)", "FAIL", r.ms, `HTTP ${r.status} ${r.error ?? ""}`);
+  const j = r.json ?? {};
+  const problems = [];
+  const liveItems = Number(j.live_items_ingested);
+  const hasQualitySummary = j.quality_summary !== undefined && j.quality_summary !== null;
+  if (!(liveItems >= 1) && !hasQualitySummary) {
+    problems.push(`live_items_ingested=${JSON.stringify(j.live_items_ingested)}, quality_summary=${j.quality_summary === undefined ? "없음" : typeof j.quality_summary} — 둘 중 하나는 필요`);
+  }
+  const picks = Array.isArray(j.picks) ? j.picks : [];
+  if (picks.length === 0) {
+    problems.push("picks[] 비어 있음 (품질 필드 검증 불가)");
+  } else {
+    for (const [i, p] of picks.entries()) {
+      if (!("quality_score" in p)) problems.push(`picks[${i}].quality_score 없음`);
+      if (!("quality_grade" in p)) problems.push(`picks[${i}].quality_grade 없음`);
+      if (problems.length >= 4) break;
+    }
+  }
+  if (problems.length > 0) return record(14, "GET /api/snapshot (품질 계약)", "FAIL", r.ms, problems.join(", "));
+  const gradeSummary = hasQualitySummary
+    ? `quality_summary=${typeof j.quality_summary === "object" ? "객체" : String(j.quality_summary)}`
+    : `live_items_ingested=${liveItems}`;
+  record(14, "GET /api/snapshot (품질 계약)", "PASS", r.ms, `${gradeSummary}, picks ${picks.length}건 모두 quality_score/quality_grade 보유`);
+}
+
 // ---------------------------------------------------------------- 메인
 
 async function main() {
+  // --phase3: 기존 Phase 3 (1~10단계)만 실행. 기본은 14단계 전부.
+  const PHASE3_ONLY = process.argv.includes("--phase3");
   const line = "─".repeat(88);
   console.log(line);
-  console.log("  코크핏 라이브 서버 E2E 검증 — 10단계");
+  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "14단계 (Wave 4 확장)"}`);
   console.log(line);
   console.log(`  대상 REST : ${BASE_URL}`);
   console.log(`  대상 WS   : ${WS_URL}`);
@@ -428,6 +609,12 @@ async function main() {
   await step8_scorecard();
   await step9_ordersForbidden();
   await step10_index();
+  if (!PHASE3_ONLY) {
+    await step11_situation();
+    await step12_playbooks();
+    await step13_cellEvidence();
+    await step14_qualityContract();
+  }
   const totalMs = Math.round(performance.now() - started);
 
   const pass = results.filter((r) => r.status === "PASS").length;
@@ -441,7 +628,7 @@ async function main() {
     console.log(`  ${String(r.no).padEnd(4)} ${r.name.padEnd(34)} ${r.status.padEnd(6)} ${String(r.ms + "ms").padStart(8)}  ${r.detail}`);
   }
   console.log(line);
-  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms`);
+  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " (14단계 전체)"}`);
   console.log(line);
 
   if (fail > 0) {
