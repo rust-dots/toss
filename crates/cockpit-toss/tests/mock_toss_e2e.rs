@@ -195,6 +195,57 @@ async fn account_reads_enabled_succeed_with_header() {
 }
 
 // ---------------------------------------------------------------------------
+// 2b. Read-only multi-ticker quotes
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fetch_multi_quotes_readonly_returns_parsed_map() {
+    let mock = mock_server::spawn_mock_http();
+    let client = TossReadOnlyRestClient::new(mock.base_url.clone(), creds(), false);
+
+    let tickers = vec![
+        "005930".to_string(),
+        "000660".to_string(),
+        "105560".to_string(),
+    ];
+    let quotes = client.fetch_multi_quotes_readonly(&tickers).await.unwrap();
+    assert_eq!(quotes.len(), 3, "every canned quote parses into the map");
+    assert_eq!(quotes["005930"], 72_500.0);
+    assert_eq!(quotes["000660"], 179_500.0);
+    assert_eq!(quotes["105560"], 75_800.0);
+    assert!(
+        mock.counters
+            .get_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+            > 0,
+        "the quote read must flow through the guarded GET path"
+    );
+}
+
+#[tokio::test]
+async fn fetch_multi_quotes_readonly_empty_slice_never_hits_network() {
+    let mock = mock_server::spawn_mock_http();
+    let client = TossReadOnlyRestClient::new(mock.base_url.clone(), creds(), false);
+
+    let quotes = client.fetch_multi_quotes_readonly(&[]).await.unwrap();
+    assert!(quotes.is_empty());
+    assert_eq!(
+        mock.counters
+            .get_calls
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "empty input must not issue any GET"
+    );
+    assert_eq!(
+        mock.counters
+            .token_calls
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "empty input must not even issue a token"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // 3. Order-surface refusal
 // ---------------------------------------------------------------------------
 

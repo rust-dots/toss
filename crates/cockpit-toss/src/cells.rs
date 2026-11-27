@@ -360,6 +360,52 @@ mod tests {
     }
 
     #[test]
+    fn regime_shift_and_macro_shock_drive_opposite_advisories() {
+        let ev = C10CellEvaluator::new();
+
+        // Hourly regime shift: strong names stack bullish cells (profit
+        // taking becomes the natural advisory), weak names flip risk-on
+        // cells off with ask-heavy books (defend/rotate framing).
+        let mut feed = ShadowFeed::with_scenario("hourly_regime_shift").unwrap();
+        let snaps = feed.next_tick();
+        let strong = snaps.iter().find(|s| s.symbol == "005930").unwrap();
+        let weak = snaps.iter().find(|s| s.symbol == "305540").unwrap();
+        let strong_sig = ev.evaluate_shadow(strong);
+        let weak_sig = ev.evaluate_shadow(weak);
+        assert!(
+            strong_sig.c10_06_execution_strength && strong_sig.c10_03_foreign_turnaround,
+            "strong names fire strength + foreign inflow (TRIM_PROFIT setup)"
+        );
+        assert!(
+            !weak_sig.c10_06_execution_strength && !weak_sig.c10_03_foreign_turnaround,
+            "weak names clear strength + foreign inflow (DEFEND_WATCH setup)"
+        );
+        assert!(
+            strong_sig.attention_inputs().polarity > weak_sig.attention_inputs().polarity,
+            "strong polarity must exceed weak polarity"
+        );
+
+        // Macro shock: every large cap keeps the risk cell lit and turns
+        // bullish flow cells off (CUT_LOSS_ALERT / RISK_OFF framing).
+        let mut shock = ShadowFeed::with_scenario("macro_shock").unwrap();
+        let shock_snaps = shock.next_tick();
+        let samsung = shock_snaps.iter().find(|s| s.symbol == "005930").unwrap();
+        let shock_sig = ev.evaluate_shadow(samsung);
+        assert!(
+            shock_sig.c10_10_overheat_alert,
+            "macro shock keeps C10-10 lit (risk-off framing)"
+        );
+        assert!(
+            !shock_sig.c10_03_foreign_turnaround && !shock_sig.c10_05_program_buying,
+            "macro shock clears bullish flow cells"
+        );
+        assert!(
+            !shock_sig.c10_06_execution_strength,
+            "macro shock books stay ask-heavy (sell pressure)"
+        );
+    }
+
+    #[test]
     fn attention_inputs_saturate_with_many_signals() {
         let sig = C10Signals {
             c10_01_turnover_spike: true,

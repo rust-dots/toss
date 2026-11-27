@@ -192,6 +192,9 @@ fn rest_body_for(path: &str, _query: &str) -> String {
         "/api/v1/prices" => {
             r#"{"result":[{"symbol":"005930","timestamp":"2026-11-27T09:30:00+09:00","lastPrice":"72000","currency":"KRW"}]}"#.into()
         }
+        "/api/v1/market-data/quotes" => {
+            r#"{"result":[{"symbol":"005930","timestamp":"2026-11-27T09:30:00+09:00","lastPrice":"72500","currency":"KRW"},{"symbol":"000660","timestamp":"2026-11-27T09:30:00+09:00","lastPrice":"179500","currency":"KRW"},{"symbol":"105560","timestamp":"2026-11-27T09:30:00+09:00","lastPrice":"75800","currency":"KRW"}]}"#.into()
+        }
         "/api/v1/orderbook" => {
             r#"{"result":{"timestamp":"2026-11-27T09:30:00+09:00","currency":"KRW","asks":[{"price":"72100","volume":"100"}],"bids":[{"price":"72000","volume":"250"}]}}"#.into()
         }
