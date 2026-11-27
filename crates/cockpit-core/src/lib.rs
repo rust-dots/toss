@@ -15,13 +15,18 @@ pub mod db;
 pub mod dedup;
 pub mod gate;
 pub mod heatmap;
+pub mod quality;
 
 pub use catalog::{Catalog, CatalogError, CellMeta, PolarityRule, TickerMeta};
 pub use cell::{CellId, CellIdError};
 pub use db::{
     CellPinRow, CellStateRow, ConnectorHealthRow, Db, DbError, DirtyCellRow, FullCellStateRow,
-    RawItem, RecommendedPick, RichRecommendedPick, WatchlistHolding,
+    HourlySituationSnapshotRow, RawItem, RawItemSignalRow, RecommendedPick, RichRecommendedPick,
+    WatchlistHolding,
 };
 pub use dedup::{SyndicationDedup, Witness};
 pub use gate::{FreshnessGate, GateDecision, LexiconFilter};
 pub use heatmap::{AttentionInputs, CellColor, CellState, Heatmap, PinWeight};
+pub use quality::{
+    evaluate_signal_quality, QualityGrade, SignalQualityAssessment, SignalQualityInput,
+};

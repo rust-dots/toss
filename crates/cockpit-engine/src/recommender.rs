@@ -119,6 +119,22 @@ pub struct RecommendedPickDraft {
     pub gate_ok: bool,
     /// Mine cells clear.
     pub mine_cells_clear: bool,
+    /// Evidence quality score `0..=100` from heatmap `U`/`K` strength and
+    /// official-source backing (0 before Wave 4 payloads).
+    #[serde(default)]
+    pub quality_score: u8,
+    /// Quality grade (`GOLD`/`SILVER`/`BRONZE`/`UNRATED`).
+    #[serde(default)]
+    pub quality_grade: String,
+    /// Independent sources (`U`) aggregated over the pick's trace cells.
+    #[serde(default)]
+    pub independent_sources_u: u32,
+    /// Max distinct categories (`K`) over the pick's trace cells.
+    #[serde(default)]
+    pub cross_window_k: u32,
+    /// True when an official DART disclosure (C09 cell) backs the signal.
+    #[serde(default)]
+    pub official_source_backed: bool,
     /// Lifecycle status.
     pub status: PickStatus,
 }
@@ -281,6 +297,76 @@ fn stop_loss_pct(confidence: f64) -> f64 {
     -(3.0 - 0.5 * confidence.clamp(0.0, 1.0))
 }
 
+/// True when the cell is an official-disclosure window cell (`C09-xx`).
+fn is_official_disclosure_cell(cell: &str) -> bool {
+    cell.starts_with("C09")
+}
+
+/// Aggregated heatmap inputs for one candidate's trace cells.
+struct QualityInputs {
+    u_total: u32,
+    k_max: u32,
+    official_backed: bool,
+    max_attention: f64,
+}
+
+/// Aggregates `U`, `K`, official-disclosure backing and peak attention over
+/// the candidate's trace cells.
+fn quality_inputs(heatmap: &Heatmap, trace_cells: &[String]) -> QualityInputs {
+    let mut u_total = 0u32;
+    let mut k_max = 0u32;
+    let mut official_backed = false;
+    let mut max_attention = 0.0_f64;
+    for cell in trace_cells {
+        let Ok(id) = cell.parse::<CellId>() else {
+            continue;
+        };
+        if let Some(state) = heatmap.cell(id) {
+            u_total += state.independent_sources;
+            k_max = k_max.max(state.categories);
+            max_attention = max_attention.max(state.attention_score);
+            if is_official_disclosure_cell(cell) && state.polarity > 0.0 {
+                official_backed = true;
+            }
+        }
+    }
+    QualityInputs {
+        u_total,
+        k_max,
+        official_backed,
+        max_attention,
+    }
+}
+
+/// Evidence quality score `0..=100`.
+///
+/// Weights: independent sources `U` (up to 40), cross-window `K` (up to 25),
+/// official DART backing (+20), and signal strength (up to 15). `U`/`K`
+/// saturate at the gate levels `U >= 5`, `K >= 3` (the raw-score formula's
+/// saturation points in `cockpit-core`).
+fn compute_quality_score(q: &QualityInputs) -> u8 {
+    let u_part = (q.u_total.min(5) as f64 / 5.0) * 40.0;
+    let k_part = (q.k_max.min(3) as f64 / 3.0) * 25.0;
+    let official_part = if q.official_backed { 20.0 } else { 0.0 };
+    let strength_part = q.max_attention.clamp(0.0, 1.0) * 15.0;
+    (u_part + k_part + official_part + strength_part)
+        .round()
+        .clamp(0.0, 100.0) as u8
+}
+
+/// Quality grade bands: `GOLD >= 80`, `SILVER >= 60`, `BRONZE >= 40`.
+fn quality_grade(score: u8) -> &'static str {
+    if score >= 80 {
+        "GOLD"
+    } else if score >= 60 {
+        "SILVER"
+    } else if score >= 40 {
+        "BRONZE"
+    } else {
+        "UNRATED"
+    }
+}
+
 /// Generates today's recommended picks (#1~#3).
 ///
 /// Guards applied before ranking (contracts §9 검증 게이트):
@@ -321,6 +407,8 @@ pub fn generate_recommended_picks(
             _ => continue, // no price ⇒ no price guide ⇒ skip
         };
         let entry_price_guide = round_price(entry_price);
+        let qi = quality_inputs(heatmap, &c.trace_cells);
+        let quality = compute_quality_score(&qi);
         picks.push(RecommendedPickDraft {
             id: format!("pick_{pick_date}_{rank_no:02}"),
             pick_date: pick_date.to_string(),
@@ -339,6 +427,11 @@ pub fn generate_recommended_picks(
             dart_fresh: dart_check.allowed,
             gate_ok: true,
             mine_cells_clear: true,
+            quality_score: quality,
+            quality_grade: quality_grade(quality).to_string(),
+            independent_sources_u: qi.u_total,
+            cross_window_k: qi.k_max,
+            official_source_backed: qi.official_backed,
             status,
         });
     }
@@ -764,5 +857,96 @@ mod tests {
         assert!((round_price(612_345.0) - 612_000.0).abs() < 1e-9);
         // 5,000~10,000원 구간은 10원 틱.
         assert!((round_price(5_555.0) - 5_560.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn quality_meta_reflects_heatmap_strength() {
+        let mut heatmap = hm();
+        // Strong signal: U=5, K=3 saturated on a C09 official cell.
+        upd(&mut heatmap, "C09-02", 5, 3, 3, 0.7);
+        let tickers = vec![entry("042700", "한미반도체", &["C09-02"], &["C01-03"])];
+        let px = prices(&["042700"]);
+        let picks = generate_recommended_picks(
+            &heatmap,
+            &tickers,
+            &px,
+            None,
+            &dart_ok(),
+            KstMarketPhase::Active,
+            GateMode::Shadow,
+            "20261127",
+        );
+        assert_eq!(picks.len(), 1);
+        let p = &picks[0];
+        assert_eq!(p.independent_sources_u, 5);
+        assert_eq!(p.cross_window_k, 3);
+        assert!(p.official_source_backed, "C09 positive polarity backs it");
+        assert!(p.quality_score >= 80, "score {}", p.quality_score);
+        assert_eq!(p.quality_grade, "GOLD");
+    }
+
+    #[test]
+    fn quality_meta_weaker_signal_scores_lower_and_defaults_serialize() {
+        let mut heatmap = hm();
+        // Weak signal: U=2, K=2, no official cell.
+        upd(&mut heatmap, "C03-02", 2, 2, 1, 0.5);
+        let tickers = vec![entry("005930", "삼성전자", &["C03-02"], &["C01-03"])];
+        let px = prices(&["005930"]);
+        let picks = generate_recommended_picks(
+            &heatmap,
+            &tickers,
+            &px,
+            None,
+            &dart_ok(),
+            KstMarketPhase::Active,
+            GateMode::Shadow,
+            "20261127",
+        );
+        assert_eq!(picks.len(), 1);
+        let p = &picks[0];
+        assert_eq!(p.independent_sources_u, 2);
+        assert_eq!(p.cross_window_k, 2);
+        assert!(!p.official_source_backed);
+        assert!(p.quality_score < 80, "score {}", p.quality_score);
+        assert_ne!(p.quality_grade, "GOLD");
+
+        // #[serde(default)]: an old Wave-3 payload without the 5 fields
+        // deserializes with zero-value defaults (compat guarantee).
+        let legacy = r#"{
+            "id": "pick_20261127_01",
+            "pick_date": "20261127",
+            "rank_no": 1,
+            "ticker": "005930",
+            "name_ko": "삼성전자",
+            "jev_action": "BUY",
+            "trace_cells": ["C03-02"],
+            "catalyst_summary_ko": "테스트",
+            "entry_price_guide": 10000.0,
+            "take_profit_guide": 10400.0,
+            "stop_loss_guide": 9700.0,
+            "confidence": 0.5,
+            "dart_fresh": true,
+            "gate_ok": true,
+            "mine_cells_clear": true,
+            "status": "ACTIVE"
+        }"#;
+        let draft: RecommendedPickDraft = serde_json::from_str(legacy).unwrap();
+        assert_eq!(draft.quality_score, 0);
+        assert_eq!(draft.quality_grade, "");
+        assert_eq!(draft.independent_sources_u, 0);
+        assert_eq!(draft.cross_window_k, 0);
+        assert!(!draft.official_source_backed);
+    }
+
+    #[test]
+    fn quality_grade_bands() {
+        assert_eq!(quality_grade(100), "GOLD");
+        assert_eq!(quality_grade(80), "GOLD");
+        assert_eq!(quality_grade(79), "SILVER");
+        assert_eq!(quality_grade(60), "SILVER");
+        assert_eq!(quality_grade(59), "BRONZE");
+        assert_eq!(quality_grade(40), "BRONZE");
+        assert_eq!(quality_grade(39), "UNRATED");
+        assert_eq!(quality_grade(0), "UNRATED");
     }
 }

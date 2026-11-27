@@ -629,3 +629,287 @@ body {
   padding: 12px 4px;
   text-align: center;
 }
+
+/* ── Wave 4: 정보 품질 배지 ──────────────────────────────────── */
+.quality-badge {
+  border-radius: 8px;
+  font-size: 8.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  background: rgba(47, 212, 138, 0.12);
+  border: 1px solid var(--emerald);
+  color: var(--emerald);
+}
+.quality-badge.grade-A { color: var(--emerald); border-color: var(--emerald); }
+.quality-badge.grade-B { color: var(--accent-blue); border-color: var(--accent-blue); background: rgba(77, 159, 255, 0.1); }
+.quality-badge.grade-C { color: var(--amber); border-color: var(--amber); background: rgba(255, 180, 84, 0.1); }
+.quality-badge.grade-D { color: var(--mine-red); border-color: var(--mine-red); background: rgba(255, 51, 85, 0.1); }
+
+.quality-stat {
+  color: #bfe3ff;
+  background: rgba(77, 159, 255, 0.1);
+}
+
+.pick-reasoning {
+  font-size: 9.5px;
+  color: var(--text-mid);
+  margin-top: 3px;
+  white-space: normal;
+  line-height: 1.45;
+}
+
+/* ── Wave 4: [매수 기록] (읽기 전용 수동 기록 폼) ─────────────── */
+.record-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  flex-wrap: wrap;
+}
+.record-btn {
+  background: rgba(245, 196, 81, 0.12);
+  border: 1px solid var(--accent-gold);
+  color: var(--accent-gold);
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  font-family: inherit;
+  padding: 2px 9px;
+  cursor: pointer;
+}
+.record-btn:hover { background: rgba(245, 196, 81, 0.22); }
+.record-note {
+  font-size: 8.5px;
+  color: var(--text-dim);
+}
+.record-form {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px dashed rgba(245, 196, 81, 0.35);
+  border-radius: 8px;
+  background: rgba(10, 16, 30, 0.55);
+}
+.record-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 9px;
+  color: var(--text-dim);
+}
+.record-form input {
+  background: rgba(10, 16, 30, 0.85);
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  color: var(--text-bright);
+  font-family: inherit;
+  font-size: 10.5px;
+  padding: 3px 8px;
+  width: 110px;
+}
+.record-form input:focus { outline: 1px solid var(--accent-gold); }
+
+/* ── Wave 4: 셀 원천 근거 스트립 ─────────────────────────────── */
+.evidence-strip {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  background: rgba(14, 22, 40, 0.5);
+  padding: 6px 9px;
+  margin-bottom: 8px;
+}
+.strip-head {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--accent-blue);
+  margin-bottom: 3px;
+}
+.strip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.strip-list li { font-size: 10px; color: var(--text-mid); line-height: 1.4; }
+.strip-list a {
+  color: #cfe4ff;
+  text-decoration: none;
+}
+.strip-list a:hover { text-decoration: underline; }
+.ev-meta { color: var(--text-dim); font-size: 9px; }
+
+/* ── Wave 4: 보유종목 대응책(플레이북) ───────────────────────── */
+.playbook-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.playbook-card {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  background: rgba(16, 26, 48, 0.55);
+}
+.playbook-card.urgency-HIGH { border-color: var(--mine-red); }
+.playbook-card.urgency-MEDIUM { border-color: var(--amber); }
+.playbook-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: 10.5px;
+  padding: 5px 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.playbook-chevron { margin-left: auto; color: var(--text-dim); }
+.action-badge {
+  border-radius: 6px;
+  font-size: 9px;
+  font-weight: 900;
+  padding: 1px 7px;
+  white-space: nowrap;
+  background: rgba(160, 175, 205, 0.12);
+  border: 1px solid var(--text-dim);
+  color: var(--text-mid);
+}
+.action-HOLD_TREND { color: var(--emerald); border-color: var(--emerald); background: rgba(47, 212, 138, 0.1); }
+.action-TAKE_PROFIT_PART { color: var(--accent-blue); border-color: var(--accent-blue); background: rgba(77, 159, 255, 0.1); }
+.action-RISK_CAUTION { color: var(--amber); border-color: var(--amber); background: rgba(255, 180, 84, 0.1); }
+.action-STOP_LOSS_WARN, .action-REPLACE_REVIEW { color: var(--mine-red); border-color: var(--mine-red); background: rgba(255, 51, 85, 0.1); }
+.pnl-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.pnl-badge.pos { color: var(--emerald); }
+.pnl-badge.neg { color: var(--mine-red); }
+.pos-text { color: var(--emerald); }
+.neg-text { color: var(--mine-red); }
+.playbook-body {
+  padding: 4px 10px 8px;
+  border-top: 1px solid var(--glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pb-grid {
+  display: grid;
+  grid-template-columns: auto 1fr auto 1fr;
+  gap: 3px 10px;
+  font-size: 10px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.pb-grid b { color: var(--text-bright); font-weight: 700; }
+.pb-line { font-size: 10px; color: var(--text-mid); line-height: 1.5; }
+.pb-line > b { color: var(--accent-blue); margin-right: 4px; }
+.pb-steps {
+  margin: 3px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pb-evidence {
+  margin: 3px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pb-evidence a { color: #cfe4ff; text-decoration: none; }
+.pb-evidence a:hover { text-decoration: underline; }
+.pb-notice {
+  font-size: 8.5px;
+  color: var(--amber);
+  border-top: 1px dashed rgba(255, 180, 84, 0.3);
+  padding-top: 4px;
+}
+
+/* ── Wave 4: 정세 변화 1H 탭 ─────────────────────────────────── */
+.situation-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.regime-badge {
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 10px;
+  letter-spacing: 0.06em;
+  border: 1px solid var(--text-dim);
+}
+.regime-badge.sm { font-size: 8.5px; padding: 0 6px; }
+.regime-RISK_ON { color: var(--emerald); border-color: var(--emerald); background: rgba(47, 212, 138, 0.12); }
+.regime-NEUTRAL { color: var(--text-mid); border-color: var(--text-dim); background: rgba(160, 175, 205, 0.1); }
+.regime-CAUTION { color: var(--amber); border-color: var(--amber); background: rgba(255, 180, 84, 0.12); }
+.regime-RISK_OFF { color: var(--mine-red); border-color: var(--mine-red); background: rgba(255, 51, 85, 0.12); }
+.regime-change { font-size: 9.5px; color: var(--text-dim); }
+.situation-meta { font-size: 9.5px; color: var(--text-dim); margin-left: auto; }
+.situation-summary {
+  font-size: 10.5px;
+  color: var(--text-mid);
+  line-height: 1.55;
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  background: rgba(14, 22, 40, 0.5);
+  padding: 6px 9px;
+  margin-bottom: 4px;
+}
+.delta-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--text-mid);
+}
+.delta-list b { color: var(--text-bright); }
+.delta-score { font-variant-numeric: tabular-nums; color: var(--accent-blue); }
+.delta-reason { color: var(--text-dim); }
+.tone-up .delta-score { color: var(--emerald); }
+.tone-down .delta-score { color: var(--mine-red); }
+.tone-flip .delta-score { color: var(--amber); }
+.sector-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.sector-chip {
+  border-radius: 8px;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 8px;
+  border: 1px solid var(--glass-border-strong);
+  color: var(--text-mid);
+  font-variant-numeric: tabular-nums;
+}
+.sector-chip.bias-UP { color: var(--emerald); border-color: var(--emerald); }
+.sector-chip.bias-DOWN { color: var(--mine-red); border-color: var(--mine-red); }
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--text-mid);
+}
+.tl-time { color: var(--accent-blue); font-variant-numeric: tabular-nums; margin-right: 6px; }
+.tl-change { color: var(--amber); font-weight: 800; margin: 0 4px; }
+.tl-summary { color: var(--text-dim); }

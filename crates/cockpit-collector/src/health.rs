@@ -100,6 +100,18 @@ pub struct ConnectorRuntimeHealth {
     pub fallback_site_id: Option<String>,
     /// Last error message (sanitized: no URLs, no secret values).
     pub last_error: Option<String>,
+    /// Items ingested from this route so far (quality telemetry).
+    #[serde(default)]
+    pub items_ingested: u64,
+    /// Items dropped by the noise filter (lexicon gate) (quality telemetry).
+    #[serde(default)]
+    pub items_filtered_noise: u64,
+    /// Items dropped as duplicates (quality telemetry).
+    #[serde(default)]
+    pub items_deduped: u64,
+    /// Publish timestamp of the last item actually published/ingested.
+    #[serde(default)]
+    pub last_item_published_at: Option<String>,
 }
 
 /// Aggregated dashboard counters. `ok + degraded + waiting_key == total`.
@@ -174,6 +186,10 @@ impl SiteHealthTracker {
                 // from there if needed.
                 fallback_site_id: None,
                 last_error: None,
+                items_ingested: 0,
+                items_filtered_noise: 0,
+                items_deduped: 0,
+                last_item_published_at: None,
             };
             tracker.order.push(spec.site_id.clone());
             tracker.health.insert(spec.site_id.clone(), entry);
@@ -288,6 +304,32 @@ impl SiteHealthTracker {
         self.dart_last_ok_at.as_deref()
     }
 
+    /// Records per-poll ingestion quality stats for a site.
+    ///
+    /// Counters accumulate (saturating); `latest_published` replaces the
+    /// stored `last_item_published_at` when the site published at least one
+    /// item this poll. Unknown site ids are ignored.
+    pub fn record_ingestion_stats(
+        &mut self,
+        site_id: &str,
+        ingested: u64,
+        filtered_noise: u64,
+        deduped: u64,
+        latest_published: Option<&str>,
+    ) {
+        let Some(h) = self.health.get_mut(site_id) else {
+            return;
+        };
+        h.items_ingested = h.items_ingested.saturating_add(ingested);
+        h.items_filtered_noise = h.items_filtered_noise.saturating_add(filtered_noise);
+        h.items_deduped = h.items_deduped.saturating_add(deduped);
+        if ingested > 0 {
+            if let Some(published) = latest_published {
+                h.last_item_published_at = Some(published.to_string());
+            }
+        }
+    }
+
     /// Whether the last DART success is within `max_age_sec` of `now_utc`.
     ///
     /// Fail-closed: missing timestamps or unparsable input count as stale.
@@ -391,12 +433,78 @@ mod tests {
             key_configured: true,
             fallback_site_id: Some("c01_fred_api".to_string()),
             last_error: Some("http status 503".to_string()),
+            items_ingested: 42,
+            items_filtered_noise: 7,
+            items_deduped: 3,
+            last_item_published_at: Some("2026-11-27T09:00:00Z".to_string()),
         };
         let json = serde_json::to_string(&entry).unwrap();
         assert!(json.contains("\"circuit_state\":\"open\""));
         assert!(json.contains("\"route_tier\":\"T1_OFFICIAL_FEED\""));
         let back: ConnectorRuntimeHealth = serde_json::from_str(&json).unwrap();
         assert_eq!(back, entry);
+    }
+
+    #[test]
+    fn health_snapshot_deserializes_without_quality_fields() {
+        // Legacy JSON written before the quality telemetry fields existed
+        // must still deserialize (serde defaults: 0/0/0/None).
+        let legacy = r#"{
+            "site_id": "c01_fred_csv",
+            "category": "C01",
+            "route_tier": "T0_OFFICIAL_REST",
+            "feasibility": "READY_NO_KEY",
+            "circuit_state": "closed",
+            "consecutive_failures": 0,
+            "last_success_at": null,
+            "last_failure_at": null,
+            "last_latency_ms": null,
+            "tokens_available": 30.0,
+            "bucket_per_min": 30.0,
+            "key_configured": true,
+            "fallback_site_id": null,
+            "last_error": null
+        }"#;
+        let back: ConnectorRuntimeHealth = serde_json::from_str(legacy).unwrap();
+        assert_eq!(back.items_ingested, 0);
+        assert_eq!(back.items_filtered_noise, 0);
+        assert_eq!(back.items_deduped, 0);
+        assert_eq!(back.last_item_published_at, None);
+    }
+
+    #[test]
+    fn record_ingestion_stats_accumulates_and_stamps_latest_published() {
+        let mut tracker = SiteHealthTracker::from_specs(&[synthetic_spec("c_ok")]);
+        // Unknown site ids are ignored.
+        tracker.record_ingestion_stats("ghost", 5, 1, 2, Some("2026-11-27T00:00:00Z"));
+
+        tracker.record_ingestion_stats("c_ok", 10, 3, 2, Some("2026-11-27T00:00:01Z"));
+        tracker.record_ingestion_stats("c_ok", 5, 1, 0, None);
+        let h = tracker.site_health("c_ok").unwrap();
+        assert_eq!(h.items_ingested, 15);
+        assert_eq!(h.items_filtered_noise, 4);
+        assert_eq!(h.items_deduped, 2);
+        // Zero-ingest polls must not stamp the published timestamp.
+        assert_eq!(
+            h.last_item_published_at.as_deref(),
+            Some("2026-11-27T00:00:01Z")
+        );
+
+        // A poll that ingests something with no timestamp leaves the old one.
+        tracker.record_ingestion_stats("c_ok", 1, 0, 0, None);
+        let h = tracker.site_health("c_ok").unwrap();
+        assert_eq!(
+            h.last_item_published_at.as_deref(),
+            Some("2026-11-27T00:00:01Z")
+        );
+
+        // A fresh ingest with a newer timestamp replaces it.
+        tracker.record_ingestion_stats("c_ok", 1, 0, 0, Some("2026-11-27T00:05:00Z"));
+        let h = tracker.site_health("c_ok").unwrap();
+        assert_eq!(
+            h.last_item_published_at.as_deref(),
+            Some("2026-11-27T00:05:00Z")
+        );
     }
 
     #[test]

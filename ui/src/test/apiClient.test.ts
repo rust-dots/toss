@@ -14,6 +14,9 @@ import {
   normalizeSnapshot,
   normalizeConnectorHealth,
   normalizeScorecard,
+  normalizeHourlySituation,
+  normalizePlaybook,
+  normalizeEvidence,
 } from "../api/client";
 import type { CellView, TickMessage } from "../api/types";
 
@@ -293,5 +296,162 @@ describe("Dual-Schema 정규화 어댑터", () => {
     expect(d27.cumulative_return_pct).toBeCloseTo(1.0);
     expect(s.summary.total_scored).toBe(3);
     expect(s.summary.hit_rate_pct).toBeCloseTo(66.66666666666666);
+  });
+});
+
+describe("Wave 4: 종합상황실 API 계약", () => {
+  it("getHourlySituation은 REST에서 GET /api/situation/hourly를 호출한다", async () => {
+    const fetchFn = vi.fn(async () =>
+      ({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          latest: { checked_at: "2026-11-27T01:00:00Z", kst_hour_bucket: "10:00", regime: "RISK_ON" },
+          history: [],
+        }),
+      }) as never,
+    );
+    const client = mkClient({ fetchFn: fetchFn as never });
+    const r = await client.getHourlySituation();
+    expect(fetchFn).toHaveBeenCalledWith(
+      expect.stringContaining("/api/situation/hourly"),
+      expect.objectContaining({ headers: { Accept: "application/json" } }),
+    );
+    expect(r.ok).toBe(true);
+    expect(r.latest?.regime).toBe("RISK_ON");
+  });
+
+  it("getHourlySituation은 Tauri에서 get_hourly_situation을 호출한다", async () => {
+    const invoke = vi.fn(async () => ({ ok: true, latest: null, history: [] }));
+    const client = new ApiClient({ hasTauri: () => true, tauriInvoke: invoke as never });
+    await client.getHourlySituation();
+    expect(invoke).toHaveBeenCalledWith("get_hourly_situation", {});
+  });
+
+  it("getHoldingPlaybooks은 Tauri에서 get_holding_playbooks를 호출한다", async () => {
+    const invoke = vi.fn(async () => ({ playbooks: [{ ticker: "005930", name_ko: "삼성전자", action: "HOLD_TREND" }] }));
+    const client = new ApiClient({ hasTauri: () => true, tauriInvoke: invoke as never });
+    const r = await client.getHoldingPlaybooks();
+    expect(invoke).toHaveBeenCalledWith("get_holding_playbooks", {});
+    expect(r).toHaveLength(1);
+    expect(r[0].action).toBe("HOLD_TREND");
+  });
+
+  it("getCellEvidence는 REST 경로에 cellId를 인코딩한다", async () => {
+    const fetchFn = vi.fn(async () =>
+      ({
+        ok: true,
+        json: async () => ({ evidence: [{ site_id: "dart", title: "t", url: "u", quality_score: 90 }] }),
+      }) as never,
+    );
+    const client = mkClient({ fetchFn: fetchFn as never });
+    const r = await client.getCellEvidence("C03-02");
+    expect(fetchFn).toHaveBeenCalledWith(
+      expect.stringContaining("/api/cells/C03-02/evidence"),
+      expect.objectContaining({ headers: { Accept: "application/json" } }),
+    );
+    expect(r).toHaveLength(1);
+    expect(r[0].quality_score).toBe(90);
+  });
+
+  it("triggerHourlyCheck은 POST /api/situation/check로 situation을 반환한다", async () => {
+    const fetchFn = vi.fn(async (_path: string, _init?: RequestInit) =>
+      ({
+        ok: true,
+        json: async () => ({ ok: true, situation: { checked_at: "x", regime: "CAUTION", regime_changed: true } }),
+      }) as never,
+    );
+    const client = mkClient({ fetchFn: fetchFn as never });
+    const r = await client.triggerHourlyCheck();
+    expect(fetchFn.mock.calls[0]?.[0]).toContain("/api/situation/check");
+    expect((fetchFn.mock.calls[0]?.[1] as RequestInit | undefined)?.method).toBe("POST");
+    expect(r.ok).toBe(true);
+    expect(r.situation?.regime).toBe("CAUTION");
+  });
+
+  it("normalizeHourlySituation은 malformed 입력을 크래시 없이 빈 응답으로 만든다", () => {
+    const r = normalizeHourlySituation(null);
+    expect(r.ok).toBe(false);
+    expect(r.latest).toBeNull();
+    expect(r.history).toEqual([]);
+  });
+
+  it("normalizeSituationSnapshot은 dual-schema 필드를 정규화한다", () => {
+    const s = normalizeHourlySituation({
+      ok: true,
+      latest: {
+        checked_at: "2026-11-27T01:00:00Z",
+        kst_hour_bucket: "10:00",
+        regime: "risk_on",
+        prev_regime: "NEUTRAL",
+        regime_changed: true,
+        lit_cells_count: 7,
+        avg_quality_score: 71.4,
+        newly_lit: [{ cell_id: "C03-02", title: "HBM", prev_attention: 0.3, curr_attention: 0.7, reason: "뉴스 유입" }],
+        cooled_cells: [],
+        polarity_flipped: [],
+        sector_shifts: [{ category: "C03", avg_score: 0.6, delta_score: 0.15, bias: "up" }],
+        holding_alerts_ko: ["삼성전자 주의"],
+        top_evidence: [{ site_id: "d", headline: "h", link: "l", quality: 80 }],
+        summary_ko: "요약",
+      },
+      history: [{ kst_hour_bucket: "09:00", regime: "NEUTRAL", regime_changed: false, summary_ko: "이전" }],
+    });
+    const l = s.latest!;
+    expect(l.regime).toBe("RISK_ON");
+    expect(l.prev_regime).toBe("NEUTRAL");
+    expect(l.newly_lit[0].curr_score).toBeCloseTo(0.7);
+    expect(l.newly_lit[0].title_ko).toBe("HBM");
+    expect(l.newly_lit[0].reason_ko).toBe("뉴스 유입");
+    expect(l.sector_shifts[0].bias).toBe("UP");
+    expect(l.top_evidence[0].title).toBe("h");
+    expect(l.top_evidence[0].url).toBe("l");
+    expect(l.top_evidence[0].quality_score).toBe(80);
+    expect(s.history[0].regime).toBe("NEUTRAL");
+  });
+
+  it("normalizePlaybook은 참고가·무효화 조건·교체 후보를 정규화한다", () => {
+    const pb = normalizePlaybook({
+      id: 12,
+      ticker: "005930",
+      name_ko: "삼성전자",
+      kind: "HOLDING",
+      avg_price: 71500,
+      current_price: 73400,
+      quantity: 20,
+      pnl_pct: 2.66,
+      action: "TAKE_PROFIT_PART",
+      urgency: "MEDIUM",
+      stop_loss_ref: 68200,
+      take_profit_1_ref: 78000,
+      take_profit_2_ref: 82000,
+      alert_level: "WATCH",
+      risk_cells_alerting: ["C01-03"],
+      bullish_cells_lit: ["C03-02"],
+      hourly_situation_impact_ko: "긍정적",
+      invalidation_triggers_ko: ["환율 1420원"],
+      action_steps_ko: ["1차 익절 검토"],
+      evidence_headlines: [{ site_id: "d", title: "t", url: "u", quality_score: 88 }],
+      replace_candidate: { ticker: "000660", name_ko: "SK하이닉스", reason_ko: "강도 우위" },
+      read_only_notice_ko: "읽기 전용",
+    });
+    expect(pb.holding_id).toBe("12");
+    expect(pb.avg_entry_price).toBe(71500);
+    expect(pb.current_price_ref).toBe(73400);
+    expect(pb.action).toBe("TAKE_PROFIT_PART");
+    expect(pb.stop_loss_ref).toBe(68200);
+    expect(pb.take_profit_2_ref).toBe(82000);
+    expect(pb.invalidation_triggers_ko).toEqual(["환율 1420원"]);
+    expect(pb.replace_candidate?.ticker).toBe("000660");
+    expect(pb.evidence_headlines[0].quality_score).toBe(88);
+  });
+
+  it("normalizeEvidence는 route_tier/polarity 폴백을 처리한다", () => {
+    const ev = normalizeEvidence({ site_id: "s", headline: "h", link: "u", tier: "T0_OFFICIAL_REST", quality: 55, polarity: -0.4 });
+    expect(ev.title).toBe("h");
+    expect(ev.url).toBe("u");
+    expect(ev.route_tier).toBe("T0_OFFICIAL_REST");
+    expect(ev.quality_score).toBe(55);
+    expect(ev.polarity).toBeCloseTo(-0.4);
   });
 });

@@ -17,6 +17,10 @@ export interface SnapshotResponse {
   picks: RecommendedPickView[];
   holdings: WatchlistHoldingView[];
   connectors_summary: ConnectorsSummary;
+  // ── Wave 4 optional payload (SnapshotPayload 계약과 동일 필드) ──
+  live_items_ingested?: number;
+  quality_summary?: { total: number; grade_a: number; grade_b: number; avg_score: number };
+  playbooks?: HoldingPlaybook[];
 }
 
 export interface CellView {
@@ -49,6 +53,12 @@ export interface RecommendedPickView {
   ref_stop: number | null; // 참고 손절가
   score: number;
   reasoning_ko?: string | null; // 추천 근거 요약 (선택)
+  // ── Wave 4: 정보 품질 메타 (선택) ──
+  quality_score?: number; // 0..100 정보 품질 점수
+  quality_grade?: string; // "A" | "B" | "C" …
+  independent_sources_u?: number; // 독립 출처 수 (U)
+  cross_window_k?: number; // 교차 창 수 (K)
+  official_source_backed?: boolean; // T0 공식 출처 근거 여부
 }
 
 /** GET /api/trace/:code | trace_ticker */
@@ -198,4 +208,121 @@ export interface ConnectorsSummary {
   ok: number;
   degraded: number;
   waiting_key: number;
+}
+
+// ── Wave 4: 종합상황실 (정세 변화 1H · 보유종목 대응책 · 셀 원천 근거) ──
+
+/** MarketRegime — 1H 정세 국면. */
+export type MarketRegime = "RISK_ON" | "NEUTRAL" | "CAUTION" | "RISK_OFF";
+
+/** 셀 원천 근거 헤드라인 (GET /api/cells/:id/evidence). */
+export interface EvidenceHeadline {
+  site_id: string;
+  title: string;
+  url: string;
+  published_at: string | null;
+  route_tier: string; // T0_OFFICIAL_REST 등
+  quality_score: number; // 0..100
+  polarity: number; // [-1.0, +1.0]
+}
+
+/** 1H 정세 셀 변화 항목. */
+export interface CellDeltaItem {
+  cell_id: string;
+  title_ko: string;
+  prev_score: number;
+  curr_score: number;
+  prev_polarity: number;
+  curr_polarity: number;
+  reason_ko: string;
+}
+
+/** 섹터(카테고리 창) 모멘텀 이동. */
+export interface SectorShift {
+  category: string; // C01..C10
+  avg_score: number;
+  delta_score: number;
+  bias: "UP" | "DOWN" | "FLAT";
+}
+
+/** GET /api/situation/hourly | get_hourly_situation 단일 스냅샷. */
+export interface HourlySituationSnapshot {
+  checked_at: string; // ISO 8601
+  kst_hour_bucket: string; // "HH:00"
+  regime: MarketRegime;
+  prev_regime: MarketRegime | null;
+  regime_changed: boolean;
+  lit_cells_count: number;
+  avg_quality_score: number; // 0..100
+  newly_lit: CellDeltaItem[];
+  cooled_cells: CellDeltaItem[];
+  polarity_flipped: CellDeltaItem[];
+  sector_shifts: SectorShift[];
+  holding_alerts_ko: string[];
+  top_evidence: EvidenceHeadline[];
+  summary_ko: string;
+}
+
+/** GET /api/situation/hourly | get_hourly_situation 응답. */
+export interface HourlySituationResponse {
+  ok: boolean;
+  latest: HourlySituationSnapshot | null;
+  history: Array<
+    Pick<
+      HourlySituationSnapshot,
+      "checked_at" | "kst_hour_bucket" | "regime" | "regime_changed" | "summary_ko"
+    > & { lit_cells_count?: number; avg_quality_score?: number }
+  >;
+}
+
+/** POST /api/situation/check | trigger_hourly_check 응답. */
+export interface HourlyCheckResponse {
+  ok: boolean;
+  situation: HourlySituationSnapshot | null;
+}
+
+/** 보유종목 대응책 액션 등급. */
+export type PlaybookAction =
+  | "HOLD_TREND" // 추세 유지
+  | "TAKE_PROFIT_PART" // 분할 익절
+  | "RISK_CAUTION" // 리스크 경계
+  | "STOP_LOSS_WARN" // 손절 경고
+  | "REPLACE_REVIEW"; // 교체 검토
+
+/** GET /api/holdings/playbooks | get_holding_playbooks 항목. */
+export interface HoldingPlaybook {
+  holding_id: string;
+  ticker: string;
+  name_ko: string;
+  kind: "HOLDING" | "WATCH" | string;
+  avg_entry_price: number | null;
+  current_price_ref: number | null;
+  quantity: number | null;
+  pnl_pct: number | null;
+  action: PlaybookAction | string;
+  urgency: "LOW" | "MEDIUM" | "HIGH" | string;
+  stop_loss_ref: number | null;
+  take_profit_1_ref: number | null;
+  take_profit_2_ref: number | null;
+  alert_level: "NONE" | "WATCH" | "ALERT" | "ROTATE" | string;
+  risk_cells_alerting: string[];
+  bullish_cells_lit: string[];
+  hourly_situation_impact_ko: string;
+  invalidation_triggers_ko: string[];
+  action_steps_ko: string[];
+  evidence_headlines: EvidenceHeadline[];
+  replace_candidate: { ticker: string; name_ko: string; reason_ko: string } | null;
+  read_only_notice_ko: string;
+}
+
+/** SnapshotPayload(Wave 4 확장) — 스냅샷에 실려올 수 있는 optional 메타. */
+export interface SnapshotPayload {
+  live_items_ingested?: number;
+  quality_summary?: {
+    total: number;
+    grade_a: number;
+    grade_b: number;
+    avg_score: number;
+  };
+  playbooks?: HoldingPlaybook[];
 }

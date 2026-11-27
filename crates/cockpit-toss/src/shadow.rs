@@ -34,6 +34,13 @@ pub enum ShadowScenario {
     GeopoliticalRiskOff,
     /// A dilution "mine" alert on one ticker (bearish shock).
     MineDilutionAlert,
+    /// Intra-hour regime shift: strong names rally toward the
+    /// `TRIM_PROFIT` (partial profit-taking) advisory while weakening
+    /// names lose the bid toward `DEFEND_WATCH` / `ROTATE_CANDIDATE`.
+    HourlyRegimeShift,
+    /// Macro shock: broad ask-side dominance plus a volatility spike
+    /// drags index/large caps toward `CUT_LOSS_ALERT` / `RISK_OFF`.
+    MacroShock,
 }
 
 impl ShadowScenario {
@@ -44,9 +51,67 @@ impl ShadowScenario {
             "semiconductor_surge" => Some(Self::SemiconductorSurge),
             "geopolitical_risk_off" => Some(Self::GeopoliticalRiskOff),
             "mine_dilution_alert" => Some(Self::MineDilutionAlert),
+            "hourly_regime_shift" => Some(Self::HourlyRegimeShift),
+            "macro_shock" => Some(Self::MacroShock),
             _ => None,
         }
     }
+}
+
+/// Strong names in [`ShadowScenario::HourlyRegimeShift`]: semiconductor /
+/// defense / financials subset that rallies toward a `TRIM_PROFIT`
+/// (partial profit-taking) advisory.
+const REGIME_SHIFT_STRONG: &[&str] = &[
+    "005930", // 삼성전자
+    "000660", // SK하이닉스
+    "042700", // 한미반도체
+    "000990", // DB하이텍
+    "091160", // KODEX 반도체
+    "471760", // TIGER AI반도체핵심공정
+    "012450", // 한화에어로스페이스
+    "051630", // 현대로템
+    "449450", // PLUS K방산
+    "105560", // KB금융
+    "138040", // 메리츠금융지주
+    "466940", // TIGER 은행고배당플러스TOP10
+];
+
+/// Weakening names in [`ShadowScenario::HourlyRegimeShift`]: secondary
+/// battery / shipping subset that loses the bid toward `DEFEND_WATCH` /
+/// `ROTATE_CANDIDATE`.
+const REGIME_SHIFT_WEAK: &[&str] = &[
+    "247540", // 에코프로비엠
+    "373220", // LG에너지솔루션
+    "305540", // TIGER 2차전지테마
+    "305720", // KODEX 2차전지산업
+    "009540", // HD한국조선해양
+    "329180", // HD현대중공업
+    "466920", // SOL 조선TOP3플러스
+];
+
+/// Returns `true` when `symbol` is a regime-shift strong (rally) name.
+fn is_regime_shift_strong(symbol: &str) -> bool {
+    REGIME_SHIFT_STRONG.contains(&symbol)
+}
+
+/// Returns `true` when `symbol` is a regime-shift weak (weakening) name.
+fn is_regime_shift_weak(symbol: &str) -> bool {
+    REGIME_SHIFT_WEAK.contains(&symbol)
+}
+
+/// Returns `true` when `symbol` is a macro-shock large cap (index proxy).
+fn is_macro_shock_large_cap(symbol: &str) -> bool {
+    matches!(
+        symbol,
+        "005930" // 삼성전자
+            | "000660" // SK하이닉스
+            | "207940" // 삼성바이오로직스
+            | "005380" // 현대차
+            | "105560" // KB금융
+            | "005490" // POSCO홀딩스
+            | "035420" // NAVER
+            | "069500" // KODEX 200
+    )
 }
 
 /// One synthetic ticker with baseline characteristics.
@@ -464,7 +529,7 @@ impl ShadowFeed {
 
     /// Creates the feed with an initial scenario (`"normal"`,
     /// `"semiconductor_surge"`, `"geopolitical_risk_off"`,
-    /// `"mine_dilution_alert"`).
+    /// `"mine_dilution_alert"`, `"hourly_regime_shift"`, `"macro_shock"`).
     pub fn with_scenario(scenario: &str) -> Option<Self> {
         let scenario = ShadowScenario::parse(scenario)?;
         let mut state = HashMap::new();
@@ -501,7 +566,9 @@ impl ShadowFeed {
                 ShadowScenario::MineDilutionAlert if TICKERS[st.spec_index].symbol == "003670" => {
                     st.warnings.push("DILUTION_MINE".to_string());
                 }
-                ShadowScenario::GeopoliticalRiskOff => {
+                ShadowScenario::GeopoliticalRiskOff
+                | ShadowScenario::MacroShock
+                | ShadowScenario::HourlyRegimeShift => {
                     // VI-style overheat flag visible to C10-10 downstream.
                     st.warnings.push("VI".to_string());
                 }
@@ -537,7 +604,10 @@ impl ShadowFeed {
                 st.warnings.push("DILUTION_MINE".to_string());
             }
         }
-        if parsed == ShadowScenario::GeopoliticalRiskOff {
+        if parsed == ShadowScenario::GeopoliticalRiskOff
+            || parsed == ShadowScenario::MacroShock
+            || parsed == ShadowScenario::HourlyRegimeShift
+        {
             // Mark every ticker with a VI-style overheat flag so the risk
             // environment is visible to C10-10 downstream.
             for st in self.state.values_mut() {
@@ -565,6 +635,24 @@ impl ShadowFeed {
             .then(|| self.snapshot_at(symbol, self.tick))
     }
 
+    /// Current reference price for **all** 41 tickers keyed by symbol.
+    ///
+    /// Reference price is the last traded price at the current tick without
+    /// advancing the feed; callers use it for portfolio-wide reads
+    /// (읽기 전용 다중 종목 현재가 참조).
+    pub fn latest_prices_map(&self) -> HashMap<String, f64> {
+        self.order
+            .iter()
+            .map(|symbol| {
+                let price = self
+                    .snapshot(symbol)
+                    .map(|snap| snap.last_price as f64)
+                    .unwrap_or(0.0);
+                (symbol.clone(), price)
+            })
+            .collect()
+    }
+
     // -- internals ----------------------------------------------------------
 
     fn snapshot_at(&self, symbol: &str, tick: u64) -> ShadowSnapshot {
@@ -589,6 +677,27 @@ impl ShadowFeed {
                 -((spec.base_price as i64) / 20)
             }
             ShadowScenario::MineDilutionAlert => (h % 11) as i64 - 5,
+            ShadowScenario::HourlyRegimeShift if is_regime_shift_strong(symbol) => {
+                // +5.0%..+6.6% standing level per tick (the feed's state is
+                // tick-frozen, so drift is a per-tick level, not compounding):
+                // a sustained rally that frames the TRIM_PROFIT advisory.
+                (spec.base_price as i64) * (50 + (h % 17) as i64) / 1000
+            }
+            ShadowScenario::HourlyRegimeShift if is_regime_shift_weak(symbol) => {
+                // -3.0%..-7.0% standing level: bid fade toward
+                // DEFEND_WATCH / ROTATE_CANDIDATE.
+                -((spec.base_price as i64) * (30 + (h % 41) as i64) / 1000)
+            }
+            ShadowScenario::HourlyRegimeShift => (h % 11) as i64 - 5,
+            ShadowScenario::MacroShock if is_macro_shock_large_cap(symbol) => {
+                // -3.5%..-4.5% standing level for index/large caps
+                // (CUT_LOSS_ALERT / RISK_OFF framing).
+                -((spec.base_price as i64) * (35 + (h % 11) as i64) / 1000)
+            }
+            ShadowScenario::MacroShock => {
+                // -2.5%..-4.5% for the rest of the board.
+                -((spec.base_price as i64) * (25 + (h % 21) as i64) / 1000)
+            }
         };
         let last = (st.last_price as i64 + drift).max(1) as u64;
 
@@ -600,10 +709,26 @@ impl ShadowFeed {
             ShadowScenario::GeopoliticalRiskOff => 3 + (h % 3),
             ShadowScenario::MineDilutionAlert if symbol == "003670" => 6 + (h % 4),
             ShadowScenario::MineDilutionAlert => 1 + (h % 2),
+            ShadowScenario::HourlyRegimeShift if is_regime_shift_strong(symbol) => 4 + (h % 3),
+            ShadowScenario::HourlyRegimeShift if is_regime_shift_weak(symbol) => {
+                // Volume flight: weak names bleed turnover despite the fall.
+                1
+            }
+            ShadowScenario::HourlyRegimeShift => 1 + (h % 2),
+            ShadowScenario::MacroShock => 3 + (h % 3),
         };
         // Per-tick flow: 10% of the daily baseline per tick, amplified by
         // the scenario so that 2-4 ticks of a surge clear the 3x cell.
+        // Regime-shift weak names apply a volume-flight haircut: the fall
+        // comes on evaporating turnover.
+        let volume_flight_haircut: u64 =
+            if self.scenario == ShadowScenario::HourlyRegimeShift && is_regime_shift_weak(symbol) {
+                5
+            } else {
+                1
+            };
         let tick_volume = spec.base_volume / 10 * vol_mult + (h % 1000);
+        let tick_volume = (tick_volume / volume_flight_haircut).max(1);
 
         // Orderbook imbalance: bullish scenarios lean bid-heavy.
         let (bid_v, ask_v): (u64, u64) = match self.scenario {
@@ -611,6 +736,13 @@ impl ShadowFeed {
             ShadowScenario::SemiconductorSurge if spec.semiconductor => (180 + (h % 60), 90),
             ShadowScenario::GeopoliticalRiskOff => (80, 160 + (h % 60)),
             ShadowScenario::MineDilutionAlert if symbol == "003670" => (70, 200 + (h % 50)),
+            ShadowScenario::HourlyRegimeShift if is_regime_shift_strong(symbol) => {
+                (190 + (h % 50), 85)
+            }
+            ShadowScenario::HourlyRegimeShift if is_regime_shift_weak(symbol) => {
+                (55, 210 + (h % 50))
+            }
+            ShadowScenario::MacroShock => (60, 230 + (h % 60)),
             _ => (110 + (h % 30), 100 + (h % 30)),
         };
 
@@ -645,6 +777,26 @@ impl ShadowFeed {
                 st.foreigner_net_buy,
                 st.institution_net_buy,
                 st.program_net_buy,
+            ),
+            ShadowScenario::HourlyRegimeShift if is_regime_shift_strong(symbol) => (
+                st.foreigner_net_buy + 250_000,
+                st.institution_net_buy + 100_000,
+                st.program_net_buy + 60_000,
+            ),
+            ShadowScenario::HourlyRegimeShift if is_regime_shift_weak(symbol) => (
+                st.foreigner_net_buy - 150_000,
+                st.institution_net_buy - 80_000,
+                st.program_net_buy - 40_000,
+            ),
+            ShadowScenario::HourlyRegimeShift => (
+                st.foreigner_net_buy,
+                st.institution_net_buy,
+                st.program_net_buy,
+            ),
+            ShadowScenario::MacroShock => (
+                st.foreigner_net_buy - 300_000,
+                st.institution_net_buy - 150_000,
+                st.program_net_buy - 90_000,
             ),
         };
 
@@ -906,5 +1058,107 @@ mod tests {
         let snaps = feed.next_tick();
         let mine = snaps.iter().find(|x| x.symbol == "003670").unwrap();
         assert!(mine.warnings.contains(&"DILUTION_MINE".to_string()));
+    }
+
+    #[test]
+    fn hourly_regime_shift_differentiates_strong_and_weak() {
+        let mut feed = ShadowFeed::with_scenario("hourly_regime_shift").unwrap();
+        assert_eq!(feed.scenario(), ShadowScenario::HourlyRegimeShift);
+
+        // Strong names: cumulative rally >= +4.5% with bid-heavy books.
+        let mut strong = feed.next_tick();
+        for _ in 0..5 {
+            strong = feed.next_tick();
+        }
+        let samsung = strong.iter().find(|s| s.symbol == "005930").unwrap();
+        let strong_gain = (samsung.last_price as f64 / samsung.prev_close as f64 - 1.0) * 100.0;
+        assert!(
+            strong_gain >= 4.5,
+            "samsung should rally >= +4.5% (TRIM_PROFIT setup), got {strong_gain:.2}%"
+        );
+        assert!(
+            samsung.execution_strength_proxy() >= 120.0,
+            "strong names must lean bid-heavy"
+        );
+        assert!(samsung.volume_ratio() >= 1.0, "strong names keep volume");
+
+        // Weak names: price fade with ask-heavy books and volume flight.
+        let hynix_battery = strong.iter().find(|s| s.symbol == "305540").unwrap();
+        let weak_loss =
+            (hynix_battery.last_price as f64 / hynix_battery.prev_close as f64 - 1.0) * 100.0;
+        assert!(
+            weak_loss < 0.0,
+            "weak names must fade (DEFEND_WATCH setup), got {weak_loss:.2}%"
+        );
+        assert!(
+            hynix_battery.execution_strength_proxy() < 100.0,
+            "weak names must lean ask-heavy"
+        );
+        assert!(
+            hynix_battery.volume_ratio() < 1.0,
+            "weak names bleed volume (volume flight)"
+        );
+
+        // The two camps must be clearly differentiated.
+        assert!(
+            samsung.last_price > samsung.prev_close,
+            "strong up vs weak down is the scenario point"
+        );
+        assert!(hynix_battery.last_price < hynix_battery.prev_close);
+    }
+
+    #[test]
+    fn macro_shock_drops_large_caps_into_cut_loss_zone() {
+        let mut feed = ShadowFeed::with_scenario("macro_shock").unwrap();
+        assert_eq!(feed.scenario(), ShadowScenario::MacroShock);
+
+        // ~10 ticks compound the -0.25%..-0.45%/tick band into the
+        // -3.5%..-4.5% target zone for large caps.
+        let mut snaps = feed.next_tick();
+        for _ in 0..9 {
+            snaps = feed.next_tick();
+        }
+        let ev = crate::cells::C10CellEvaluator::new();
+
+        // Every name trades ask-heavy; the book proxy confirms sell pressure.
+        for snap in &snaps {
+            assert!(
+                snap.execution_strength_proxy() < 100.0,
+                "macro shock must put every book ask-heavy, {} = {:.1}",
+                snap.symbol,
+                snap.execution_strength_proxy()
+            );
+        }
+
+        // Large caps sit in the -3.5%..-4.5% window.
+        let samsung = snaps.iter().find(|s| s.symbol == "005930").unwrap();
+        let kospi = snaps.iter().find(|s| s.symbol == "069500").unwrap();
+        for (name, snap) in [("삼성전자", samsung), ("KODEX 200", kospi)] {
+            let loss = (snap.last_price as f64 / snap.prev_close as f64 - 1.0) * 100.0;
+            assert!(
+                (-4.6..=-3.5).contains(&loss),
+                "{name} must sit in -3.5%..-4.5% (CUT_LOSS_ALERT/RISK_OFF setup), got {loss:.2}%"
+            );
+            let sig = ev.evaluate_shadow(snap);
+            assert!(
+                sig.c10_10_overheat_alert,
+                "{name} must keep the risk cell lit (VI flag)"
+            );
+        }
+    }
+
+    #[test]
+    fn latest_prices_map_covers_all_41_tickers() {
+        let mut feed = ShadowFeed::new();
+        feed.next_tick();
+        let prices = feed.latest_prices_map();
+        assert_eq!(prices.len(), 41);
+        for symbol in feed.symbols() {
+            let p = prices[symbol];
+            assert!(p > 0.0, "{symbol} must carry a positive reference price");
+        }
+        // The map must track the tick state (not a stale snapshot).
+        let samsung_direct = feed.snapshot("005930").unwrap().last_price as f64;
+        assert_eq!(prices["005930"], samsung_direct);
     }
 }

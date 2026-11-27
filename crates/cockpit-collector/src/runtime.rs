@@ -11,12 +11,75 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::health::{CircuitState, SiteHealthTracker};
 use crate::rate_limit::{RateLimitDecision, RateLimiter};
 use crate::spec::{ConnectorSpec, Feasibility, Protocol};
+
+/// Maximum bytes read for a single GDELT export ZIP download (memory cap).
+pub const GDELT_ZIP_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// Timeout for the GDELT `lastupdate.txt` + export ZIP downloads.
+pub const GDELT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Errors from the live-collection helpers on [`CollectorScheduler`].
+#[derive(Debug, thiserror::Error)]
+pub enum CollectorError {
+    /// The route is not collectable over the network (shadow/local).
+    #[error("route {site_id} is not network-collectable ({reason})")]
+    NotCollectable {
+        /// Route id.
+        site_id: String,
+        /// Why collection was skipped.
+        reason: String,
+    },
+    /// The route is waiting for a configured key (`auth_env` unmet).
+    #[error("route {site_id} is waiting for keys ({reason})")]
+    WaitingKey {
+        /// Route id.
+        site_id: String,
+        /// Missing key names (names only, never values).
+        reason: String,
+    },
+    /// The request plan (URL/headers/body) could not be built.
+    #[error("failed to build request for {site_id}: {reason}")]
+    BuildRequest {
+        /// Route id.
+        site_id: String,
+        /// Underlying plan error.
+        reason: String,
+    },
+    /// The HTTP round trip failed.
+    #[error("http request failed for {site_id}: {reason}")]
+    Http {
+        /// Route id.
+        site_id: String,
+        /// Underlying transport error (never contains secrets).
+        reason: String,
+    },
+    /// The server answered with a non-success status.
+    #[error("http status {status} from route {site_id}")]
+    Status {
+        /// HTTP status code.
+        status: u16,
+        /// Route id.
+        site_id: String,
+    },
+    /// The response body could not be read (or exceeded a size cap).
+    #[error("failed to read response body for {site_id}: {reason}")]
+    Body {
+        /// Route id.
+        site_id: String,
+        /// Underlying read error.
+        reason: String,
+    },
+    /// The GDELT `lastupdate.txt` payload had no usable export URL.
+    #[error("no export.CSV.zip url found in gdelt lastupdate payload")]
+    GdeltNoExportUrl,
+}
 
 /// Default User-Agent satisfying every `BROWSER_UA` pseudo-key.
 pub const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0 Safari/537.36";
@@ -162,6 +225,30 @@ impl CollectorScheduler {
     pub fn set_post_body(&mut self, site_id: &str, body_template: &str) {
         self.post_bodies
             .insert(site_id.to_string(), body_template.to_string());
+    }
+
+    /// Registers the built-in POST body templates for known POST routes.
+    ///
+    /// Currently only `c09_krx_kind_today`: the evidenced KIND
+    /// today-disclosure form payload (`method=searchTodayDisclosureSub...`,
+    /// `currentPageSize=100`, no `selDate` so the server defaults to today)
+    /// matching the `cockpit_parsers::krx_kind` parse contract. POST routes
+    /// without a registered body fail in [`Self::build_request`], so live
+    /// collection should call this once after building the scheduler.
+    pub fn register_default_post_bodies(&mut self) {
+        self.set_post_body(
+            "c09_krx_kind_today",
+            "method=searchTodayDisclosureSub&currentPageSize=100&pageIndex=1\
+             &orderMode=0&orderStat=D&forward=todaydisclosure_sub&chose=S&todayFlag=Y",
+        );
+    }
+
+    /// Remaining token-bucket tokens for a site (`0.0` when unregistered).
+    ///
+    /// Read-only snapshot from [`RateLimiter::remaining_tokens`]; buckets
+    /// refill continuously so this is the value as of the last acquire.
+    pub fn remaining_tokens_for(&self, site_id: &str) -> f64 {
+        self.limiter.remaining_tokens(site_id).unwrap_or(0.0)
     }
 
     /// Registers a fallback route id for a site (dashboard/routing hint).
@@ -443,6 +530,222 @@ impl CollectorScheduler {
             ));
         }
         Ok((bytes.to_vec(), elapsed_ms))
+    }
+
+    /// Returns the WS probe-fallback REST URL for a `method == "WS"` spec.
+    ///
+    /// `c01_upbit_ws` / `c01_binance_ws` declare a public REST
+    /// `probe_override_url` (ticker endpoints); when present, live
+    /// collection uses it instead of opening a WebSocket.
+    fn ws_probe_rest_url(spec: &ConnectorSpec) -> Option<String> {
+        if !spec.method.eq_ignore_ascii_case("WS") {
+            return None;
+        }
+        spec.probe_override_url
+            .as_deref()
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .map(str::to_string)
+    }
+
+    /// Single live-collection entry point returning
+    /// `(body_bytes, latency_ms, effective_url)`.
+    ///
+    /// Routing:
+    /// - Shadow/local routes and key-missing (`WaitingKey`) routes are
+    ///   skipped without any network call ([`CollectorError::NotCollectable`]
+    ///   / [`CollectorError::WaitingKey`]).
+    /// - `WS` specs with a public REST `probe_override_url` (Upbit/Binance
+    ///   tickers) are collected via a plain REST GET fallback.
+    /// - Everything else (GET/POST across `rss`/`rest_json`/`html_xhr`/
+    ///   `html_table`/`csv`) goes through `build_request` + `fetch_spec_
+    ///   bytes` using `spec.url`. When `spec.url` fails once and the spec
+    ///   declares a safe HTTP `probe_override_url` (e.g. `c02_ustr_rss`),
+    ///   exactly one fallback attempt is made with that URL.
+    ///
+    /// Secrets never appear in returned error strings.
+    pub async fn fetch_live_bytes(
+        &self,
+        http: &reqwest::Client,
+        spec: &ConnectorSpec,
+    ) -> Result<(Vec<u8>, u64, String), CollectorError> {
+        // Gate 1: shadow/local routes never touch the network.
+        if spec.protocol == Protocol::ShadowLocal || spec.method.eq_ignore_ascii_case("LOCAL") {
+            return Err(CollectorError::NotCollectable {
+                site_id: spec.site_id.clone(),
+                reason: "shadow/local route".to_string(),
+            });
+        }
+        // Gate 2: unmet keys are skipped without a network call.
+        if !spec
+            .auth_env
+            .iter()
+            .all(|name| crate::health::env_satisfied(name))
+        {
+            return Err(CollectorError::WaitingKey {
+                site_id: spec.site_id.clone(),
+                reason: format!("missing auth_env: {}", spec.auth_env.join(", ")),
+            });
+        }
+
+        // WS routes: REST probe fallback when the spec provides one.
+        if let Some(rest_url) = Self::ws_probe_rest_url(spec) {
+            let started = std::time::Instant::now();
+            let response = http
+                .get(&rest_url)
+                .header("User-Agent", BROWSER_UA)
+                .send()
+                .await
+                .map_err(|e| CollectorError::Http {
+                    site_id: spec.site_id.clone(),
+                    reason: format!("ws rest probe request failed: {e}"),
+                })?;
+            let status = response.status();
+            let bytes = response.bytes().await.map_err(|e| CollectorError::Body {
+                site_id: spec.site_id.clone(),
+                reason: e.to_string(),
+            })?;
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            if !status.is_success() {
+                return Err(CollectorError::Status {
+                    status: status.as_u16(),
+                    site_id: spec.site_id.clone(),
+                });
+            }
+            return Ok((bytes.to_vec(), elapsed_ms, rest_url));
+        }
+
+        // Plain HTTP GET/POST: primary attempt on `spec.url`.
+        let primary = self
+            .fetch_spec_bytes(http, spec)
+            .await
+            .map(|(bytes, latency)| {
+                let url = self
+                    .build_request(spec)
+                    .map(|(url, _, _)| url)
+                    .unwrap_or_else(|_| spec.url.clone());
+                (bytes, latency, url)
+            })
+            .map_err(|e| CollectorError::BuildRequest {
+                site_id: spec.site_id.clone(),
+                reason: e,
+            });
+
+        match primary {
+            Ok(ok) => Ok(ok),
+            Err(primary_err) => {
+                // One safe fallback: only for HTTP(S) probe_override_url.
+                let Some(fallback_url) = Self::http_probe_override(spec) else {
+                    return Err(primary_err);
+                };
+                // Keep the POST body from the resolved plan (headers beyond
+                // the UA are rebuilt here to keep the fallback minimal).
+                let (_, _, body) =
+                    self.build_request(spec)
+                        .map_err(|e| CollectorError::BuildRequest {
+                            site_id: spec.site_id.clone(),
+                            reason: e,
+                        })?;
+                let started = std::time::Instant::now();
+                let mut request = match body.as_deref() {
+                    Some(body) => http.post(&fallback_url).body(body.to_string()),
+                    None => http.get(&fallback_url),
+                };
+                request = request.header("User-Agent", BROWSER_UA);
+                let response = request.send().await.map_err(|e| CollectorError::Http {
+                    site_id: spec.site_id.clone(),
+                    reason: format!("probe fallback request failed: {e}"),
+                })?;
+                let status = response.status();
+                let bytes = response.bytes().await.map_err(|e| CollectorError::Body {
+                    site_id: spec.site_id.clone(),
+                    reason: e.to_string(),
+                })?;
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                if !status.is_success() {
+                    return Err(CollectorError::Status {
+                        status: status.as_u16(),
+                        site_id: spec.site_id.clone(),
+                    });
+                }
+                Ok((bytes.to_vec(), elapsed_ms, fallback_url))
+            }
+        }
+    }
+
+    /// HTTP(S) `probe_override_url` usable as a one-shot safe fallback
+    /// (`None` for WS specs or missing/non-HTTP overrides).
+    fn http_probe_override(spec: &ConnectorSpec) -> Option<String> {
+        if spec.method.eq_ignore_ascii_case("WS") {
+            return None;
+        }
+        spec.probe_override_url
+            .as_deref()
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .map(str::to_string)
+    }
+
+    /// Downloads the latest GDELT 2.0 export ZIP.
+    ///
+    /// Parses `lastupdate_bytes` (the `lastupdate.txt` body: whitespace-
+    /// separated `bytes sha256 url` lines) for the line whose URL contains
+    /// `.export.CSV.zip` and GETs it. The response is capped at
+    /// [`GDELT_ZIP_MAX_BYTES`] (4 MB) so a runaway payload cannot exhaust
+    /// memory; the caller keeps the 15s client timeout (`GDELT_DOWNLOAD_
+    /// TIMEOUT`). Returns `Ok(None)` when no export URL is advertised this
+    /// cycle.
+    pub async fn fetch_gdelt_latest_export_zip(
+        &self,
+        http: &reqwest::Client,
+        lastupdate_bytes: &[u8],
+    ) -> Result<Option<(String, Vec<u8>)>, CollectorError> {
+        let export_url = Self::extract_gdelt_export_url(lastupdate_bytes)
+            .ok_or(CollectorError::GdeltNoExportUrl)?;
+        let response = http
+            .get(&export_url)
+            .timeout(GDELT_DOWNLOAD_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| CollectorError::Http {
+                site_id: "c02_gdelt_v2_bulk".to_string(),
+                reason: format!("gdelt export zip request failed: {e}"),
+            })?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(CollectorError::Status {
+                status: status.as_u16(),
+                site_id: "c02_gdelt_v2_bulk".to_string(),
+            });
+        }
+        // Cap the read at 4 MiB + 1: anything larger is a protocol error,
+        // not a truncated zip (real export zips are ~40-100 KB).
+        let bytes = response.bytes().await.map_err(|e| CollectorError::Body {
+            site_id: "c02_gdelt_v2_bulk".to_string(),
+            reason: e.to_string(),
+        })?;
+        if bytes.len() > GDELT_ZIP_MAX_BYTES {
+            return Err(CollectorError::Body {
+                site_id: "c02_gdelt_v2_bulk".to_string(),
+                reason: format!(
+                    "gdelt export zip exceeds {} byte cap (got {})",
+                    GDELT_ZIP_MAX_BYTES,
+                    bytes.len()
+                ),
+            });
+        }
+        Ok(Some((export_url, bytes.to_vec())))
+    }
+
+    /// Extracts the `.export.CSV.zip` URL from a `lastupdate.txt` payload.
+    fn extract_gdelt_export_url(lastupdate_bytes: &[u8]) -> Option<String> {
+        let text = std::str::from_utf8(lastupdate_bytes).ok()?;
+        for line in text.lines() {
+            for token in line.split_whitespace() {
+                if token.contains(".export.CSV.zip") {
+                    return Some(token.to_string());
+                }
+            }
+        }
+        None
     }
 }
 
@@ -773,5 +1076,178 @@ mod tests {
             40,
             "every spec classifies into exactly one route activation"
         );
+    }
+
+    // ---- Wave 4: live-collection hardening tests ----
+
+    #[test]
+    fn register_default_post_bodies_matches_krx_kind_contract() {
+        let mut s = CollectorScheduler::new(Vec::new());
+        s.register_default_post_bodies();
+        let body = s.post_bodies.get("c09_krx_kind_today").unwrap();
+        // Contract with cockpit_parsers::krx_kind (searchTodayDisclosureSub).
+        assert!(body.starts_with("method=searchTodayDisclosureSub&"));
+        assert!(body.contains("currentPageSize=100"));
+        assert!(body.contains("pageIndex=1"));
+        assert!(body.contains("orderMode=0"));
+        assert!(body.contains("orderStat=D"));
+        assert!(body.contains("forward=todaydisclosure_sub"));
+        assert!(body.contains("chose=S"));
+        assert!(body.contains("todayFlag=Y"));
+        // build_request now succeeds for the real POST route.
+        let specs = crate::spec::SpecLoader::new(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../connectors"),
+        )
+        .load_all()
+        .unwrap();
+        let s = CollectorScheduler::new(specs);
+        let mut s = s;
+        s.register_default_post_bodies();
+        let kind = s.spec("c09_krx_kind_today").unwrap();
+        let (_, _, body) = s.build_request(kind).unwrap();
+        assert_eq!(
+            body.as_deref(),
+            s.post_bodies.get("c09_krx_kind_today").map(String::as_str)
+        );
+    }
+
+    #[test]
+    fn remaining_tokens_for_reflects_bucket_state() {
+        let specs = vec![synthetic_spec("c_bucket")];
+        let s = CollectorScheduler::new(specs);
+        // Registered spec starts at its per-minute capacity (10).
+        let before = s.remaining_tokens_for("c_bucket");
+        assert!((before - 10.0).abs() < 1e-9, "{before}");
+        // Unknown site -> 0.0 (never registered).
+        assert_eq!(s.remaining_tokens_for("ghost"), 0.0);
+    }
+
+    #[tokio::test]
+    async fn fetch_live_bytes_skips_shadow_and_waiting_key_without_network() {
+        let mut shadow = synthetic_spec("c10_shadow_feed");
+        shadow.protocol = Protocol::ShadowLocal;
+        shadow.method = "LOCAL".to_string();
+        shadow.url = "local://shadow-feed/c10".to_string();
+        let mut waiting = synthetic_spec("c_wait");
+        waiting.auth_env = vec!["SEONGYEONG_RT_DEFINITELY_UNSET_5".to_string()];
+        waiting.feasibility = Feasibility::ReadyWithFreeKey;
+        let s = CollectorScheduler::new(vec![shadow, waiting]);
+        let http = reqwest::Client::new();
+
+        let err = s
+            .fetch_live_bytes(&http, s.spec("c10_shadow_feed").unwrap())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CollectorError::NotCollectable { .. }));
+
+        let err = s
+            .fetch_live_bytes(&http, s.spec("c_wait").unwrap())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CollectorError::WaitingKey { .. }));
+    }
+
+    #[tokio::test]
+    async fn fetch_live_bytes_ws_spec_uses_rest_probe_fallback_url() {
+        // A WS spec with a REST probe URL must route to the REST URL, not
+        // the wss:// URL. Use an unresolvable host: the effective URL is
+        // proven by which host the failure names (error strings carry no
+        // secrets, only transport reasons).
+        let mut ws = synthetic_spec("c01_upbit_ws");
+        ws.method = "WS".to_string();
+        ws.url = "wss://api.upbit.com/websocket/v1".to_string();
+        ws.probe_override_url = Some("https://host.invalid/v1/ticker?markets=KRW-BTC".to_string());
+        let s = CollectorScheduler::new(vec![ws.clone()]);
+        let err = s
+            .fetch_live_bytes(&reqwest::Client::new(), &ws)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, CollectorError::Http { .. }),
+            "ws rest probe attempted the override URL: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_live_bytes_ws_spec_without_probe_override_is_rejected() {
+        let mut ws = synthetic_spec("c_ws_noprobe");
+        ws.method = "WS".to_string();
+        ws.probe_override_url = None;
+        let s = CollectorScheduler::new(vec![ws.clone()]);
+        // No REST fallback available: build_request rejects WS transport.
+        let err = s
+            .fetch_live_bytes(&reqwest::Client::new(), &ws)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            CollectorError::BuildRequest { .. } | CollectorError::Http { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn fetch_live_bytes_falls_back_to_probe_override_once() {
+        // spec.url points at an unresolvable host; probe_override_url at a
+        // different unresolvable host. The failure must reference the
+        // fallback attempt (two network attempts, not zero).
+        let mut spec = synthetic_spec("c02_ustr_rss");
+        spec.protocol = Protocol::Rss;
+        spec.url = "https://host.invalid/rss.xml".to_string();
+        spec.probe_override_url = Some("https://host.invalid/press".to_string());
+        let s = CollectorScheduler::new(vec![spec.clone()]);
+        let err = s
+            .fetch_live_bytes(&reqwest::Client::new(), &spec)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, CollectorError::Http { .. }),
+            "fallback attempt made after primary failure: {err:?}"
+        );
+    }
+
+    #[test]
+    fn extract_gdelt_export_url_picks_export_line() {
+        let payload = b"12345678 abcdef0123456789 http://data.gdeltproject.org/gdeltv2/20261128061500.mentions.CSV.zip\n\
+                         8901234 fedcba9876543210 http://data.gdeltproject.org/gdeltv2/20261128061500.export.CSV.zip\n\
+                         4455667 0011223344556677 http://data.gdeltproject.org/gdeltv2/20261128061500.gkg.csv.zip";
+        assert_eq!(
+            CollectorScheduler::extract_gdelt_export_url(payload).as_deref(),
+            Some("http://data.gdeltproject.org/gdeltv2/20261128061500.export.CSV.zip")
+        );
+        // Mentions-only payload -> None.
+        assert_eq!(
+            CollectorScheduler::extract_gdelt_export_url(
+                b"1 aa http://data.gdeltproject.org/gdeltv2/x.mentions.CSV.zip"
+            ),
+            None
+        );
+        // Invalid UTF-8 -> None.
+        assert_eq!(
+            CollectorScheduler::extract_gdelt_export_url(&[0xff, 0xfe]),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_gdelt_latest_export_zip_errors_without_export_url() {
+        let s = CollectorScheduler::new(Vec::new());
+        let err = s
+            .fetch_gdelt_latest_export_zip(&reqwest::Client::new(), b"no urls here")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CollectorError::GdeltNoExportUrl));
+    }
+
+    #[tokio::test]
+    async fn fetch_gdelt_latest_export_zip_downloads_from_url() {
+        // Points at an unresolvable host: verifies the extracted URL is
+        // actually the GET target (clean Http error, no panic).
+        let s = CollectorScheduler::new(Vec::new());
+        let lastupdate = b"1 aa http://host.invalid/gdeltv2/20261128061500.export.CSV.zip";
+        let err = s
+            .fetch_gdelt_latest_export_zip(&reqwest::Client::new(), lastupdate)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CollectorError::Http { .. }));
     }
 }

@@ -242,6 +242,7 @@ fn default_negation_markers() -> Vec<String> {
         "아니",
         "아니라",
         "검토하지 않",
+        "검토한 바 없",
         "계획이 없",
         "계획 없",
         "예정이 없",
@@ -250,6 +251,16 @@ fn default_negation_markers() -> Vec<String> {
         "결정된 바 없",
         "일절",
         "부정",
+        // Wave 4: broader false-negative protection. These catch the common
+        // wire-service phrasings that turn a bad headline into a denial
+        // (e.g. "감사의견 적정… 무혐의" style myth-busting wires).
+        "사실이 아니",
+        "감사의견 적정",
+        "조회공시 요구에",
+        "denies rumor",
+        "false report",
+        "no plans to",
+        "dismisses report",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -341,5 +352,48 @@ mod tests {
         assert!(!r.has_mine_keyword());
         assert!(r.has_negation);
         assert!(!r.blocked);
+    }
+
+    #[test]
+    fn lexicon_blocks_false_bad_news_phrasings() {
+        let f = LexiconFilter::default();
+        // "감사의견 적정" headlines are the *result* of an audit, often
+        // mis-read as an audit failure mine; with a mine keyword co-occurring
+        // the wire is a denial/reassurance, not the mine itself.
+        let r = f.evaluate("OO전자, 감사의견 적정 … 유상증자설 사실이 아니");
+        assert!(r.has_mine_keyword());
+        assert!(r.has_negation);
+        assert!(r.blocked);
+        // 조회공시 요구 -> the exchange asked for clarification; wires often
+        // pair it with a denial.
+        assert!(
+            f.evaluate("OO바이오 조회공시 요구에 … 유상증자 무관")
+                .blocked
+        );
+        // English denial wires: a mine keyword (CB/BW/EB) co-occurring with
+        // the denial marker is a denial of the mine, not the mine itself.
+        assert!(
+            f.evaluate("Company X denies rumor of CB share sale")
+                .blocked
+        );
+        assert!(f.evaluate("Company X: false report on CB issuance").blocked);
+        assert!(
+            f.evaluate("Company X has no plans to issue new CB shares")
+                .blocked
+        );
+        assert!(
+            f.evaluate("Company X dismisses report of CB delisting")
+                .blocked
+        );
+        // Real mines without any denial phrasing still pass.
+        assert!(!f.evaluate("OO전자, 1,000억 유상증자 결정").blocked);
+        assert!(
+            !f.evaluate("Company X to issue $1B convertible bonds")
+                .blocked
+        );
+        // "감사의견 적정" is a reassurance wire: the audit found no problem,
+        // so with a mine keyword co-occurring the headline is a false-alarm
+        // bad-news candidate and is blocked from lighting the risk cell.
+        assert!(f.evaluate("OO전자, 감사의견 적정 판정").blocked);
     }
 }

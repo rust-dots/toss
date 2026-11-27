@@ -19,6 +19,7 @@ pub use health::{
 };
 pub use rate_limit::{RateLimitDecision, RateLimiter, TokenBucket, TokenBucketConfig};
 pub use runtime::{
-    load_dotenv_if_present, CollectorScheduler, DueRoute, RouteActivation, BROWSER_UA, SEC_UA,
+    load_dotenv_if_present, CollectorError, CollectorScheduler, DueRoute, RouteActivation,
+    BROWSER_UA, GDELT_DOWNLOAD_TIMEOUT, GDELT_ZIP_MAX_BYTES, SEC_UA,
 };
 pub use spec::{ConnectorSpec, Extractors, Protocol, SpecError, SpecLoader};

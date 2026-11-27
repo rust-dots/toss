@@ -12,6 +12,7 @@
 //! `1s -> 2s -> 4s` backoff ladder, and re-issues the token once on
 //! `401 token-revoked`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -684,6 +685,43 @@ impl TossReadOnlyRestClient {
         .await
     }
 
+    /// Read-only multi-ticker quote snapshot: returns `{ticker -> last
+    /// price}` for the requested tickers.
+    ///
+    /// * Empty slices return an empty map **without** any network call.
+    /// * Every chunk request flows through [`assert_read_only_path`] on the
+    ///   public market-data quote path `/api/v1/market-data/quotes` and the
+    ///   70% soft [`RateGroup::MarketData`] limiter, exactly like every
+    ///   other read.
+    /// * Tickers the server omits are simply absent from the returned map;
+    ///   unparseable prices map to `0.0`.
+    pub async fn fetch_multi_quotes_readonly(
+        &self,
+        tickers: &[String],
+    ) -> Result<HashMap<String, f64>, TossError> {
+        if tickers.is_empty() {
+            return Ok(HashMap::new());
+        }
+        const CHUNK: usize = 50;
+        let mut out = HashMap::new();
+        for chunk in tickers.chunks(CHUNK) {
+            let q = chunk.join(",");
+            let quotes: Vec<TossPrice> = self
+                .get_json(
+                    RateGroup::MarketData,
+                    "/api/v1/market-data/quotes",
+                    &[("symbols", q)],
+                    false,
+                )
+                .await?;
+            for quote in quotes {
+                let price = quote.last_price.trim().parse::<f64>().unwrap_or(0.0);
+                out.insert(quote.symbol, price);
+            }
+        }
+        Ok(out)
+    }
+
     /// `GET /api/v1/orderbook?symbol=...`
     pub async fn get_orderbook(&self, symbol: &str) -> Result<TossOrderbook, TossError> {
         self.get_json(
@@ -972,6 +1010,7 @@ mod tests {
             "/api/v1/sectors",
             "/api/v1/sectors/rankings",
             "/api/v1/market-indicators/prices",
+            "/api/v1/market-data/quotes",
             "/api/v1/accounts",
             "/api/v1/holdings",
         ] {
