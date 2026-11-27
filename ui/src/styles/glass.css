@@ -1,0 +1,631 @@
+/*
+ * 아부지 조종석 — Frosted Glassmorphism 테마.
+ * ── 성능 불변식 (설계서 §5.6-5) ────────────────────────────────────────────
+ * backdrop-filter: blur()는 .window-frame(10개) + .center-hub(1개) = 11개 프레임에만.
+ * .heatmap-cell(100개)과 그 내부 요소에는 절대 사용하지 않는다. (Vitest가 검사)
+ * 흐름선 오버레이는 단일 <canvas> (FlowCanvas.tsx).
+ */
+
+:root {
+  --bg-deep: #070b14;
+  --bg-deep-2: #0a0f1d;
+  --glass-bg: rgba(16, 24, 42, 0.55);
+  --glass-bg-strong: rgba(20, 30, 52, 0.72);
+  --glass-border: rgba(120, 160, 255, 0.14);
+  --glass-border-strong: rgba(140, 180, 255, 0.3);
+  --text-dim: #7d8db0;
+  --text-mid: #a9b7d6;
+  --text-bright: #e8eeff;
+  --accent-blue: #4d9fff;
+  --accent-gold: #f5c451;
+  --emerald: #2fd48a;
+  --crimson: #ff5470;
+  --amber: #ffb454;
+  --mine-red: #ff3355;
+  --radius-window: 16px;
+  --radius-cell: 6px;
+  --font-ko: "Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background:
+    radial-gradient(1200px 800px at 20% 10%, rgba(52, 86, 160, 0.25), transparent 60%),
+    radial-gradient(1000px 700px at 80% 90%, rgba(88, 50, 140, 0.18), transparent 0%),
+    var(--bg-deep);
+  background-color: var(--bg-deep);
+  color: var(--text-bright);
+  font-family: var(--font-ko);
+  overflow: hidden;
+}
+
+#root {
+  width: 100vw;
+  height: 100vh;
+}
+
+/* ── 방사형 그리드 ─────────────────────────────────────────────── */
+.radial-root {
+  width: 100%;
+  height: 100vh;
+  display: grid;
+  grid-template-columns: 19% 1fr 19%;
+  grid-template-rows: 26% 1fr 1fr 24%;
+  grid-template-areas:
+    "C01  C02  C03"
+    "C10  hub  C04"
+    "C09  hub  C05"
+    "C08  C07  C06";
+  gap: 10px;
+  padding: 12px;
+  padding-top: 46px; /* 상단 상태바 공간 */
+}
+
+/* 좌우 창 세로 분할용 내부 그리드 (참조용 — 실제 배치는 .radial-root areas가 담당) */
+.radial-side {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+}
+.radial-side.left {
+  grid-template-rows: 1.4fr 1fr; /* C09 아래, C10 위 */
+}
+.radial-side.right {
+  grid-template-rows: 1fr 1.4fr;
+}
+
+/* ── 글라스 프레임 (blur 허용 유일 대상) ────────────────────────── */
+.window-frame {
+  position: relative;
+  border-radius: var(--radius-window);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  padding: 8px 10px;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.window-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-mid);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.window-title .win-id {
+  color: var(--accent-blue);
+  font-weight: 800;
+}
+
+/* ── 히트맵 셀 (blur 금지) ─────────────────────────────────────── */
+.cell-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 4px;
+  flex: 1;
+  min-height: 0;
+}
+
+.heatmap-cell {
+  position: relative;
+  border-radius: var(--radius-cell);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(22, 32, 55, 0.6); /* 불투명 — blur 불필요 */
+  color: var(--text-dim);
+  font-size: 9.5px;
+  line-height: 1.25;
+  padding: 3px 4px;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    filter 120ms ease,
+    opacity 120ms ease;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.heatmap-cell:hover {
+  border-color: var(--glass-border-strong);
+  filter: brightness(1.25);
+  z-index: 2;
+}
+
+.heatmap-cell:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 1px;
+}
+
+.heatmap-cell .cell-name {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.heatmap-cell .cell-meta {
+  display: block;
+  font-size: 8.5px;
+  opacity: 0.75;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.heatmap-cell .cell-badge {
+  position: absolute;
+  top: 2px;
+  border-radius: 3px;
+  font-size: 7.5px;
+  font-weight: 800;
+  padding: 0 3px;
+  line-height: 12px;
+}
+
+.cell-badge.mine {
+  right: 2px;
+  background: rgba(255, 51, 85, 0.2);
+  border: 1px solid var(--mine-red);
+  color: #ffd2dc;
+}
+
+.cell-badge.pin {
+  left: 2px;
+  background: rgba(245, 196, 81, 0.18);
+  border: 1px solid var(--accent-gold);
+  color: var(--accent-gold);
+}
+
+.cell-badge.mute {
+  left: 2px;
+  background: rgba(10, 14, 24, 0.85);
+  border: 1px solid rgba(120, 140, 170, 0.4);
+  color: var(--text-dim);
+}
+
+/* 위험 셀 — 포커스 보유종목의 risk_cells 붉은 점선 경계 */
+.heatmap-cell.risk-cell {
+  border: 1.5px dashed var(--mine-red);
+  box-shadow: 0 0 8px rgba(255, 51, 85, 0.25);
+}
+
+/* 핀 금색 테두리 */
+.heatmap-cell.pin-2 {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 10px rgba(245, 196, 81, 0.35);
+}
+
+/* 뮤트 — 어둡게 */
+.heatmap-cell.muted {
+  opacity: 0.35;
+  filter: grayscale(0.7);
+}
+
+/* TRACE FLOW: 원인 셀 점등 / 나머지 디밍 */
+.heatmap-cell.trace-lit {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 12px rgba(77, 159, 255, 0.5);
+  filter: brightness(1.35);
+}
+.heatmap-cell.trace-dim {
+  opacity: 0.28;
+  filter: saturate(0.4);
+}
+
+/* ── 중앙 허브 (blur 허용 11개 중 1개) ─────────────────────────── */
+.center-hub {
+  grid-area: hub;
+  position: relative;
+  border-radius: var(--radius-window);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border-strong);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  box-shadow:
+    0 12px 48px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.hub-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px 0;
+}
+.hub-tab {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid transparent;
+  border-radius: 8px 8px 0 0;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 6px 4px;
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease;
+}
+.hub-tab:hover {
+  color: var(--text-bright);
+}
+.hub-tab.active {
+  color: var(--text-bright);
+  background: rgba(77, 159, 255, 0.14);
+  border-color: var(--glass-border-strong);
+}
+
+.hub-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  font-size: 11px;
+}
+
+/* ── 상단 상태바 ──────────────────────────────────────────────── */
+.top-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  font-size: 10.5px;
+  color: var(--text-mid);
+  background: rgba(7, 11, 20, 0.82);
+  border-bottom: 1px solid var(--glass-border);
+  z-index: 10;
+}
+
+/* ── 상태바 위젯 ─────────────────────────────────────────────── */
+.tb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.tb-badge {
+  border-radius: 10px;
+  border: 1px solid var(--glass-border-strong);
+  padding: 1px 8px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.tb-badge.live {
+  color: #ffd2dc;
+  background: rgba(255, 84, 112, 0.18);
+  border-color: var(--crimson);
+}
+.tb-badge.shadow {
+  color: #bfe3ff;
+  background: rgba(77, 159, 255, 0.14);
+  border-color: var(--accent-blue);
+}
+.tb-badge.offline {
+  color: var(--amber);
+  background: rgba(255, 180, 84, 0.12);
+  border-color: var(--amber);
+}
+
+.dart-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--emerald);
+  box-shadow: 0 0 6px var(--emerald);
+}
+.dart-dot.stale {
+  background: var(--mine-red);
+  box-shadow: 0 0 6px var(--mine-red);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.tb-select {
+  background: rgba(16, 24, 42, 0.9);
+  color: var(--text-mid);
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  font-size: 10px;
+  font-family: inherit;
+  padding: 2px 6px;
+}
+
+.tb-btn {
+  background: rgba(77, 159, 255, 0.15);
+  border: 1px solid var(--accent-blue);
+  color: #cfe4ff;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: inherit;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+.tb-btn:hover { background: rgba(77, 159, 255, 0.28); }
+.tb-btn:disabled { opacity: 0.5; cursor: default; }
+.tb-btn.running {
+  border-color: var(--accent-gold);
+  color: var(--accent-gold);
+  background: rgba(245, 196, 81, 0.12);
+}
+
+/* ── 흐름선 캔버스 오버레이 ───────────────────────────────────── */
+.flow-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* ── 픽 카드 ─────────────────────────────────────────────────── */
+.pick-card {
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: rgba(16, 26, 48, 0.55);
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.pick-card.trace-mode {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 14px rgba(77, 159, 255, 0.18);
+}
+.pick-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.pick-rank {
+  font-weight: 900;
+  color: var(--accent-gold);
+  font-size: 12px;
+}
+.pick-name {
+  font-weight: 800;
+  color: var(--text-bright);
+  font-size: 12.5px;
+}
+.pick-ticker {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+.jev-badge {
+  margin-left: auto;
+  border-radius: 8px;
+  font-size: 9px;
+  font-weight: 900;
+  padding: 1px 8px;
+  letter-spacing: 0.06em;
+}
+.jev-BUY { background: rgba(47, 212, 138, 0.16); color: var(--emerald); border: 1px solid var(--emerald); }
+.jev-ROTATE { background: rgba(77, 159, 255, 0.16); color: var(--accent-blue); border: 1px solid var(--accent-blue); }
+.jev-HOLD, .jev-NEUTRAL { background: rgba(160, 175, 205, 0.12); color: var(--text-mid); border: 1px solid var(--text-dim); }
+.jev-RISK_OFF { background: rgba(255, 51, 85, 0.16); color: var(--mine-red); border: 1px solid var(--mine-red); }
+
+.guide-label {
+  margin-top: 4px;
+  font-size: 9px;
+  color: var(--amber);
+  border-top: 1px dashed rgba(255, 180, 84, 0.3);
+  padding-top: 4px;
+}
+.guide-prices {
+  display: flex;
+  gap: 10px;
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--text-mid);
+  font-variant-numeric: tabular-nums;
+}
+.guide-prices b { color: var(--text-bright); }
+
+.trace-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(77, 159, 255, 0.1);
+  border: 1px solid var(--glass-border-strong);
+  color: var(--text-mid);
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: inherit;
+  padding: 3px 10px;
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+.trace-toggle.on {
+  color: #cfe4ff;
+  border-color: var(--accent-blue);
+  background: rgba(77, 159, 255, 0.2);
+}
+
+/* ── 회전 경보 배너 ──────────────────────────────────────────── */
+.rotate-banner {
+  border: 1px solid var(--crimson);
+  background: rgba(255, 84, 112, 0.12);
+  color: #ffd2dc;
+  border-radius: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+/* ── 감시 폼 ─────────────────────────────────────────────────── */
+.watch-form {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.watch-form input {
+  background: rgba(10, 16, 30, 0.85);
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  color: var(--text-bright);
+  font-family: inherit;
+  font-size: 10.5px;
+  padding: 4px 8px;
+  width: 110px;
+}
+.watch-form input:focus { outline: 1px solid var(--accent-blue); }
+.watch-list {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.watch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  background: rgba(16, 24, 42, 0.5);
+}
+.watch-row .focus-star { color: var(--accent-gold); }
+.watch-row .alert-tag {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 800;
+  border-radius: 6px;
+  padding: 0 6px;
+}
+.alert-WATCH { color: var(--amber); border: 1px solid var(--amber); }
+.alert-ALERT, .alert-ROTATE { color: #ffd2dc; border: 1px solid var(--mine-red); background: rgba(255, 51, 85, 0.12); }
+.icon-btn {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 2px;
+}
+.icon-btn:hover { color: var(--mine-red); }
+
+/* ── 채점·헬스 탭 ────────────────────────────────────────────── */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.kpi-card {
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: rgba(16, 26, 48, 0.55);
+  padding: 8px 10px;
+}
+.kpi-value {
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
+.kpi-label { font-size: 9.5px; color: var(--text-dim); margin-top: 2px; }
+.kpi-value.good { color: var(--emerald); }
+.kpi-value.bad { color: var(--mine-red); }
+
+.score-table, .health-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.score-table th, .health-table th {
+  color: var(--text-dim);
+  font-weight: 700;
+  text-align: left;
+  border-bottom: 1px solid var(--glass-border-strong);
+  padding: 3px 6px;
+  position: sticky;
+  top: 0;
+  background: rgba(10, 15, 28, 0.95);
+}
+.score-table td, .health-table td {
+  padding: 3px 6px;
+  border-bottom: 1px solid rgba(120, 160, 255, 0.06);
+  color: var(--text-mid);
+  white-space: nowrap;
+}
+.circuit-CLOSED { color: var(--emerald); font-weight: 700; }
+.circuit-HALF_OPEN { color: var(--amber); font-weight: 700; }
+.circuit-OPEN { color: var(--mine-red); font-weight: 700; }
+.env-missing { color: var(--amber); }
+
+.filter-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.filter-row select, .filter-row input {
+  background: rgba(10, 16, 30, 0.85);
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  color: var(--text-bright);
+  font-family: inherit;
+  font-size: 10px;
+  padding: 3px 6px;
+}
+
+.section-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--text-mid);
+  margin: 10px 0 6px;
+  letter-spacing: 0.04em;
+}
+
+.empty-hint {
+  color: var(--text-dim);
+  font-size: 10.5px;
+  padding: 12px 4px;
+  text-align: center;
+}
