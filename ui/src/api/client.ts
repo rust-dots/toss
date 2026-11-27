@@ -14,14 +14,23 @@ import type {
   MarketPhase,
 } from "../data/cells";
 import type {
+  CellDeltaItem,
   CellView,
   ConnectorHealthResponse,
   ConnectorsSummary,
+  EvidenceHeadline,
   FocusHoldingResponse,
+  HoldingPlaybook,
+  HourlyCheckResponse,
+  HourlySituationResponse,
+  HourlySituationSnapshot,
+  MarketRegime,
   PicksResponse,
   PinResponse,
+  PlaybookAction,
   RemoveHoldingResponse,
   ScorecardResponse,
+  SectorShift,
   ShadowCycleResponse,
   SnapshotResponse,
   TickMessage,
@@ -190,13 +199,19 @@ export class ApiClient {
   }
 
   async upsertWatchlistHolding(
-    holding: Pick<WatchlistHoldingView, "ticker" | "name_ko"> & { kind?: string },
+    holding: Pick<WatchlistHoldingView, "ticker" | "name_ko"> & {
+      kind?: string;
+      avg_price?: number;
+      quantity?: number;
+    },
   ): Promise<UpsertHoldingResponse> {
     if (this.isTauri()) {
       const raw = await this.invoke<unknown>("upsert_watchlist_holding", {
         ticker: holding.ticker,
         name_ko: holding.name_ko,
         kind: holding.kind ?? "HOLDING",
+        avg_price: holding.avg_price,
+        quantity: holding.quantity,
       });
       return normalizeUpsertHolding(raw, holding.name_ko);
     }
@@ -207,6 +222,8 @@ export class ApiClient {
         ticker: holding.ticker,
         name_ko: holding.name_ko,
         kind: holding.kind ?? "HOLDING",
+        avg_price: holding.avg_price,
+        quantity: holding.quantity,
       }),
     });
     return normalizeUpsertHolding(raw, holding.name_ko);
@@ -236,6 +253,45 @@ export class ApiClient {
       body: JSON.stringify(scenario ? { scenario } : {}),
     });
     return normalizeShadowCycle(raw);
+  }
+
+  // ---- Wave 4: 종합상황실 (정세 1H · 플레이북 · 셀 근거) ----
+
+  /** GET /api/situation/hourly | get_hourly_situation */
+  async getHourlySituation(): Promise<HourlySituationResponse> {
+    const raw = await this.both<unknown>("get_hourly_situation", "/api/situation/hourly");
+    return normalizeHourlySituation(raw);
+  }
+
+  /** POST /api/situation/check | trigger_hourly_check */
+  async triggerHourlyCheck(): Promise<HourlyCheckResponse> {
+    const raw = await this.both<unknown>("trigger_hourly_check", "/api/situation/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const r = isRecord(raw) ? raw : {};
+    return {
+      ok: r.ok !== false,
+      situation: isRecord(r.situation)
+        ? normalizeSituationSnapshot(r.situation)
+        : null,
+    };
+  }
+
+  /** GET /api/holdings/playbooks | get_holding_playbooks */
+  async getHoldingPlaybooks(): Promise<HoldingPlaybook[]> {
+    const raw = await this.both<unknown>("get_holding_playbooks", "/api/holdings/playbooks");
+    return normalizePlaybooks(raw);
+  }
+
+  /** GET /api/cells/:cellId/evidence | get_cell_evidence */
+  async getCellEvidence(cellId: string): Promise<EvidenceHeadline[]> {
+    const raw = await this.both<unknown>(
+      "get_cell_evidence",
+      `/api/cells/${encodeURIComponent(cellId)}/evidence`,
+    );
+    return normalizeEvidenceList(raw);
   }
 
   // ---- 실시간 틱 ----
@@ -471,6 +527,19 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
   const picks = (Array.isArray(raw.picks) ? raw.picks : []).map(normalizePick);
   const holdings = normalizeHoldings(raw.holdings);
   const summary = raw.connectors_summary;
+  // Wave 4 optional payload: 서버가 실어 보내면 그대로 전달, 아니면 생략.
+  const qualitySummary = isRecord(raw.quality_summary)
+    ? {
+        total: num(raw.quality_summary.total) ?? 0,
+        grade_a: num(raw.quality_summary.grade_a) ?? 0,
+        grade_b: num(raw.quality_summary.grade_b) ?? 0,
+        avg_score: num(raw.quality_summary.avg_score) ?? 0,
+      }
+    : undefined;
+  const playbooks = Array.isArray(raw.playbooks) && raw.playbooks.length > 0
+    ? raw.playbooks.map(normalizePlaybook)
+    : undefined;
+  const liveItems = num(raw.live_items_ingested);
   return {
     ok: raw.ok !== false,
     ts_ms: num(raw.ts_ms) ?? Date.now(),
@@ -487,6 +556,9 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
       degraded: num(isRecord(summary) ? summary.degraded : null) ?? 0,
       waiting_key: num(isRecord(summary) ? summary.waiting_key : null) ?? 0,
     },
+    ...(liveItems != null ? { live_items_ingested: liveItems } : {}),
+    ...(qualitySummary ? { quality_summary: qualitySummary } : {}),
+    ...(playbooks ? { playbooks } : {}),
   };
 }
 
@@ -718,6 +790,169 @@ function normalizeShadowCycle(raw: unknown): ShadowCycleResponse {
     dirty_count: num(r.dirty_count) ?? 0,
     picks_count: num(r.picks_count) ?? 0,
   };
+}
+
+// ---- Wave 4 정규화 어댑터 ----
+
+const REGIMES: readonly MarketRegime[] = ["RISK_ON", "NEUTRAL", "CAUTION", "RISK_OFF"];
+
+function regimeOf(v: unknown, fallback: MarketRegime): MarketRegime {
+  const s = str(v)?.toUpperCase();
+  return (s && (REGIMES as readonly string[]).includes(s) ? s : fallback) as MarketRegime;
+}
+
+function normalizeCellDelta(v: unknown): CellDeltaItem {
+  const r = isRecord(v) ? v : {};
+  return {
+    cell_id: str(r.cell_id) ?? "",
+    title_ko: str(r.title_ko) ?? str(r.title) ?? "",
+    prev_score: num(r.prev_score) ?? num(r.prev_attention) ?? 0,
+    curr_score: num(r.curr_score) ?? num(r.curr_attention) ?? 0,
+    prev_polarity: num(r.prev_polarity) ?? 0,
+    curr_polarity: num(r.curr_polarity) ?? 0,
+    reason_ko: str(r.reason_ko) ?? str(r.reason) ?? "",
+  };
+}
+
+function normalizeSectorShift(v: unknown): SectorShift {
+  const r = isRecord(v) ? v : {};
+  const bias = str(r.bias)?.toUpperCase();
+  return {
+    category: str(r.category) ?? "",
+    avg_score: num(r.avg_score) ?? 0,
+    delta_score: num(r.delta_score) ?? 0,
+    bias: bias === "UP" || bias === "DOWN" ? bias : "FLAT",
+  };
+}
+
+/** 서버 근거 행 → UI EvidenceHeadline. */
+export function normalizeEvidence(v: unknown): EvidenceHeadline {
+  const r = isRecord(v) ? v : {};
+  return {
+    site_id: str(r.site_id) ?? "",
+    title: str(r.title) ?? str(r.headline) ?? "",
+    url: str(r.url) ?? str(r.link) ?? "",
+    published_at: str(r.published_at) ?? str(r.published) ?? null,
+    route_tier: str(r.route_tier) ?? str(r.tier) ?? "",
+    quality_score: num(r.quality_score) ?? num(r.quality) ?? 0,
+    polarity: num(r.polarity) ?? 0,
+  };
+}
+
+/** evidence 배열 응답 → EvidenceHeadline[]. */
+function normalizeEvidenceList(raw: unknown): EvidenceHeadline[] {
+  const list = isRecord(raw) && Array.isArray(raw.evidence)
+    ? raw.evidence
+    : Array.isArray(raw)
+      ? raw
+      : [];
+  return list.map(normalizeEvidence);
+}
+
+/** 1H 정세 스냅샷 정규화. */
+export function normalizeSituationSnapshot(raw: unknown): HourlySituationSnapshot {
+  const r = isRecord(raw) ? raw : {};
+  return {
+    checked_at: str(r.checked_at) ?? "",
+    kst_hour_bucket: str(r.kst_hour_bucket) ?? "",
+    regime: regimeOf(r.regime, "NEUTRAL"),
+    prev_regime: r.prev_regime == null ? null : regimeOf(r.prev_regime, "NEUTRAL"),
+    regime_changed: bool(r.regime_changed) ?? false,
+    lit_cells_count: num(r.lit_cells_count) ?? 0,
+    avg_quality_score: num(r.avg_quality_score) ?? 0,
+    newly_lit: (Array.isArray(r.newly_lit) ? r.newly_lit : []).map(normalizeCellDelta),
+    cooled_cells: (Array.isArray(r.cooled_cells) ? r.cooled_cells : []).map(normalizeCellDelta),
+    polarity_flipped: (Array.isArray(r.polarity_flipped) ? r.polarity_flipped : []).map(
+      normalizeCellDelta,
+    ),
+    sector_shifts: (Array.isArray(r.sector_shifts) ? r.sector_shifts : []).map(normalizeSectorShift),
+    holding_alerts_ko: strArray(r.holding_alerts_ko) ?? [],
+    top_evidence: normalizeEvidenceList(r.top_evidence),
+    summary_ko: str(r.summary_ko) ?? str(r.summary) ?? "",
+  };
+}
+
+/** GET /api/situation/hourly | get_hourly_situation 응답 정규화. */
+export function normalizeHourlySituation(raw: unknown): HourlySituationResponse {
+  if (!isRecord(raw)) return { ok: false, latest: null, history: [] };
+  const latest = isRecord(raw.latest) ? normalizeSituationSnapshot(raw.latest) : null;
+  const history = (Array.isArray(raw.history) ? raw.history : [])
+    .filter(isRecord)
+    .map((h) => ({
+      checked_at: str(h.checked_at) ?? "",
+      kst_hour_bucket: str(h.kst_hour_bucket) ?? "",
+      regime: regimeOf(h.regime, "NEUTRAL"),
+      regime_changed: bool(h.regime_changed) ?? false,
+      summary_ko: str(h.summary_ko) ?? "",
+      lit_cells_count: num(h.lit_cells_count) ?? undefined,
+      avg_quality_score: num(h.avg_quality_score) ?? undefined,
+    }));
+  return { ok: raw.ok !== false, latest, history };
+}
+
+const PLAYBOOK_ACTIONS: readonly PlaybookAction[] = [
+  "HOLD_TREND",
+  "TAKE_PROFIT_PART",
+  "RISK_CAUTION",
+  "STOP_LOSS_WARN",
+  "REPLACE_REVIEW",
+];
+
+/** 서버 플레이북 행 → UI HoldingPlaybook. */
+export function normalizePlaybook(raw: unknown): HoldingPlaybook {
+  const r = isRecord(raw) ? raw : {};
+  const action = str(r.action) ?? "HOLD_TREND";
+  const urgency = str(r.urgency) ?? "LOW";
+  const rc = isRecord(r.replace_candidate) ? r.replace_candidate : null;
+  return {
+    holding_id:
+      str(r.holding_id) ??
+      str(r.id) ??
+      (typeof r.holding_id === "number"
+        ? String(r.holding_id)
+        : typeof r.id === "number"
+          ? String(r.id)
+          : ""),
+    ticker: str(r.ticker) ?? "",
+    name_ko: str(r.name_ko) ?? "",
+    kind: str(r.kind) ?? "HOLDING",
+    avg_entry_price: num(r.avg_entry_price) ?? num(r.avg_price),
+    current_price_ref: num(r.current_price_ref) ?? num(r.current_price),
+    quantity: num(r.quantity),
+    pnl_pct: num(r.pnl_pct),
+    action: (PLAYBOOK_ACTIONS as readonly string[]).includes(action)
+      ? (action as PlaybookAction)
+      : action,
+    urgency,
+    alert_level: str(r.alert_level) ?? "NONE",
+    risk_cells_alerting: strArray(r.risk_cells_alerting) ?? [],
+    bullish_cells_lit: strArray(r.bullish_cells_lit) ?? [],
+    hourly_situation_impact_ko: str(r.hourly_situation_impact_ko) ?? "",
+    invalidation_triggers_ko: strArray(r.invalidation_triggers_ko) ?? [],
+    action_steps_ko: strArray(r.action_steps_ko) ?? [],
+    evidence_headlines: normalizeEvidenceList(r.evidence_headlines),
+    replace_candidate: rc
+      ? {
+          ticker: str(rc.ticker) ?? "",
+          name_ko: str(rc.name_ko) ?? "",
+          reason_ko: str(rc.reason_ko) ?? "",
+        }
+      : null,
+    read_only_notice_ko: str(r.read_only_notice_ko) ?? "",
+    stop_loss_ref: num(r.stop_loss_ref),
+    take_profit_1_ref: num(r.take_profit_1_ref),
+    take_profit_2_ref: num(r.take_profit_2_ref),
+  };
+}
+
+/** GET /api/holdings/playbooks | get_holding_playbooks 응답 정규화. */
+function normalizePlaybooks(raw: unknown): HoldingPlaybook[] {
+  const list = isRecord(raw) && Array.isArray(raw.playbooks)
+    ? raw.playbooks
+    : Array.isArray(raw)
+      ? raw
+      : [];
+  return list.map(normalizePlaybook);
 }
 
 export function normalizeTick(raw: unknown): TickMessage | null {

@@ -8,6 +8,11 @@ import { CELL_CATALOG } from "../data/cells";
 import type {
   CellView,
   ConnectorHealthResponse,
+  EvidenceHeadline,
+  HoldingPlaybook,
+  HourlySituationResponse,
+  HourlySituationSnapshot,
+  MarketRegime,
   PicksResponse,
   ScorecardResponse,
   SnapshotResponse,
@@ -18,6 +23,17 @@ import type {
 
 /** 시나리오별 활성 셀 프로파일. */
 const SCENARIO_ACTIVE: Record<ShadowScenario, Record<string, { u: number; k: number; v5m: number; polarity: number }>> = {
+  hourly_regime_shift: {
+    "C03-02": { u: 3, k: 2, v5m: 2, polarity: 0.55 },
+    "C10-06": { u: 3, k: 2, v5m: 2, polarity: 0.5 },
+    "C01-08": { u: 2, k: 1, v5m: 1, polarity: -0.35 },
+  },
+  macro_shock: {
+    "C01-08": { u: 4, k: 3, v5m: 3, polarity: -0.75 },
+    "C01-03": { u: 3, k: 2, v5m: 2, polarity: -0.6 },
+    "C02-08": { u: 2, k: 1, v5m: 1, polarity: -0.5 },
+    "C04-09": { u: 2, k: 1, v5m: 1, polarity: 0.5 },
+  },
   normal: {
     "C03-02": { u: 3, k: 2, v5m: 2, polarity: 0.6 },
     "C09-02": { u: 2, k: 2, v5m: 1, polarity: 0.5 },
@@ -284,3 +300,208 @@ export const demoConnectorsFallback = demoConnectors;
 export const demoScorecardFallback = demoScorecard;
 export const demoWatchlistFallback = demoWatchlist;
 export const demoPicksFallback = demoPicks;
+
+// ── Wave 4 데모 폴백 (종합상황실) ──────────────────────────────────────
+
+/** 데모 셀 원천 근거 헤드라인. */
+export function demoCellEvidence(cellId: string): EvidenceHeadline[] {
+  const entry = CELL_CATALOG.find((c) => c.cellId === cellId);
+  const label = entry?.titleKo ?? cellId;
+  const bull = (entry?.polarityHint ?? 0) >= 0;
+  return [
+    {
+      site_id: "dart_fss",
+      title: `[공시] ${label} 관련 주요사항 보고서 1건 접수`,
+      url: `https://dart.fss.or.kr/dsab007/main.do?cell=${cellId}`,
+      published_at: "2026-11-27T09:12:00+09:00",
+      route_tier: "T0_OFFICIAL_REST",
+      quality_score: 92,
+      polarity: bull ? 0.6 : -0.6,
+    },
+    {
+      site_id: "c09_edaily",
+      title: `[뉴스] ${label} — 시장 주목도 상승, 관련주 반등 기대`,
+      url: `https://www.edaily.co.kr/news/Read?cell=${cellId}`,
+      published_at: "2026-11-27T09:41:00+09:00",
+      route_tier: "T1_OFFICIAL_FEED",
+      quality_score: 78,
+      polarity: bull ? 0.4 : -0.4,
+    },
+    {
+      site_id: "c03_yahoo_semi",
+      title: `[Global] ${label}: overnight session signals mixed sentiment`,
+      url: `https://finance.yahoo.com/news?cell=${cellId}`,
+      published_at: "2026-11-26T21:55:00+09:00",
+      route_tier: "T2_REA_PUBLIC_XHR",
+      quality_score: 61,
+      polarity: bull ? 0.2 : -0.2,
+    },
+  ];
+}
+
+/** 데모 1H 정세 스냅샷. */
+export function demoHourlySituation(
+  scenario: ShadowScenario = "normal",
+): HourlySituationResponse {
+  const regime: MarketRegime =
+    scenario === "geopolitical_risk_off" || scenario === "macro_shock"
+      ? "CAUTION"
+      : scenario === "mine_dilution_alert"
+        ? "NEUTRAL"
+        : "RISK_ON";
+  const snapshot: HourlySituationSnapshot = {
+    checked_at: new Date().toISOString(),
+    kst_hour_bucket: kstHourBucket(),
+    regime,
+    prev_regime: regime === "RISK_ON" ? "NEUTRAL" : "RISK_ON",
+    regime_changed: true,
+    lit_cells_count: 9,
+    avg_quality_score: 74,
+    newly_lit: [
+      {
+        cell_id: "C03-02",
+        title_ko: "HBM·DRAM 가격",
+        prev_score: 0.42,
+        curr_score: 0.78,
+        prev_polarity: 0.3,
+        curr_polarity: 0.7,
+        reason_ko: "메모리 현물가 상승 뉴스 다수 유입 (U3·K2)",
+      },
+      {
+        cell_id: "C10-06",
+        title_ko: "체결강도 120%+",
+        prev_score: 0.35,
+        curr_score: 0.71,
+        prev_polarity: 0.2,
+        curr_polarity: 0.6,
+        reason_ko: "수급 셀 체결강도 임계 돌파",
+      },
+    ],
+    cooled_cells: [
+      {
+        cell_id: "C01-08",
+        title_ko: "VIX·신용스프레드",
+        prev_score: 0.55,
+        curr_score: 0.31,
+        prev_polarity: -0.5,
+        curr_polarity: -0.3,
+        reason_ko: "변동성 지표 진정 — 경계 강도 완화",
+      },
+    ],
+    polarity_flipped: [
+      {
+        cell_id: "C02-04",
+        title_ko: "미 관세·USTR 제재",
+        prev_score: 0.48,
+        curr_score: 0.52,
+        prev_polarity: -0.55,
+        curr_polarity: 0.15,
+        reason_ko: "관세 이슈 완화 보도로 극성 반전",
+      },
+    ],
+    sector_shifts: [
+      { category: "C03", avg_score: 0.64, delta_score: 0.18, bias: "UP" },
+      { category: "C02", avg_score: 0.38, delta_score: -0.12, bias: "DOWN" },
+      { category: "C08", avg_score: 0.3, delta_score: 0.02, bias: "FLAT" },
+    ],
+    holding_alerts_ko: [
+      "삼성전자(005930): C01-03 환율 셀 주의 — WATCH 유지",
+      "HD현대일렉트릭(042700): 변압기 셀 점등 유지 — 추세 정상",
+    ],
+    top_evidence: demoCellEvidence("C03-02"),
+    summary_ko:
+      "최근 1시간 반도체·수급 창에서 신규 점등이 확인됐다. 관세 창은 완화 흐름으로 극성이 반전했고, 전반 국면은 RISK_ON을 유지한다.",
+  };
+  return {
+    ok: true,
+    latest: snapshot,
+    history: [
+      { checked_at: new Date(Date.now() - 3600_000).toISOString(), kst_hour_bucket: minus1Hour(), regime: "NEUTRAL", regime_changed: false, lit_cells_count: 6, avg_quality_score: 69, summary_ko: "수급 창 중심 조용한 장중 국면." },
+      { checked_at: snapshot.checked_at, kst_hour_bucket: snapshot.kst_hour_bucket, regime, regime_changed: true, lit_cells_count: snapshot.lit_cells_count, avg_quality_score: snapshot.avg_quality_score, summary_ko: snapshot.summary_ko },
+    ],
+  };
+}
+
+function kstHourBucket(): string {
+  const kst = new Date(Date.now() + 9 * 3600 * 1000);
+  return `${String(kst.getUTCHours()).padStart(2, "0")}:00`;
+}
+function minus1Hour(): string {
+  const kst = new Date(Date.now() + 9 * 3600 * 1000 - 3600_000);
+  return `${String(kst.getUTCHours()).padStart(2, "0")}:00`;
+}
+
+/** 데모 보유종목 대응책. */
+export function demoHoldingPlaybooks(): HoldingPlaybook[] {
+  const notice = "토스 앱/WTS 매수 체결 수동 기록 · 주문 기능 없음";
+  return [
+    {
+      holding_id: "demo-1",
+      ticker: "005930",
+      name_ko: "삼성전자",
+      kind: "HOLDING",
+      avg_entry_price: 71500,
+      current_price_ref: 73400,
+      quantity: 20,
+      pnl_pct: 2.66,
+      action: "HOLD_TREND",
+      urgency: "LOW",
+      stop_loss_ref: 68200,
+      take_profit_1_ref: 78000,
+      take_profit_2_ref: 82000,
+      alert_level: "WATCH",
+      risk_cells_alerting: ["C01-03"],
+      bullish_cells_lit: ["C03-02", "C10-06"],
+      hourly_situation_impact_ko:
+        "1H 국면 RISK_ON 유지 — 반도체 창 점등 확대는 보유 리스크에 긍정적.",
+      invalidation_triggers_ko: [
+        "C01-03 원/달러 1,420원 상회 종가",
+        "C09-06 유증·CB 공시 발광",
+      ],
+      action_steps_ko: [
+        "추세 유지 — 추가 매수 판단은 토스 앱/WTS에서 직접",
+        "1차 익절가 78,000원 도달 시 절반 익절 검토",
+        "손절가 68,200원 이탈 시 전량 현금화 룰 준수",
+      ],
+      evidence_headlines: demoCellEvidence("C03-02").slice(0, 2),
+      replace_candidate: null,
+      read_only_notice_ko: notice,
+    },
+    {
+      holding_id: "demo-2",
+      ticker: "042700",
+      name_ko: "HD현대일렉트릭",
+      kind: "HOLDING",
+      avg_entry_price: 214000,
+      current_price_ref: 208500,
+      quantity: 8,
+      pnl_pct: -2.57,
+      action: "RISK_CAUTION",
+      urgency: "MEDIUM",
+      stop_loss_ref: 203000,
+      take_profit_1_ref: 236000,
+      take_profit_2_ref: 248000,
+      alert_level: "ALERT",
+      risk_cells_alerting: ["C02-04"],
+      bullish_cells_lit: ["C04-01"],
+      hourly_situation_impact_ko:
+        "관세 창 극성 반전 중 — 하루 안에 재확인 못 하면 경계 강도를 올린다.",
+      invalidation_triggers_ko: [
+        "미 관세 회의록 하드라인 보도 재등장",
+        "C04-01 변압기 셀 소등",
+      ],
+      action_steps_ko: [
+        "리스크 경계 — 신규 물량 확대 금지",
+        "손절가 203,000원 라인 하단 이탈 시 즉시 대응",
+        "다음 1H 체크에서 극성 재확인 후 판단",
+      ],
+      evidence_headlines: demoCellEvidence("C02-04").slice(0, 2),
+      replace_candidate: {
+        ticker: "000660",
+        name_ko: "SK하이닉스",
+        reason_ko: "HBM 셀 점등 강도가 더 높고 위험 셀 노출이 적음",
+      },
+      read_only_notice_ko: notice,
+    },
+  ];
+}
