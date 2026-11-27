@@ -374,6 +374,78 @@ pub struct RecommendedPick {
     pub score_history_json: String,
 }
 
+/// One row of `raw_item_signals`: the quality-scored evidence registry.
+///
+/// Every gated (non-noise) item lands here with its route tier, trust
+/// weight, 0..=100 quality score and A/B/C/REJECT grade, so any cell can be
+/// traced back to the primary sources that lit it up.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RawItemSignalRow {
+    /// Stable hash id shared with `raw_items.id`.
+    pub item_hash: String,
+    /// Connector `site_id`.
+    pub site_id: String,
+    /// Connector category, `C01`..`C10`.
+    pub category: String,
+    /// Route tier (`T0_OFFICIAL_REST`/`T0_OFFICIAL_WS`/`T1_OFFICIAL_FEED`/
+    /// `T2_REA_PUBLIC_XHR`/`T3_FALLBACK`).
+    pub route_tier: String,
+    /// Item title/headline.
+    pub title: String,
+    /// Item URL (primary source link).
+    pub url: String,
+    /// ISO-8601 UTC publish time.
+    pub published_at: String,
+    /// JSON array of cell ids this signal lights up (e.g. `["C03-02"]`).
+    pub cell_ids_json: String,
+    /// JSON array of ticker hints matched by the headline.
+    pub ticker_hints_json: String,
+    /// Polarity in [-1,1].
+    pub polarity: f64,
+    /// Source trust weight in `0..=1`.
+    pub trust_weight: f64,
+    /// Total quality score in `0..=100`.
+    pub quality_score: i64,
+    /// Grade bucket (`A`/`B`/`C`/`REJECT`).
+    pub quality_grade: String,
+    /// Independent source count (U) at ingest time.
+    pub cluster_u: i64,
+    /// ISO-8601 UTC ingest time.
+    pub ingested_at: String,
+}
+
+/// One row of `hourly_situation_snapshots`: the frozen hourly situation
+/// board, so the user can replay what the cockpit knew at hour `H`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HourlySituationSnapshotRow {
+    /// Auto-increment id.
+    pub id: i64,
+    /// ISO-8601 UTC time the snapshot was taken.
+    pub checked_at: String,
+    /// KST hour bucket (`YYYY-MM-DDTHH`, e.g. `2026-11-28T09`).
+    pub kst_hour_bucket: String,
+    /// Regime label at snapshot time (e.g. `RISK_ON`/`NEUTRAL`/`RISK_OFF`).
+    pub regime: String,
+    /// Previous snapshot's regime, `None` on the first snapshot.
+    pub prev_regime: Option<String>,
+    /// Number of lit cells at snapshot time.
+    pub lit_cells_count: i64,
+    /// Mean quality score over the lit evidence.
+    pub avg_quality_score: f64,
+    /// JSON array of cell ids that newly lit up this hour.
+    pub newly_lit_json: String,
+    /// JSON array of cell ids that cooled down this hour.
+    pub cooled_json: String,
+    /// JSON array of `{cell_id, from, to}` polarity flips this hour.
+    pub flipped_json: String,
+    /// Korean one-line situation summary.
+    pub summary_ko: String,
+    /// JSON array of top evidence digests backing the summary.
+    pub evidence_digest_json: String,
+    /// Full frozen snapshot payload (cell states, picks, gates) as JSON text.
+    pub snapshot_json: String,
+}
+
 impl Db {
     /// Opens (creating if needed) the database at `path` and initializes the
     /// schema.
@@ -532,6 +604,46 @@ impl Db {
             );
             CREATE INDEX IF NOT EXISTS idx_connector_health_circuit
                 ON connector_health (circuit_state, updated_at);
+
+            CREATE TABLE IF NOT EXISTS raw_item_signals (
+                item_hash      TEXT PRIMARY KEY,
+                site_id        TEXT NOT NULL,
+                category       TEXT NOT NULL,
+                route_tier     TEXT NOT NULL,
+                title          TEXT NOT NULL,
+                url            TEXT NOT NULL,
+                published_at   TEXT NOT NULL,
+                cell_ids_json  TEXT NOT NULL DEFAULT '[]',
+                ticker_hints_json TEXT NOT NULL DEFAULT '[]',
+                polarity       REAL NOT NULL DEFAULT 0,
+                trust_weight   REAL NOT NULL DEFAULT 1.0,
+                quality_score  INTEGER NOT NULL DEFAULT 0,
+                quality_grade  TEXT NOT NULL DEFAULT 'REJECT',
+                cluster_u      INTEGER NOT NULL DEFAULT 1,
+                ingested_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_raw_item_signals_ingested
+                ON raw_item_signals (ingested_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_raw_item_signals_category_score
+                ON raw_item_signals (category, quality_score DESC);
+
+            CREATE TABLE IF NOT EXISTS hourly_situation_snapshots (
+                id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+                checked_at          TEXT NOT NULL,
+                kst_hour_bucket     TEXT NOT NULL,
+                regime              TEXT NOT NULL DEFAULT 'NEUTRAL',
+                prev_regime         TEXT,
+                lit_cells_count     INTEGER NOT NULL DEFAULT 0,
+                avg_quality_score   REAL NOT NULL DEFAULT 0,
+                newly_lit_json      TEXT NOT NULL DEFAULT '[]',
+                cooled_json         TEXT NOT NULL DEFAULT '[]',
+                flipped_json        TEXT NOT NULL DEFAULT '[]',
+                summary_ko          TEXT NOT NULL DEFAULT '',
+                evidence_digest_json TEXT NOT NULL DEFAULT '[]',
+                snapshot_json       TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE INDEX IF NOT EXISTS idx_hourly_snapshots_checked_at
+                ON hourly_situation_snapshots (checked_at DESC);
 
             CREATE TRIGGER IF NOT EXISTS trg_cell_pins_sync
             AFTER UPDATE ON cell_pins
@@ -1230,6 +1342,237 @@ impl Db {
         )?;
         Ok(())
     }
+
+    /// Upserts one quality-scored evidence row keyed by `item_hash`.
+    pub fn upsert_raw_item_signal(&self, row: &RawItemSignalRow) -> Result<(), DbError> {
+        self.conn.execute(
+            "INSERT INTO raw_item_signals (item_hash, site_id, category, route_tier,
+                                           title, url, published_at, cell_ids_json,
+                                           ticker_hints_json, polarity, trust_weight,
+                                           quality_score, quality_grade, cluster_u,
+                                           ingested_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT(item_hash) DO UPDATE SET
+                site_id=excluded.site_id,
+                category=excluded.category,
+                route_tier=excluded.route_tier,
+                title=excluded.title,
+                url=excluded.url,
+                published_at=excluded.published_at,
+                cell_ids_json=excluded.cell_ids_json,
+                ticker_hints_json=excluded.ticker_hints_json,
+                polarity=excluded.polarity,
+                trust_weight=excluded.trust_weight,
+                quality_score=excluded.quality_score,
+                quality_grade=excluded.quality_grade,
+                cluster_u=excluded.cluster_u,
+                ingested_at=excluded.ingested_at",
+            params![
+                row.item_hash,
+                row.site_id,
+                row.category,
+                row.route_tier,
+                row.title,
+                row.url,
+                row.published_at,
+                row.cell_ids_json,
+                row.ticker_hints_json,
+                row.polarity,
+                row.trust_weight,
+                row.quality_score,
+                row.quality_grade,
+                row.cluster_u,
+                row.ingested_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Lists the highest-quality recent evidence rows that touch one cell.
+    ///
+    /// Matches `cell_ids_json LIKE '%"C03-02"%'` so the JSON array membership
+    /// is resolved by SQLite; ties break by newest ingest.
+    pub fn list_recent_evidence_for_cell(
+        &self,
+        cell_id: &str,
+        limit: usize,
+    ) -> Result<Vec<RawItemSignalRow>, DbError> {
+        let pattern = format!("%\"{cell_id}\"%");
+        let sql = format!(
+            "SELECT {} FROM raw_item_signals
+              WHERE cell_ids_json LIKE ?1
+              ORDER BY quality_score DESC, ingested_at DESC
+              LIMIT {}",
+            RAW_ITEM_SIGNAL_COLS, limit as i64
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![pattern], map_raw_item_signal)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Lists the highest-quality recent evidence rows for any of `cell_ids`.
+    ///
+    /// One SQL round trip; each cell id is matched as an exact JSON string
+    /// token so `C03-02` never matches `C03-20`.
+    pub fn list_recent_evidence_for_cells(
+        &self,
+        cell_ids: &[&str],
+        limit: usize,
+    ) -> Result<Vec<RawItemSignalRow>, DbError> {
+        if cell_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let clauses: Vec<String> = (1..=cell_ids.len())
+            .map(|i| format!("cell_ids_json LIKE ?{i}"))
+            .collect();
+        let sql = format!(
+            "SELECT {} FROM raw_item_signals
+              WHERE {}
+              ORDER BY quality_score DESC, ingested_at DESC
+              LIMIT {}",
+            RAW_ITEM_SIGNAL_COLS,
+            clauses.join(" OR "),
+            limit as i64
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let pattern_params: Vec<String> = cell_ids.iter().map(|c| format!("%\"{c}\"%")).collect();
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(pattern_params),
+            map_raw_item_signal,
+        )?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Counts all quality-scored evidence rows.
+    pub fn count_raw_item_signals(&self) -> Result<i64, DbError> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM raw_item_signals", [], |r| r.get(0))?)
+    }
+
+    /// Quality breakdown over the evidence registry:
+    /// `(total, grade_a, grade_b, avg_score)`.
+    pub fn raw_item_quality_breakdown(&self) -> Result<(i64, i64, i64, f64), DbError> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*),
+                    SUM(CASE WHEN quality_grade = 'A' THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN quality_grade = 'B' THEN 1 ELSE 0 END),
+                    AVG(quality_score)
+               FROM raw_item_signals",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                    r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                    r.get::<_, Option<f64>>(3)?.unwrap_or(0.0),
+                ))
+            },
+        )?)
+    }
+
+    /// Inserts one hourly situation snapshot and returns its row id.
+    pub fn insert_hourly_snapshot(&self, row: &HourlySituationSnapshotRow) -> Result<i64, DbError> {
+        self.conn.execute(
+            "INSERT INTO hourly_situation_snapshots (checked_at, kst_hour_bucket, regime,
+                                                     prev_regime, lit_cells_count,
+                                                     avg_quality_score, newly_lit_json,
+                                                     cooled_json, flipped_json, summary_ko,
+                                                     evidence_digest_json, snapshot_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                row.checked_at,
+                row.kst_hour_bucket,
+                row.regime,
+                row.prev_regime,
+                row.lit_cells_count,
+                row.avg_quality_score,
+                row.newly_lit_json,
+                row.cooled_json,
+                row.flipped_json,
+                row.summary_ko,
+                row.evidence_digest_json,
+                row.snapshot_json
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Lists hourly snapshots, newest first.
+    pub fn list_hourly_snapshots(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<HourlySituationSnapshotRow>, DbError> {
+        let sql = format!(
+            "SELECT {} FROM hourly_situation_snapshots
+              ORDER BY checked_at DESC, id DESC LIMIT {}",
+            SNAP_COLS, limit as i64
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], map_hourly_snapshot)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Returns the most recent hourly snapshot, if any.
+    pub fn latest_hourly_snapshot(&self) -> Result<Option<HourlySituationSnapshotRow>, DbError> {
+        let mut stmt = self.conn.prepare(
+            // SNAP_COLS substituted via positional args below.
+            "SELECT id, checked_at, kst_hour_bucket, regime, prev_regime,
+                    lit_cells_count, avg_quality_score, newly_lit_json, cooled_json,
+                    flipped_json, summary_ko, evidence_digest_json, snapshot_json
+             FROM hourly_situation_snapshots
+              ORDER BY checked_at DESC, id DESC LIMIT 1",
+        )?;
+        Ok(stmt.query_row([], map_hourly_snapshot).optional()?)
+    }
+}
+
+/// Column list shared by the `raw_item_signals` readers.
+const RAW_ITEM_SIGNAL_COLS: &str = "item_hash, site_id, category, route_tier, title, url,
+    published_at, cell_ids_json, ticker_hints_json, polarity, trust_weight, quality_score,
+    quality_grade, cluster_u, ingested_at";
+
+/// Column list shared by the `hourly_situation_snapshots` readers.
+const SNAP_COLS: &str = "id, checked_at, kst_hour_bucket, regime, prev_regime,
+    lit_cells_count, avg_quality_score, newly_lit_json, cooled_json, flipped_json,
+    summary_ko, evidence_digest_json, snapshot_json";
+
+fn map_raw_item_signal(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawItemSignalRow> {
+    Ok(RawItemSignalRow {
+        item_hash: r.get(0)?,
+        site_id: r.get(1)?,
+        category: r.get(2)?,
+        route_tier: r.get(3)?,
+        title: r.get(4)?,
+        url: r.get(5)?,
+        published_at: r.get(6)?,
+        cell_ids_json: r.get(7)?,
+        ticker_hints_json: r.get(8)?,
+        polarity: r.get(9)?,
+        trust_weight: r.get(10)?,
+        quality_score: r.get(11)?,
+        quality_grade: r.get(12)?,
+        cluster_u: r.get(13)?,
+        ingested_at: r.get(14)?,
+    })
+}
+
+fn map_hourly_snapshot(r: &rusqlite::Row<'_>) -> rusqlite::Result<HourlySituationSnapshotRow> {
+    Ok(HourlySituationSnapshotRow {
+        id: r.get(0)?,
+        checked_at: r.get(1)?,
+        kst_hour_bucket: r.get(2)?,
+        regime: r.get(3)?,
+        prev_regime: r.get(4)?,
+        lit_cells_count: r.get(5)?,
+        avg_quality_score: r.get(6)?,
+        newly_lit_json: r.get(7)?,
+        cooled_json: r.get(8)?,
+        flipped_json: r.get(9)?,
+        summary_ko: r.get(10)?,
+        evidence_digest_json: r.get(11)?,
+        snapshot_json: r.get(12)?,
+    })
 }
 
 fn map_raw_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawItem> {
@@ -1831,5 +2174,238 @@ mod tests {
             .iter()
             .all(|i| i.published_at == "2026-11-27T09:00:00Z"));
         assert_eq!(db.list_recent_raw_items(10).unwrap().len(), 3);
+    }
+
+    fn sample_signal(hash: &str, cells: &[&str], score: i64, grade: &str) -> RawItemSignalRow {
+        RawItemSignalRow {
+            item_hash: hash.to_string(),
+            site_id: "dart".into(),
+            category: "C03".into(),
+            route_tier: "T0_OFFICIAL_REST".into(),
+            title: format!("시그널 {hash}"),
+            url: format!("https://dart.fss.or.kr/{hash}"),
+            published_at: "2026-11-28T01:00:00Z".into(),
+            cell_ids_json: serde_json::to_string(cells).unwrap(),
+            ticker_hints_json: r#"["005930"]"#.into(),
+            polarity: -0.4,
+            trust_weight: 0.95,
+            quality_score: score,
+            quality_grade: grade.into(),
+            cluster_u: 2,
+            ingested_at: "2026-11-28T01:05:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn raw_item_signal_upsert_and_count() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(db.count_raw_item_signals().unwrap(), 0);
+        let row = sample_signal("hash-a", &["C03-02", "C09-08"], 88, "A");
+        db.upsert_raw_item_signal(&row).unwrap();
+        // Idempotent re-upsert overwrites in place.
+        let mut updated = row.clone();
+        updated.quality_score = 91;
+        updated.quality_grade = "A".into();
+        db.upsert_raw_item_signal(&updated).unwrap();
+        assert_eq!(db.count_raw_item_signals().unwrap(), 1);
+        let evidence = db.list_recent_evidence_for_cell("C03-02", 10).unwrap();
+        assert_eq!(evidence.len(), 1);
+        assert_eq!(evidence[0].quality_score, 91);
+        assert_eq!(evidence[0].item_hash, "hash-a");
+        assert_eq!(evidence[0].cell_ids_json, r#"["C03-02","C09-08"]"#);
+    }
+
+    #[test]
+    fn raw_item_signal_cell_matching_is_exact_token() {
+        let db = Db::open_in_memory().unwrap();
+        db.upsert_raw_item_signal(&sample_signal("hash-1", &["C03-02"], 80, "A"))
+            .unwrap();
+        db.upsert_raw_item_signal(&sample_signal("hash-2", &["C03-20"], 70, "B"))
+            .unwrap();
+        // C03-02 must not match C03-20 and vice versa.
+        let c0302 = db
+            .list_recent_evidence_for_cell("C03-02", 10)
+            .unwrap()
+            .iter()
+            .map(|r| r.item_hash.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(c0302, vec!["hash-1"]);
+        let c0320 = db
+            .list_recent_evidence_for_cell("C03-20", 10)
+            .unwrap()
+            .iter()
+            .map(|r| r.item_hash.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(c0320, vec!["hash-2"]);
+        // Unknown cell matches nothing.
+        assert!(db
+            .list_recent_evidence_for_cell("C07-07", 10)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn raw_item_signal_orders_by_score_then_time() {
+        let db = Db::open_in_memory().unwrap();
+        let mut low = sample_signal("hash-low", &["C03-02"], 40, "C");
+        low.ingested_at = "2026-11-28T02:00:00Z".into();
+        let mut high = sample_signal("hash-high", &["C03-02"], 90, "A");
+        high.ingested_at = "2026-11-28T01:00:00Z".into();
+        let mut mid = sample_signal("hash-mid", &["C03-02"], 60, "B");
+        mid.ingested_at = "2026-11-28T03:00:00Z".into();
+        db.upsert_raw_item_signal(&low).unwrap();
+        db.upsert_raw_item_signal(&high).unwrap();
+        db.upsert_raw_item_signal(&mid).unwrap();
+        let rows = db.list_recent_evidence_for_cell("C03-02", 2).unwrap();
+        let hashes: Vec<&str> = rows.iter().map(|r| r.item_hash.as_str()).collect();
+        assert_eq!(hashes, vec!["hash-high", "hash-mid"]);
+        // Limit is respected.
+        assert_eq!(
+            db.list_recent_evidence_for_cell("C03-02", 1).unwrap().len(),
+            1
+        );
+    }
+
+    #[test]
+    fn raw_item_signal_multi_cell_query() {
+        let db = Db::open_in_memory().unwrap();
+        db.upsert_raw_item_signal(&sample_signal("hash-1", &["C03-02"], 80, "A"))
+            .unwrap();
+        db.upsert_raw_item_signal(&sample_signal("hash-2", &["C09-08", "C01-03"], 75, "A"))
+            .unwrap();
+        db.upsert_raw_item_signal(&sample_signal("hash-3", &["C10-06"], 50, "B"))
+            .unwrap();
+        let rows = db
+            .list_recent_evidence_for_cells(&["C03-02", "C01-03"], 10)
+            .unwrap();
+        let hashes: Vec<&str> = rows.iter().map(|r| r.item_hash.as_str()).collect();
+        assert_eq!(hashes.len(), 2);
+        assert!(hashes.contains(&"hash-1"));
+        assert!(hashes.contains(&"hash-2"));
+        // Empty cell list returns nothing without touching the DB.
+        assert!(db
+            .list_recent_evidence_for_cells(&[], 10)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn raw_item_quality_breakdown_buckets() {
+        let db = Db::open_in_memory().unwrap();
+        // Empty table: zeroed, no NaN.
+        assert_eq!(db.raw_item_quality_breakdown().unwrap(), (0, 0, 0, 0.0));
+        db.upsert_raw_item_signal(&sample_signal("hash-1", &["C03-02"], 90, "A"))
+            .unwrap();
+        db.upsert_raw_item_signal(&sample_signal("hash-2", &["C03-02"], 70, "B"))
+            .unwrap();
+        db.upsert_raw_item_signal(&sample_signal("hash-3", &["C03-02"], 30, "C"))
+            .unwrap();
+        let (total, a, b, avg) = db.raw_item_quality_breakdown().unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(a, 1);
+        assert_eq!(b, 1);
+        assert!((avg - (90.0 + 70.0 + 30.0) / 3.0).abs() < 1e-9);
+    }
+
+    fn sample_snapshot(bucket: &str, regime: &str, lit: i64) -> HourlySituationSnapshotRow {
+        HourlySituationSnapshotRow {
+            id: 0,
+            checked_at: format!("{bucket}:00:00Z"),
+            kst_hour_bucket: bucket.to_string(),
+            regime: regime.to_string(),
+            prev_regime: None,
+            lit_cells_count: lit,
+            avg_quality_score: 72.5,
+            newly_lit_json: r#"["C03-02"]"#.into(),
+            cooled_json: r#"["C01-01"]"#.into(),
+            flipped_json: r#"[{"cell_id":"C09-08","from":-0.5,"to":0.6}]"#.into(),
+            summary_ko: "C03 지뢰 셀 점등, 평가 점수 양호".into(),
+            evidence_digest_json: r#"[{"hash":"hash-1","score":88}]"#.into(),
+            snapshot_json: r#"{"cells":100}"#.into(),
+        }
+    }
+
+    #[test]
+    fn hourly_snapshot_insert_list_latest() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(db.latest_hourly_snapshot().unwrap().is_none());
+        assert!(db.list_hourly_snapshots(10).unwrap().is_empty());
+        let id1 = db
+            .insert_hourly_snapshot(&sample_snapshot("2026-11-28T09", "NEUTRAL", 3))
+            .unwrap();
+        assert_eq!(id1, 1);
+        let id2 = db
+            .insert_hourly_snapshot(&sample_snapshot("2026-11-28T10", "RISK_OFF", 7))
+            .unwrap();
+        assert_eq!(id2, 2);
+        // AUTOINCREMENT ids are independent of insertion order of reads.
+        let latest = db.latest_hourly_snapshot().unwrap().unwrap();
+        assert_eq!(latest.id, 2);
+        assert_eq!(latest.regime, "RISK_OFF");
+        assert_eq!(latest.lit_cells_count, 7);
+        assert_eq!(latest.kst_hour_bucket, "2026-11-28T10");
+        // Newest first listing with limit.
+        let listed = db.list_hourly_snapshots(1).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, 2);
+        let listed = db.list_hourly_snapshots(10).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, 2);
+        assert_eq!(listed[1].id, 1);
+    }
+
+    #[test]
+    fn hourly_snapshot_round_trips_all_fields() {
+        let db = Db::open_in_memory().unwrap();
+        let row = sample_snapshot("2026-11-28T09", "RISK_ON", 12);
+        db.insert_hourly_snapshot(&row).unwrap();
+        let got = db.latest_hourly_snapshot().unwrap().unwrap();
+        assert_eq!(got.checked_at, "2026-11-28T09:00:00Z");
+        assert_eq!(got.regime, "RISK_ON");
+        assert_eq!(got.prev_regime, None);
+        assert_eq!(got.avg_quality_score, 72.5);
+        assert_eq!(got.newly_lit_json, r#"["C03-02"]"#);
+        assert_eq!(got.cooled_json, r#"["C01-01"]"#);
+        assert_eq!(
+            got.flipped_json,
+            r#"[{"cell_id":"C09-08","from":-0.5,"to":0.6}]"#
+        );
+        assert_eq!(got.summary_ko, "C03 지뢰 셀 점등, 평가 점수 양호");
+        assert_eq!(
+            got.evidence_digest_json,
+            r#"[{"hash":"hash-1","score":88}]"#
+        );
+        assert_eq!(got.snapshot_json, r#"{"cells":100}"#);
+        // prev_regime Some() round trip.
+        let mut with_prev = sample_snapshot("2026-11-28T10", "RISK_OFF", 15);
+        with_prev.prev_regime = Some("RISK_ON".to_string());
+        db.insert_hourly_snapshot(&with_prev).unwrap();
+        let got = db.latest_hourly_snapshot().unwrap().unwrap();
+        assert_eq!(got.prev_regime.as_deref(), Some("RISK_ON"));
+    }
+
+    #[test]
+    fn schema_creates_both_wave4_tables_idempotently() {
+        let db = Db::open_in_memory().unwrap();
+        let tables = db.table_names().unwrap();
+        assert!(
+            tables.iter().any(|t| t == "raw_item_signals"),
+            "missing raw_item_signals"
+        );
+        assert!(
+            tables.iter().any(|t| t == "hourly_situation_snapshots"),
+            "missing hourly_situation_snapshots"
+        );
+        // Re-opening the same file must not fail on the new DDL.
+        let dir = std::env::temp_dir().join(format!("cockpit_w4_{}", std::process::id()));
+        let path = dir.join("w4.db");
+        {
+            let _db = Db::open(&path).unwrap();
+        }
+        let db2 = Db::open(&path).unwrap();
+        assert_eq!(db2.count_raw_item_signals().unwrap(), 0);
+        assert!(db2.latest_hourly_snapshot().unwrap().is_none());
+        drop(db2);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
