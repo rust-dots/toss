@@ -1,7 +1,7 @@
 {
   "site_id": "c10_toss_openapi_ws",
   "category": "C10",
-  "title": "토스증권 Open API WebSocket (실시간 체결·호가·본인주문·조건주문)",
+  "title": "토스증권 Open API WebSocket — 순수 읽기 전용(READ-ONLY) 실시간 체결·호가",
   "domain": "openapi-ws.tossinvest.com",
   "protocol": "ws_json",
   "route_tier": "T0_OFFICIAL_WS",
@@ -13,11 +13,19 @@
   },
   "auth_env": [
     "TOSS_CLIENT_ID",
-    "TOSS_CLIENT_SECRET",
-    "TOSS_ACCOUNT_SEQ"
+    "TOSS_CLIENT_SECRET"
   ],
   "poll_sec": 60,
   "trust_weight": 1.0,
+  "order_surface": {
+    "policy": "ZERO_ORDER_SURFACE — 소유자 확정(2026-11-27, msg_58d21a08066b): 자동매매·앱 내 주문 실행 일체 금지. 실제 주문은 사용자가 토스 앱/WTS에서 직접 수행하며, 앱은 추천 종목·참고 가격 가이드·리스크 감시까지만 제공한다.",
+    "excluded_channels": [
+      "realtime-order",
+      "realtime-conditional-order"
+    ],
+    "excluded_channels_reason": "본인 주문·조건주문 이벤트 채널은 주문 실행 기능이 없는 READ-ONLY 앱에서 감시할 주문이 없으므로 제외. 추천·리스크 감시에 필요한 시장 데이터는 realtime-trade/orderbook으로 충족.",
+    "subscription_scope": "realtime-trade + realtime-orderbook 2채널만 구독"
+  },
   "extractors": {
     "connection": {
       "handshake": "Authorization: Bearer {access_token} 헤더 필수. 없음/무효/만료 401, 허용 IP 미등록 403, 서버 내부 오류 503 (TLS 필수)",
@@ -27,8 +35,8 @@
     },
     "subscription_declare": {
       "model": "선언형(full-replace): 연결 후 JSON 배열 1개를 텍스트 프레임으로 전송. 배열 = 현재 구독 전체. 빠진 항목 자동 해제, 빈 배열 [] = 전체 해제, subscribe/unsubscribe 액션 없음",
-      "declaration_form": "[{\"id\":\"req-1\"},{\"type\":\"trade:kr\",\"codes\":[\"005930\"]},{\"type\":\"orderbook:kr\",\"codes\":[\"005930\"]},{\"type\":\"personal:order\",\"codes\":[\"3\"]}]",
-      "topic_format": "구독 선언의 type 뒤에 codes 원소를 ':'로 연결 — trade:kr:005930, orderbook:kr:005930, personal:order:3, personal:conditional-order:3",
+      "declaration_form": "[{\"id\":\"req-1\"},{\"type\":\"trade:kr\",\"codes\":[\"005930\"]},{\"type\":\"orderbook:kr\",\"codes\":[\"005930\"]}]",
+      "topic_format": "trade:kr:{symbol}, orderbook:kr:{symbol} — READ-ONLY 스코프에서 personal:* 토픽은 사용하지 않음",
       "frames_in": {
         "subscriptions": "{\"type\":\"subscriptions\",\"id\":\"req-1\",\"subscribed\":[...],\"rejected\":[...]} — 선언 직후 ack. rejected[].code: stock-not-found/symbol-market-mismatch/account-not-found. 일부 거부여도 subscribed 항목은 정상 구독, 연결 유지. 거부 항목은 수정 전 재선언 시 같은 이유로 재거부",
         "message": "{\"type\":\"message\",\"topic\":\"{full key}\",\"data\":{...}}",
@@ -49,27 +57,9 @@
       "codes": "국내 종목 symbol(6자리)",
       "frame": "message topic=orderbook:kr:{symbol}",
       "data_fields": "timestamp(마지막 호가 갱신 시각, null 가능), currency(KRW), asks[](낮은 가격순 전체 스냅샷), bids[](높은 가격순 전체 스냅샷), 각 항목 price/volume",
-      "snapshot_note": "매 프레임 전체 스냅샷(증분 갱신 없음). REST GET /api/v1/orderbook 응답과 동일 모양. KRX+NXT 가격별 합산 통합 호가 — 거래소 구분 필드 없음",
+      "snapshot_note": "매 프레임 전체 스냅샷(증분 갱신 없음). REST GET /api/v1/orderbook 응답와 동일 모양. KRX+NXT 가격별 합산 통합 호가 — 거래소 구분 필드 없음",
       "guarantee": "LOSSY",
       "cells": ["C10-02", "C10-06"]
-    },
-    "personal_order": {
-      "type": "personal:order",
-      "codes": "계좌 accountSeq(정수 → 문자열, 예: \"3\") — GET /api/v1/accounts에서 확인. 본인 종합매매·활성 계좌만 구독(부적격은 account-not-found로 해당 계좌만 rejected)",
-      "frame": "message topic=personal:order:{accountSeq}",
-      "data_fields": "event(PENDING/PARTIAL_FILL/FILL/CANCELING/CANCELED/REPLACING/REPLACED/REJECTED/CANCEL_REJECTED/REPLACE_REJECTED), accountSeq, order{orderId, symbol, side(BUY|SELL), orderType(LIMIT|MARKET), timeInForce(DAY|CLS|OPG), status, price?, quantity, currency, orderedAt, execution{filledQuantity, averageFilledPrice, ...}}",
-      "schema_note": "data.order는 GET /api/v1/orders/{orderId} 응답과 동일 모양이나 execution.filledAt은 미포함 — 최종 체결 시각 필요 시 REST 상세로 보강",
-      "guarantee": "LOSSLESS — backlog 유지, 수신 2초 이상 정지 시 연결 종료. 세션 내 보장이므로 재연결 후 GET /api/v1/orders + GET /api/v1/conditional-orders로 재동기화 필수",
-      "cells": []
-    },
-    "personal_conditional_order": {
-      "type": "personal:conditional-order",
-      "codes": "계좌 accountSeq(문자열)",
-      "frame": "message topic=personal:conditional-order:{accountSeq}",
-      "data_fields": "event(WATCHING/ORDERING/ORDERED/COMPLETED/PAUSED/EXPIRED/CANCELED/MODIFIED), accountSeq, conditionalOrder{conditionalOrderId, type(SINGLE|OCO|OTO), status(WATCHING/PAUSED/ORDERING/ORDERED/COMPLETED/EXPIRED/CANCELED), symbol, market(KR|US), quantity, orderType, expireDate?, first{type(STOP|PROFIT_RATE), status(HOLDING 포함), orderSide, triggerPrice, orderPrice?}, second?}",
-      "modified_semantics": "MODIFIED는 조건주문 수정 시 발급 — 수정은 취소+재생성이라 conditionalOrderId가 바뀌면 메시지 2건(구 id CANCELED + 신 id 수정 상태), 안 바뀌면 1건. OTO second 감시 시작도 WATCHING 전달",
-      "guarantee": "LOSSLESS — 재연결 후 REST 재동기화 필수",
-      "cells": []
     }
   },
   "default_cells": [
@@ -88,7 +78,9 @@
   "spec_channels": [
     "connection",
     "realtime-trade",
-    "realtime-orderbook",
+    "realtime-orderbook"
+  ],
+  "excluded_asyncapi_channels": [
     "realtime-order",
     "realtime-conditional-order"
   ],
@@ -96,21 +88,26 @@
     "max_concurrent_connections_per_account": 2,
     "connection_overflow_behavior": "초과 연결 시 새 연결은 수락되고 가장 오래된 연결이 서버가 조용히 종료",
     "max_topics_per_connection": 100,
-    "topic_counting": "codes 합산(채널×종목 조합). personal:order의 accountSeq 1개도 1건. 같은 종목이라도 trade+orderbook이면 2건",
+    "topic_counting": "codes 합산(채널×종목 조합). READ-ONLY 스코프에서는 trade+orderbook 조합만 사용 — 종목당 2건",
     "max_declarations_per_second": 5,
     "rate_limit_breach": "선언 빈도 초과 시 error.code=rate-limit-exceeded(REST와 달리 Retry-After 헤더 없음) → 약 1초 대기 후 재선언. 초과 선언은 거부되고 기존 구독은 유지",
     "idle_timeout_seconds": 180,
     "ping_interval_seconds": 60
   },
+  "read_only_contract": {
+    "statement": "본 커넥터는 personal:order / personal:conditional-order 채널을 구독하지 않는다. 주문 이벤트 감시 대상이 없고(주문 실행 기능 없음), 구독 한도 100건을 시세 구독에 온전히 사용한다.",
+    "subscribed_channels": ["realtime-trade", "realtime-orderbook"],
+    "excluded_channels": ["realtime-order", "realtime-conditional-order"],
+    "user_ordering": "실제 주문은 사용자가 토스 앱/WTS에서 직접. 앱은 추천 종목·참고 매수가·목표가·손절가 가이드와 실시간 수급·호가·리스크 모니터링까지만 제공."
+  },
   "limitations": [
+    "READ-ONLY 스코프(소유자 확정 2026-11-27): realtime-order / realtime-conditional-order 채널 구독 금지. 주문·조건주문 이벤트 감시 스코프 완전 제외.",
     "모의투자 없음(REST와 동일 인증·실계좌) — Phase 1은 c10_shadow_feed로 대체.",
     "국내 실시간 채널은 trade:kr / orderbook:kr 통합(KRX+NXT)뿐 — 거래소별 채널·구분 필드 없음.",
     "실시간 투자자별 매매·프로그램매매 WS 채널 없음 — C10-03/04/05는 REST 일별 폴링(STOCK_TRADING_TREND)으로만 충족.",
     "trade 프레임에 매수/매도 구분 필드 없음 — 체결강도·공매수/공매도 구분 산출 불가(호가 잔량 비율로 근사).",
-    "시세 채널 LOSSY — 유실 감지용 sequence 미제공. 당일 완결 판단·ROTATE 트리거는 LOSSLESS인 personal:order와 REST 재동기화로 교차 검증.",
-    "personal:order의 order.execution.filledAt 미포함 — 매도 체결 확정 시각은 REST 주문 상세로 보강.",
-    "토큰 만료 시 연결도 종료 — 토큰 TTL 감시 후 선제 재발급·재연결 필요(단일 토큰 락 규칙 준수).",
-    "제3자 배포 금지 — 본인 계좌 데이터만 구독 가능(personal:* 은 본인 종합매매·활성 계좌만).",
+    "시세 채널 LOSSY — 유실 감지용 sequence 미제공. 셀 판단의 마지막 진실은 REST 재조회.",
+    "제3자 배포 금지 — 본인 계좌 데이터만 구독 가능하나 READ-ONLY 스코프에서는 시장 데이터만 구독.",
     "probe 불가(실계좌 키·허용 IP 필요) — probe_override_url 없음, 계약 검증은 specs/tossinvest/asyncapi.json 대조로 수행."
   ],
   "fallback_site_id": "c10_shadow_feed",
@@ -118,7 +115,9 @@
   "probe_override_url": null,
   "source_specs": {
     "asyncapi": "specs/tossinvest/asyncapi.json (v1.2.3, 5 channels)",
+    "asyncapi_version": "1.2.3",
     "overview": "specs/tossinvest/overview.md",
-    "rate_limits_config": "config/toss_rate_limits.json"
+    "rate_limits_config": "config/toss_rate_limits.json",
+    "owner_directive": "msg_58d21a08066b — 소유자 확정: 앱 내 주문 일체 제외, 추천 종목까지만"
   }
 }

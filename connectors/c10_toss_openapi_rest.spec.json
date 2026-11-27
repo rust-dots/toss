@@ -1,7 +1,7 @@
 {
   "site_id": "c10_toss_openapi_rest",
   "category": "C10",
-  "title": "토스증권 Open API REST (KRX+NXT 통합 시세·수급·주문·조건주문)",
+  "title": "토스증권 Open API REST — 순수 읽기 전용(READ-ONLY) 시세·수급·시장정보",
   "domain": "openapi.tossinvest.com",
   "protocol": "rest_json",
   "route_tier": "T0_OFFICIAL_REST",
@@ -14,7 +14,7 @@
     "Content-Type": "application/json"
   },
   "body_template": {
-    "note": "POST /oauth2/token 의 요청 본문 (application/x-www-form-urlencoded). 이 경로만 Authorization 헤더 불필요.",
+    "note": "POST /oauth2/token 의 요청 본문 (application/x-www-form-urlencoded). 이 경로만 Authorization 헤더 불필요. READ-ONLY 스코프 내 유일한 POST이며 시장 데이터 조회에 영향 없음.",
     "grant_type": "client_credentials",
     "client_id": "${TOSS_CLIENT_ID}",
     "client_secret": "${TOSS_CLIENT_SECRET}"
@@ -26,6 +26,46 @@
   ],
   "poll_sec": 15,
   "trust_weight": 1.0,
+  "order_surface": {
+    "policy": "ZERO_ORDER_SURFACE — 소유자 확정(2026-11-27, msg_58d21a08066b): 자동매매·앱 내 주문 실행 일체 금지. 실제 주문은 사용자가 토스 앱/WTS에서 직접 수행하며, 앱은 추천 종목·참고 가격 가이드·리스크 감시까지만 제공한다.",
+    "excluded_write_paths": [
+      "POST /api/v1/orders",
+      "POST /api/v1/orders/{orderId}/modify",
+      "POST /api/v1/orders/{orderId}/cancel",
+      "POST /api/v1/conditional-orders",
+      "POST /api/v1/conditional-orders/{conditionalOrderId}/modify",
+      "DELETE /api/v1/conditional-orders/{conditionalOrderId}"
+    ],
+    "excluded_order_read_paths": [
+      "GET /api/v1/orders",
+      "GET /api/v1/orders/{orderId}",
+      "GET /api/v1/conditional-orders",
+      "GET /api/v1/conditional-orders/{conditionalOrderId}",
+      "GET /api/v1/transactions",
+      "GET /api/v1/buying-power",
+      "GET /api/v1/sellable-quantity",
+      "GET /api/v1/commissions"
+    ],
+    "excluded_order_read_paths_reason": "주문 실행 기능이 없으므로 주문 상태·거래내역·주문 가능 금액 조회할 대상이 없다. 매수 가능 금액 등은 사용자가 토스 앱에서 직접 확인.",
+    "excluded_channels": [
+      "realtime-order",
+      "realtime-conditional-order"
+    ],
+    "order_rest_errors_never_seen": [
+      "409 opposite-pending-order-exists",
+      "409 request-in-progress",
+      "409 already-filled",
+      "409 already-canceled",
+      "409 already-modified",
+      "409 already-processing",
+      "422 investor-exchange-not-integrated",
+      "422 idempotency-key-conflict",
+      "422 order-hours-closed",
+      "422 insufficient-buying-power",
+      "400 confirm-high-value-required"
+    ],
+    "note": "위 주문 계열 에러는 본 커넥터가 주문 쓰기를 하지 않으므로 발생하지 않는다. 에러 코드 감사 지식은 docs/reports/eomma_c10_toss_feasibility.md에만 남긴다."
+  },
   "extractors": {
     "prices": {
       "path": "GET /api/v1/prices?symbols={symbol_list}",
@@ -39,7 +79,7 @@
     },
     "trades": {
       "path": "GET /api/v1/trades?symbol={symbol}&count={1..50}",
-      "fields": "result[]: price, volume, timestamp, currency — 최근 체결 최대 50건, 과거 페이지네이션 없음",
+      "fields": "result[]: price, volume, timestamp, currency — 최근 체결 최대 50건, 과거 페이지네이션 없음. Trade 스키마에 매수/매도 구분 필드 없음(공식 스펙 한계)",
       "cells": ["C10-06", "C10-08"]
     },
     "candles_1m": {
@@ -54,7 +94,7 @@
     },
     "price_limits": {
       "path": "GET /api/v1/price-limits?symbol={symbol}",
-      "fields": "상/하한가 — 주문 가격 사전 검증(422 price-out-of-range 방지)",
+      "fields": "상/하한가 — 추천 종목의 참고 가격대 검증용(사용자 직접 주문 시 가격 가이드)",
       "cells": ["C10-10"]
     },
     "stock_master": {
@@ -69,116 +109,62 @@
     },
     "investor_trading": {
       "path": "GET /api/v1/stocks/{symbol}/investor-trading?count={n}",
-      "fields": "result[]: date, individual?, foreigner{buyVolume,sellVolume,netBuyVolume}, institution{netBuyVolume, breakdown?}, otherCorporation? — 일별, 당일 잠정치는 null 가능(저녁 확정)",
+      "fields": "result[]: date, individual?, foreigner{buyVolume,sellVolume,netBuyVolume}, institution{netBuyVolume, breakdown?} — 일별, 당일 잠정치는 null 가능(저녁 확정)",
       "cells": ["C10-03", "C10-04"]
     },
     "program_trades": {
       "path": "GET /api/v1/stocks/{symbol}/program-trades?count={n}",
-      "fields": "result[]: date, arbitrage{netBuyVolume}, nonArbitrage{netBuyVolume} — 일별 집계(실시간 아님)",
+      "fields": "result[]: date, arbitrage{buyVolume,sellVolume,netBuyVolume}, nonArbitrage{...} — 일별 집계(실시간 아님)",
       "cells": ["C10-05"]
+    },
+    "short_selling": {
+      "path": "GET /api/v1/stocks/{symbol}/short-selling?count={n}",
+      "fields": "result[]: date, updatedAt, shortSellingVolume, shortSellingAmount, shortSellingVolumeRate?, shortSellingAmountRate? — 일별 공매도 동향(추천 종목 리스크 참고)",
+      "cells": ["C10-10"]
     },
     "rankings": {
       "path": "GET /api/v1/rankings?type={type}&marketCountry=KR&duration={duration}",
-      "fields": "result.rankings[]: rank, symbol, price.lastPrice, price.basePrice, price.changeRate, tradingVolume, tradingAmount — TOP_TRADING_AMOUNT 기준 거래대금 상위",
+      "fields": "result.rankings[]: rank, symbol, price.lastPrice, price.basePrice, price.changeRate, tradingVolume, tradingAmount — 추천 종목 풀링 원천",
       "cells": ["C10-01", "C10-07", "C10-09"]
     },
     "rankings_investor": {
       "path": "GET /api/v1/rankings/investor-trading",
-      "fields": "result: foreigner/institution/individual × netBuy/netSell 랭킹[]: rank, symbol, netBuyAmount(KRW 원화 환수)",
+      "fields": "result: foreigner/institution/individual × netBuy/netSell 랭킹[]: rank, symbol, netBuyAmount(KRW 원화 환산)",
       "cells": ["C10-03", "C10-04"]
     },
     "market_calendar_kr": {
       "path": "GET /api/v1/market-calendar/KR?date={YYYY-MM-DD}",
-      "fields": "result: date, integrated(null=휴장), integrated.preMarket/regularMarket/afterMarket 각 startAt/endAt — 세션 게이트(장전 지정가, 15:10 잠금, EOD Flat)",
+      "fields": "result: date, integrated(null=휴장), integrated.preMarket/regularMarket/afterMarket — 세션 게이트(감시 활성 시간, 15:10 제안 잠금, 15:20 EOD Flat 판정)",
       "cells": ["C10-01", "C10-02"]
+    },
+    "exchange_rate": {
+      "path": "GET /api/v1/exchange-rate?baseCurrency={base}&quoteCurrency={quote}",
+      "fields": "result: baseCurrency, quoteCurrency, rate(매수 환율), midRate(매매기준율), basisPoint, rateChangeType, validFrom, validUntil — 매크로 보조 지표",
+      "cells": ["C10-09"]
+    },
+    "sectors": {
+      "path": "GET /api/v1/sectors",
+      "fields": "result.sectors[]: sectorId, name, depth(0/1/2 계층), parentSectorId — 대장→2등주 확산(C10-09)의 동일 섹터 그룹핑",
+      "cells": ["C10-09"]
+    },
+    "sector_rankings": {
+      "path": "GET /api/v1/sectors/rankings?type={type}&marketCountry=KR&duration={duration}",
+      "fields": "result.rankings[]: rank, sectorId, name, changeRate, tradingAmount, marketCapitalization — 섹터 순환매 방향 판단",
+      "cells": ["C10-09"]
     },
     "market_indicators": {
       "path": "GET /api/v1/market-indicators/prices?symbols=KOSPI,KOSDAQ",
       "fields": "지수 현재가 — C10 창 헤더 시장 국면(RISK_ON/OFF 보조) 표시용",
       "cells": ["C10-09"]
     },
-    "accounts": {
-      "path": "GET /api/v1/accounts",
-      "fields": "result[]: accountNo, accountSeq(정수 — X-Tossinvest-Account 헤더값), accountType(BROKERAGE)",
+    "accounts_readonly_optional": {
+      "path": "GET /api/v1/accounts (선택적 읽기 전용 — 기본 OFF)",
+      "fields": "result[]: accountNo, accountSeq(정수), accountType — 기본 스코프 제외. 사용자가 명시적으로 계좌 연동을 켠 경우에만 활성화. 추천 계산은 계좌 데이터를 요구하지 않음",
       "cells": []
     },
-    "holdings": {
-      "path": "GET /api/v1/holdings?symbol={symbol}",
-      "fields": "result.items[]: symbol, quantity, lastPrice, averagePurchasePrice, profitLoss — ROTATE 대상 보유 확인",
-      "cells": []
-    },
-    "buying_power": {
-      "path": "GET /api/v1/buying-power?currency=KRW",
-      "fields": "매수 가능 금액 — 신규 매수 전 사전 검증. ORDER_INFO 그룹은 장초 09:00~09:10에 6→3TPS로 축소됨",
-      "cells": []
-    },
-    "sellable_quantity": {
-      "path": "GET /api/v1/sellable-quantity?symbol={symbol}",
-      "fields": "매도 가능 수량 — 매도 주문 전 검증(422 insufficient-sellable-quantity 방지)",
-      "cells": []
-    },
-    "orders_list": {
-      "path": "GET /api/v1/orders?status={OPEN|CLOSED}&symbol={symbol}",
-      "fields": "OPEN: 전량 반환(페이징 무시), CLOSED: limit(최대 100)+cursor — WS 재연결 후 상태 재동기화 원천",
-      "cells": []
-    },
-    "order_detail": {
-      "path": "GET /api/v1/orders/{orderId}",
-      "fields": "status(OrderStatus), execution{filledQuantity, averageFilledPrice, filledAt, commission, tax}",
-      "cells": []
-    },
-    "order_create": {
-      "path": "POST /api/v1/orders",
-      "body": "{clientOrderId?(<=36자, [a-zA-Z0-9\\-_], 10분 멱등), symbol, side(BUY|SELL), orderType(LIMIT|MARKET), timeInForce?(DAY|CLS|OPG, 기본 DAY), quantity, price?(LIMIT 필수), confirmHighValueOrder?(1억원 이상 true 필수)}",
-      "errors": "409 opposite-pending-order-exists / 409 request-in-progress / 422 idempotency-key-conflict / 422 investor-exchange-not-integrated / 422 order-hours-closed / 400 confirm-high-value-required",
-      "cells": []
-    },
-    "order_modify": {
-      "path": "POST /api/v1/orders/{orderId}/modify",
-      "body": "{orderType(LIMIT|MARKET), quantity?(KR 정수), price?(LIMIT)}",
-      "errors": "409 already-filled / already-canceled / already-modified / already-rejected / already-processing",
-      "cells": []
-    },
-    "order_cancel": {
-      "path": "POST /api/v1/orders/{orderId}/cancel",
-      "errors": "409 already-canceled / already-filled / already-processing",
-      "cells": []
-    },
-    "conditional_orders_create": {
-      "path": "POST /api/v1/conditional-orders",
-      "body": "{clientOrderId?(10분 멱등), symbol, type(SINGLE|OCO|OTO), quantity(주 단위, 그룹 공통), orderType(LIMIT|MARKET), expireDate(YYYY-MM-DD, 오늘~최대 1년), first{orderSide,triggerPrice,orderPrice?}, second?(OCO/OTO 필수), confirmHighValueOrder?}",
-      "errors": "422 duplicate-conditional-order(OCO/OTO는 종목당 1개) / 422 condition-already-met / 422 investor-exchange-not-integrated",
-      "cells": []
-    },
-    "conditional_orders_list": {
-      "path": "GET /api/v1/conditional-orders?status={OPEN|CLOSED}",
-      "fields": "진행 중/종료 조건주문 목록 — WS 재동기화 원천",
-      "cells": []
-    },
-    "conditional_orders_detail": {
-      "path": "GET /api/v1/conditional-orders/{conditionalOrderId}",
-      "fields": "type, status(WATCHING/PAUSED/ORDERING/ORDERED/COMPLETED/EXPIRED/CANCELED), first/second leg 상태",
-      "cells": []
-    },
-    "conditional_orders_modify": {
-      "path": "POST /api/v1/conditional-orders/{conditionalOrderId}/modify",
-      "note": "수정 = 취소+재생성. 반영 시 새 conditionalOrderId 발급, 기존 ID는 404. 409 already-processing 주의",
-      "cells": []
-    },
-    "conditional_orders_cancel": {
-      "path": "DELETE /api/v1/conditional-orders/{conditionalOrderId}",
-      "success": "204 No Content",
-      "errors": "409 already-processing(조건 실행 등 동시 변경)",
-      "cells": []
-    },
-    "commissions": {
-      "path": "GET /api/v1/commissions",
-      "fields": "commissionRate(소수 비율, 예: 0.00015=0.015%) — KRX/NXT 구분 없이 단일 값(통합 SOR 전용)",
-      "cells": []
-    },
-    "transactions": {
-      "path": "GET /api/v1/transactions?from={YYYY-MM-DD}&to={YYYY-MM-DD}",
-      "fields": "당일 체결 거래내역 — 15:20 EOD Flat(전량 현금화) 완료 검증",
+    "holdings_readonly_optional": {
+      "path": "GET /api/v1/holdings?symbol={symbol} (선택적 읽기 전용 — 기본 OFF)",
+      "fields": "result.items[]: symbol, quantity, lastPrice, averagePurchasePrice, profitLoss — 기본 스코프 제외. 보유 종목 리스크 감시는 사용자가 명시적으로 켠 경우에만. 추천 계산은 시장 데이터만으로 수행",
       "cells": []
     }
   },
@@ -206,23 +192,16 @@
     "/api/v1/stocks/{symbol}/warnings",
     "/api/v1/stocks/{symbol}/investor-trading",
     "/api/v1/stocks/{symbol}/program-trades",
+    "/api/v1/stocks/{symbol}/short-selling",
     "/api/v1/rankings",
     "/api/v1/rankings/investor-trading",
     "/api/v1/market-calendar/KR",
+    "/api/v1/exchange-rate",
+    "/api/v1/sectors",
+    "/api/v1/sectors/rankings",
     "/api/v1/market-indicators/prices",
     "/api/v1/accounts",
-    "/api/v1/holdings",
-    "/api/v1/transactions",
-    "/api/v1/orders",
-    "/api/v1/orders/{orderId}",
-    "/api/v1/orders/{orderId}/modify",
-    "/api/v1/orders/{orderId}/cancel",
-    "/api/v1/conditional-orders",
-    "/api/v1/conditional-orders/{conditionalOrderId}",
-    "/api/v1/conditional-orders/{conditionalOrderId}/modify",
-    "/api/v1/buying-power",
-    "/api/v1/sellable-quantity",
-    "/api/v1/commissions"
+    "/api/v1/holdings"
   ],
   "spec_methods": {
     "/oauth2/token": ["POST"],
@@ -235,49 +214,49 @@
     "/api/v1/stocks/{symbol}/warnings": ["GET"],
     "/api/v1/stocks/{symbol}/investor-trading": ["GET"],
     "/api/v1/stocks/{symbol}/program-trades": ["GET"],
+    "/api/v1/stocks/{symbol}/short-selling": ["GET"],
     "/api/v1/rankings": ["GET"],
     "/api/v1/rankings/investor-trading": ["GET"],
     "/api/v1/market-calendar/KR": ["GET"],
+    "/api/v1/exchange-rate": ["GET"],
+    "/api/v1/sectors": ["GET"],
+    "/api/v1/sectors/rankings": ["GET"],
     "/api/v1/market-indicators/prices": ["GET"],
     "/api/v1/accounts": ["GET"],
-    "/api/v1/holdings": ["GET"],
-    "/api/v1/transactions": ["GET"],
-    "/api/v1/orders": ["GET", "POST"],
-    "/api/v1/orders/{orderId}": ["GET"],
-    "/api/v1/orders/{orderId}/modify": ["POST"],
-    "/api/v1/orders/{orderId}/cancel": ["POST"],
-    "/api/v1/conditional-orders": ["GET", "POST"],
-    "/api/v1/conditional-orders/{conditionalOrderId}": ["GET", "DELETE"],
-    "/api/v1/conditional-orders/{conditionalOrderId}/modify": ["POST"],
-    "/api/v1/buying-power": ["GET"],
-    "/api/v1/sellable-quantity": ["GET"],
-    "/api/v1/commissions": ["GET"]
+    "/api/v1/holdings": ["GET"]
+  },
+  "read_only_contract": {
+    "statement": "본 커넥터는 주문 쓰기 operation을 0개 수행한다. 스코프 내 유일한 POST는 /oauth2/token(토큰 발급)이다.",
+    "write_operations_count": 0,
+    "only_post": "/oauth2/token",
+    "account_headers_on_read_paths": "X-Tossinvest-Account 헤더는 선택적 읽기 전용 계좌 조회(accounts/holdings, 기본 OFF)에서만 필요. 시세·수급·랭킹 등 시장 데이터 조회는 토큰만으로 호출 가능.",
+    "user_ordering": "실제 주문은 사용자가 토스 앱/WTS에서 직접. 앱은 추천 종목·참고 매수가·목표가·손절가 가이드와 실시간 수급·호가·리스크 모니터링까지만 제공."
   },
   "auth_contract": {
     "token_endpoint": "POST /oauth2/token (Client Credentials Grant, application/x-www-form-urlencoded)",
     "bearer_header": "Authorization: Bearer {access_token} — 모든 API 필수",
-    "account_header": "X-Tossinvest-Account: {accountSeq} — 계좌/자산/주문/조건주문 16개 operation에 필수(스펙 components.parameters.AccountSeq, header, required=true)",
+    "account_header": "X-Tossinvest-Account: {accountSeq} — 선택적 읽기 전용 계좌 조회(accounts/holdings) 시에만 필요(스펙 components.parameters.AccountSeq, header, required=true)",
     "single_token_rule": "클라이언트당 유효 토큰 1개. 재발급 시 직전 토큰 즉시 무효화(401 token-revoked) → 단일 토큰 매니저가 락으로 발급·공유해야 함(config/toss_rate_limits.json 참조)",
     "allowed_ip": "WTS 설정 > Open API > 허용 IP 관리에 미등록 IP 호출 시 403(ip-not-allowed / edge-blocked). 고정 IP 필수"
   },
   "error_codes_observed": {
     "401": ["invalid-token", "edge-blocked", "expired-token", "token-revoked", "login-user-not-found"],
     "403": ["edge-blocked", "ip-not-allowed", "forbidden"],
-    "409": ["request-in-progress", "already-filled", "already-canceled", "already-modified", "already-rejected", "already-processing", "opposite-pending-order-exists"],
-    "422": ["insufficient-buying-power", "order-hours-closed", "stock-restricted", "price-out-of-range", "order-type-not-allowed", "prerequisite-required", "market-not-supported-for-stock", "investor-exchange-not-integrated", "modify-restricted", "cancel-restricted", "insufficient-sellable-quantity", "order-limit-exceeded", "duplicate-conditional-order", "condition-already-met", "idempotency-key-conflict", "account-restricted", "max-order-amount-exceeded"],
-    "429": ["edge-rate-limit-exceeded", "rate-limit-exceeded"]
+    "404": ["stock-not-found", "sector-not-found", "exchange-rate-not-found", "account-not-found(선택적 읽기 경로)"],
+    "429": ["edge-rate-limit-exceeded", "rate-limit-exceeded"],
+    "comment": "409/422 주문 계열 에러는 READ-ONLY 스코프에서 발생하지 않으므로 관측 대상에서 제외 — 감사 지식은 docs/reports/eomma_c10_toss_feasibility.md 참조"
   },
   "limitations": [
+    "READ-ONLY 스코프(소유자 확정 2026-11-27): 주문·조건주문 쓰기 경로, 주문 조회 경로, realtime-order/realtime-conditional-order 채널은 스코프 완전 제외. 실제 주문은 사용자가 토스 앱/WTS에서 직접.",
     "모의투자(모의계좌) 없음 — 실계좌 전용. Phase 1은 ShadowFeed(c10_shadow_feed)로 대체 테스트.",
-    "KRX vs NXT 거래소 분리 지정·조회 불가 — 시세·호가·주문 모두 통합(SOR) 전용. 계좌의 투자자지시 거래소가 통합이 아니면 422 investor-exchange-not-integrated.",
-    "장전·장후 시간외종가 호가 유형 미지원 — 해당 주문은 OPEN/CLOSED 목록과 상세 조회에서도 제외됨.",
+    "KRX vs NXT 거래소 분리 지정·조회 불가 — 시세·호가 모두 통합(SOR) 전용.",
+    "장전·장후 시간외종가 호가 유형 미지원.",
     "토스 자체 속보·커뮤니티 API 없음 — 국내 속보는 C09(DART·네이버뉴스·언론 RSS)가 담당.",
     "재무제표·PER·PBR 미제공 — C08 밸류업 판단은 KRX Open API/공공데이터로 별도 보강.",
     "실시간 투자자별·프로그램매매 WS 채널 없음 — 일별 REST 폴링만 가능(STOCK_TRADING_TREND 10TPS, 당일 잠정치는 저녁 확정).",
     "체결(Trade)에 매수/매도 구분(aggressor side) 필드 없음 — 체결강도 직접 산출 불가, 호가 잔량 비율로 근사(C10-06 조건부).",
     "종목별 전일 기준가·등락률 단독 API 없음 — rankings 응답에만 포함되거나 candles 1d로 계산.",
     "제3자 데이터 배포 금지 — 본인 매매 목적으로만 이용.",
-    "1억원 이상 주문은 confirmHighValueOrder=true 필수. KR 지정가는 호가 단위 준수(위반 시 400 invalid-request + data 힌트).",
     "REPRO용 probe 불가(실계좌 키·허용 IP 필요) — probe_override_url 없음, 계약 검증은 specs/tossinvest/openapi.json 대조로 수행."
   ],
   "fallback_site_id": "c10_shadow_feed",
@@ -285,8 +264,10 @@
   "probe_override_url": null,
   "source_specs": {
     "openapi": "specs/tossinvest/openapi.json (v1.2.31, 40 paths)",
+    "openapi_version": "1.2.31",
     "overview": "specs/tossinvest/overview.md",
     "faq": "specs/tossinvest/faq.md",
-    "rate_limits_config": "config/toss_rate_limits.json"
+    "rate_limits_config": "config/toss_rate_limits.json",
+    "owner_directive": "msg_58d21a08066b — 소유자 확정: 앱 내 주문 일체 제외, 추천 종목까지만"
   }
 }
