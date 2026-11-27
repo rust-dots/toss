@@ -9,14 +9,19 @@
 //! Design references: `docs/radial_intelligence_trading_design.md` (master
 //! design v2.0) and `connectors/route_schema.json`.
 
+pub mod catalog;
 pub mod cell;
 pub mod db;
 pub mod dedup;
 pub mod gate;
 pub mod heatmap;
 
+pub use catalog::{Catalog, CatalogError, CellMeta, PolarityRule, TickerMeta};
 pub use cell::{CellId, CellIdError};
-pub use db::{Db, DbError};
+pub use db::{
+    CellPinRow, CellStateRow, ConnectorHealthRow, Db, DbError, DirtyCellRow, FullCellStateRow,
+    RawItem, RecommendedPick, RichRecommendedPick, WatchlistHolding,
+};
 pub use dedup::{SyndicationDedup, Witness};
 pub use gate::{FreshnessGate, GateDecision, LexiconFilter};
 pub use heatmap::{AttentionInputs, CellColor, CellState, Heatmap, PinWeight};

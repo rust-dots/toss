@@ -1,0 +1,411 @@
+//! Static cell/ticker catalog: the 100-cell grid registry and the 41-ticker
+//! universe (31 equities + 10 zero-commission ETFs).
+//!
+//! Sources: `config/cell_catalog.json` and `config/ticker_cell_map.json`
+//! (Phase 0 registry, design doc v2.0 §1.3/§2/§3/§4/§5). The JSON files are
+//! embedded at compile time for [`Catalog::default_embedded`]; the same
+//! schema can also be loaded from a config directory at runtime via
+//! [`Catalog::load_from_dir`].
+//!
+//! This module is **read-only metadata**: keyword matching, polarity
+//! estimation and ticker lookups. It never places orders.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+/// Embedded `config/cell_catalog.json` (compile-time include).
+const CELL_CATALOG_JSON: &str = include_str!("../../../config/cell_catalog.json");
+/// Embedded `config/ticker_cell_map.json` (compile-time include).
+const TICKER_CELL_MAP_JSON: &str = include_str!("../../../config/ticker_cell_map.json");
+
+/// Errors from catalog loading/parsing.
+#[derive(Debug, thiserror::Error)]
+pub enum CatalogError {
+    /// A config file could not be read.
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    /// A config file could not be parsed.
+    #[error("json in {file}: {source}")]
+    Json {
+        /// Which file failed (`cell_catalog.json` / `ticker_cell_map.json`).
+        file: &'static str,
+        /// Parse error.
+        source: serde_json::Error,
+    },
+}
+
+/// Polarity keyword lists for one cell (design doc §1.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PolarityRule {
+    /// Keywords/phrases that read bullish for this cell.
+    #[serde(default)]
+    pub bullish: Vec<String>,
+    /// Keywords/phrases that read bearish for this cell.
+    #[serde(default)]
+    pub bearish: Vec<String>,
+}
+
+/// Metadata for one heatmap cell (`C01-01`..`C10-10`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CellMeta {
+    /// Cell id `C01-01`..`C10-10`.
+    pub cell_id: String,
+    /// Parent window `C01`..`C10`.
+    pub window_id: String,
+    /// Grid row inside the window (0 = top, 1 = bottom).
+    pub row_idx: i64,
+    /// Grid column inside the window (0..=4).
+    pub col_idx: i64,
+    /// Korean display title.
+    pub title_ko: String,
+    /// Korean keywords for text matching.
+    #[serde(default)]
+    pub keywords_ko: Vec<String>,
+    /// English keywords for text matching (case-insensitive).
+    #[serde(default)]
+    pub keywords_en: Vec<String>,
+    /// Bullish/bearish keyword rule.
+    pub polarity_rule: PolarityRule,
+    /// True for the two MINE-shield cells (`C09-06`/`C09-07`): any hit is an
+    /// adverse (dilution/audit) signal and blocks BUY recommendations.
+    #[serde(default)]
+    pub is_mine_shield: bool,
+}
+
+impl CellMeta {
+    /// True when any Korean/English keyword of this cell appears in
+    /// `lower_text` (already lowercased by the caller).
+    fn matches_text(&self, lower_text: &str) -> bool {
+        self.keywords_ko
+            .iter()
+            .chain(self.keywords_en.iter())
+            .any(|k| lower_text.contains(&k.to_lowercase()))
+    }
+}
+
+/// Metadata for one ticker in the 41-item universe.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TickerMeta {
+    /// 6-digit KRX code (e.g. `005930`).
+    pub ticker: String,
+    /// Korean company/ETF name.
+    pub name_ko: String,
+    /// `"EQUITY"` or `"ETF"`.
+    pub kind: String,
+    /// Primary sector window (`C01`..`C10`).
+    pub sector_window: String,
+    /// Cells whose positive news is bullish for this ticker.
+    #[serde(default)]
+    pub bullish_cells: Vec<String>,
+    /// Cells to watch for risk (feeds `set_focus_tickers`).
+    #[serde(default)]
+    pub risk_cells: Vec<String>,
+    /// DART 8-digit corp code hint (`None` for unlisted ETFs).
+    pub dart_corp_code_hint: Option<String>,
+}
+
+/// The static catalog: 100 cells + 41 tickers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Catalog {
+    cells: Vec<CellMeta>,
+    tickers: Vec<TickerMeta>,
+}
+
+/// Raw JSON schema of `config/cell_catalog.json` (only the fields we need).
+#[derive(Debug, Deserialize)]
+struct CellCatalogFile {
+    #[serde(default)]
+    cells: Vec<RawCell>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawCell {
+    cell_id: String,
+    window_id: String,
+    #[serde(default)]
+    row: i64,
+    #[serde(default)]
+    col: i64,
+    title_ko: String,
+    #[serde(default)]
+    keywords_ko: Vec<String>,
+    #[serde(default)]
+    keywords_en: Vec<String>,
+    polarity_rule: PolarityRule,
+    #[serde(default)]
+    is_mine_shield: bool,
+}
+
+/// Raw JSON schema of `config/ticker_cell_map.json` (only the fields we need).
+#[derive(Debug, Deserialize)]
+struct TickerMapFile {
+    #[serde(default)]
+    equities: Vec<RawTicker>,
+    #[serde(default)]
+    etfs_zero_commission_seed: Vec<RawTicker>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawTicker {
+    ticker: String,
+    name_ko: String,
+    #[serde(default)]
+    sector_window: String,
+    #[serde(default)]
+    bullish_cells: Vec<String>,
+    #[serde(default)]
+    risk_cells: Vec<String>,
+    dart_corp_code_hint: Option<String>,
+}
+
+impl Catalog {
+    /// Loads both config files from `config_dir`
+    /// (`cell_catalog.json` + `ticker_cell_map.json`).
+    pub fn load_from_dir(config_dir: &Path) -> Result<Self, CatalogError> {
+        let cell_path = config_dir.join("cell_catalog.json");
+        let ticker_path = config_dir.join("ticker_cell_map.json");
+        let cell_json = std::fs::read_to_string(&cell_path)?;
+        let ticker_json = std::fs::read_to_string(&ticker_path)?;
+        Self::from_json(&cell_json, &ticker_json)
+    }
+
+    /// Parses the catalog from in-memory JSON texts.
+    pub fn from_json(cell_json: &str, ticker_json: &str) -> Result<Self, CatalogError> {
+        let cell_file: CellCatalogFile =
+            serde_json::from_str(cell_json).map_err(|source| CatalogError::Json {
+                file: "cell_catalog.json",
+                source,
+            })?;
+        let ticker_file: TickerMapFile =
+            serde_json::from_str(ticker_json).map_err(|source| CatalogError::Json {
+                file: "ticker_cell_map.json",
+                source,
+            })?;
+
+        let mut cells: Vec<CellMeta> = cell_file
+            .cells
+            .into_iter()
+            .map(|c| CellMeta {
+                cell_id: c.cell_id,
+                window_id: c.window_id,
+                row_idx: c.row,
+                col_idx: c.col,
+                title_ko: c.title_ko,
+                keywords_ko: c.keywords_ko,
+                keywords_en: c.keywords_en,
+                polarity_rule: c.polarity_rule,
+                is_mine_shield: c.is_mine_shield,
+            })
+            .collect();
+        cells.sort_by(|a, b| a.cell_id.cmp(&b.cell_id));
+
+        let mut tickers: Vec<TickerMeta> = ticker_file
+            .equities
+            .into_iter()
+            .map(|t| (t, "EQUITY"))
+            .chain(
+                ticker_file
+                    .etfs_zero_commission_seed
+                    .into_iter()
+                    .map(|t| (t, "ETF")),
+            )
+            .map(|(t, kind)| TickerMeta {
+                ticker: t.ticker,
+                name_ko: t.name_ko,
+                kind: kind.to_string(),
+                sector_window: t.sector_window,
+                bullish_cells: t.bullish_cells,
+                risk_cells: t.risk_cells,
+                dart_corp_code_hint: t.dart_corp_code_hint,
+            })
+            .collect();
+        tickers.sort_by(|a, b| a.ticker.cmp(&b.ticker));
+
+        Ok(Self { cells, tickers })
+    }
+
+    /// The embedded Phase 0 registry (compiled-in copies of the two config
+    /// files). Panics only if the embedded JSON is malformed, which the test
+    /// suite guards.
+    pub fn default_embedded() -> Self {
+        Self::from_json(CELL_CATALOG_JSON, TICKER_CELL_MAP_JSON)
+            .expect("embedded catalog JSON is valid")
+    }
+
+    /// Metadata for one cell.
+    pub fn cell_meta(&self, cell_id: &str) -> Option<&CellMeta> {
+        self.cells.iter().find(|c| c.cell_id == cell_id)
+    }
+
+    /// All 100 cells, ordered by cell id.
+    pub fn all_cells(&self) -> &[CellMeta] {
+        &self.cells
+    }
+
+    /// Metadata for one ticker.
+    pub fn lookup_ticker(&self, ticker: &str) -> Option<&TickerMeta> {
+        self.tickers.iter().find(|t| t.ticker == ticker)
+    }
+
+    /// All 41 tickers (31 equities + 10 ETFs), ordered by ticker code.
+    pub fn all_tickers(&self) -> &[TickerMeta] {
+        &self.tickers
+    }
+
+    /// Matches heatmap cells for a news text: cells whose (Korean/English)
+    /// keywords appear in `text` win; when nothing matches, falls back to
+    /// `default_cells` (e.g. the connector's category cells).
+    pub fn match_cells_for_text(&self, default_cells: &[String], text: &str) -> Vec<String> {
+        let lower = text.to_lowercase();
+        let matched: Vec<String> = self
+            .cells
+            .iter()
+            .filter(|c| c.matches_text(&lower))
+            .map(|c| c.cell_id.clone())
+            .collect();
+        if matched.is_empty() {
+            default_cells.to_vec()
+        } else {
+            matched
+        }
+    }
+
+    /// Estimates the polarity of `text` as read through `cell_id`, in
+    /// `-1.0..=1.0` (bullish/bearish keyword rule).
+    ///
+    /// No rule hit → `0.0`; otherwise `(bull_hits - bear_hits) / total`.
+    /// For MINE-shield cells (`C09-06`/`C09-07`) any match is adverse:
+    /// the result is forced negative (dilution / audit opinion block).
+    pub fn estimate_polarity(&self, cell_id: &str, text: &str) -> f64 {
+        let Some(cell) = self.cell_meta(cell_id) else {
+            return 0.0;
+        };
+        let lower = text.to_lowercase();
+        let bull = count_hits(&cell.polarity_rule.bullish, &lower);
+        let bear = count_hits(&cell.polarity_rule.bearish, &lower);
+        let base = if bull + bear == 0 {
+            0.0
+        } else {
+            (bull as f64 - bear as f64) / (bull + bear) as f64
+        };
+        if cell.is_mine_shield {
+            let cell_hit = cell.matches_text(&lower);
+            if !cell_hit && bull + bear == 0 {
+                return 0.0;
+            }
+            return if base < 0.0 { base } else { -1.0 };
+        }
+        base
+    }
+}
+
+/// Counts rule keywords contained in `lower_text`.
+fn count_hits(keywords: &[String], lower_text: &str) -> usize {
+    keywords
+        .iter()
+        .filter(|k| lower_text.contains(&k.to_lowercase()))
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog() -> Catalog {
+        Catalog::default_embedded()
+    }
+
+    #[test]
+    fn embedded_catalog_has_100_cells_and_41_tickers() {
+        let cat = catalog();
+        assert_eq!(cat.all_cells().len(), 100);
+        assert_eq!(cat.all_tickers().len(), 41);
+        let equities = cat
+            .all_tickers()
+            .iter()
+            .filter(|t| t.kind == "EQUITY")
+            .count();
+        let etfs = cat.all_tickers().iter().filter(|t| t.kind == "ETF").count();
+        assert_eq!(equities, 31);
+        assert_eq!(etfs, 10);
+    }
+
+    #[test]
+    fn cell_meta_lookup_and_shield_cells() {
+        let cat = catalog();
+        let cell = cat.cell_meta("C09-06").expect("C09-06 exists");
+        assert_eq!(cell.window_id, "C09");
+        assert!(cell.is_mine_shield);
+        assert!(cat.cell_meta("C09-07").unwrap().is_mine_shield);
+        assert!(!cat.cell_meta("C01-01").unwrap().is_mine_shield);
+        assert!(cat.cell_meta("C11-01").is_none());
+        // Every cell id is unique and well-formed.
+        let ids: Vec<&str> = cat.all_cells().iter().map(|c| c.cell_id.as_str()).collect();
+        assert_eq!(ids.len(), 100);
+        assert_eq!(cat.all_cells()[0].cell_id, "C01-01");
+        assert_eq!(cat.all_cells()[99].cell_id, "C10-10");
+    }
+
+    #[test]
+    fn ticker_lookup_equity_and_etf() {
+        let cat = catalog();
+        let samsung = cat.lookup_ticker("005930").expect("samsung");
+        assert_eq!(samsung.name_ko, "삼성전자");
+        assert_eq!(samsung.kind, "EQUITY");
+        assert_eq!(samsung.sector_window, "C03");
+        assert_eq!(samsung.dart_corp_code_hint.as_deref(), Some("00126380"));
+        assert!(samsung.risk_cells.contains(&"C09-08".to_string()));
+
+        let etf = cat.lookup_ticker("091160").expect("kodex gold");
+        assert_eq!(etf.kind, "ETF");
+        assert_eq!(etf.dart_corp_code_hint, None);
+        assert!(cat.lookup_ticker("999999").is_none());
+    }
+
+    #[test]
+    fn match_cells_for_text_keyword_hit_and_fallback() {
+        let cat = catalog();
+        // "연준"/"기준금리" are C01 rate-cell keywords in the registry.
+        let hit = cat.match_cells_for_text(&[], "연준이 기준금리를 인하했다");
+        assert!(!hit.is_empty());
+        assert!(hit.iter().all(|id| id.starts_with("C01")));
+        // English keywords match case-insensitively.
+        let en = cat.match_cells_for_text(&[], "FED FUNDS rate cut expected");
+        assert!(en.iter().any(|id| id == "C01-01"));
+        // No keyword anywhere → fall back to the connector default cells.
+        let defaults = vec!["C07-01".to_string(), "C07-02".to_string()];
+        let fallback = cat.match_cells_for_text(&defaults, "무관한 이야기");
+        assert_eq!(fallback, defaults);
+    }
+
+    #[test]
+    fn estimate_polarity_bullish_bearish_and_shield() {
+        let cat = catalog();
+        // Bullish rule phrase on the C01-01 macro cell.
+        let bull = cat.estimate_polarity("C01-01", "FOMC 이후 금리동결·인하 기대 상승");
+        assert!(bull > 0.0, "bullish got {bull}");
+        // Bearish rule phrase on the same cell.
+        let bear = cat.estimate_polarity("C01-01", "인플레 재가속 경고가 나왔다");
+        assert!(bear < 0.0, "bearish got {bear}");
+        // No rule hit → neutral.
+        assert_eq!(cat.estimate_polarity("C01-01", "무관한 이야기"), 0.0);
+        // Unknown cell → neutral.
+        assert_eq!(cat.estimate_polarity("C11-01", "금리 인하"), 0.0);
+        // MINE-shield cells are hard-negative on any keyword match.
+        let shield = cat.estimate_polarity("C09-06", "유상증자 물량이 쏟아진다");
+        assert!(shield < 0.0, "shield got {shield}");
+        // Unmatched text on a shield cell stays neutral.
+        assert_eq!(cat.estimate_polarity("C09-06", "무관한 이야기"), 0.0);
+    }
+
+    #[test]
+    fn load_from_dir_matches_embedded() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
+        let from_dir = Catalog::load_from_dir(&dir).expect("config dir loads");
+        assert_eq!(from_dir, catalog());
+        // Missing directory surfaces as an io error.
+        let err = Catalog::load_from_dir(Path::new("Z:/definitely/missing/dir"));
+        assert!(matches!(err, Err(CatalogError::Io(_))));
+    }
+}

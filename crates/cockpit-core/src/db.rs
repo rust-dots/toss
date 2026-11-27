@@ -5,8 +5,11 @@
 //! reader (e.g. the Tauri UI) never blocks the writer, and external actors
 //! (OpenBot) drop atomic JSON files instead of touching SQLite.
 //!
-//! Tables: `raw_items`, `cell_state`, `openbot_briefings`, `jev_decisions`,
-//! `recommended_picks`, `cell_pins`.
+//! Tables (v1.1, 8-table layout): `raw_items`, `cell_state`,
+//! `openbot_briefings`, `jev_decisions`, `recommended_picks`, `cell_pins`,
+//! `user_watchlist_holdings`, `connector_health`, plus the
+//! `trg_cell_pins_sync`/`trg_cell_pins_insert_sync` triggers that keep
+//! `cell_state.w_pin` in sync with user pin weights.
 //!
 //! **Read-only trading boundary (owner directive 2026-11-27)**: this crate
 //! never places, routes or executes orders. It collects, dedups, gates and
@@ -33,6 +36,9 @@ pub enum DbError {
     /// A path could not be converted for SQLite.
     #[error("invalid database path: {0}")]
     InvalidPath(PathBuf),
+    /// A JSON (de)serialization step failed.
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
 }
 
 /// Cockpit tables, for tests and tooling.
@@ -53,6 +59,10 @@ pub enum Table {
     RecommendedPicks,
     /// User pin/mute weights per cell.
     CellPins,
+    /// User holdings & watchlist (advisory watch targets, never orders).
+    UserWatchlistHoldings,
+    /// Source health: circuit state, token bucket, DART fail-closed switch.
+    ConnectorHealth,
 }
 
 impl Table {
@@ -65,6 +75,8 @@ impl Table {
             Table::JevDecisions => "jev_decisions",
             Table::RecommendedPicks => "recommended_picks",
             Table::CellPins => "cell_pins",
+            Table::UserWatchlistHoldings => "user_watchlist_holdings",
+            Table::ConnectorHealth => "connector_health",
         }
     }
 }
@@ -125,6 +137,212 @@ pub struct CellPinRow {
     pub cell_id: String,
     /// Pin weight (0.0 mute .. 2.0 focus).
     pub weight: f64,
+}
+
+/// One row of `user_watchlist_holdings`.
+///
+/// Advisory watch targets the user registers (held stocks or watchlist
+/// entries). Purely informational: nothing here places, routes or executes an
+/// order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WatchlistHolding {
+    /// Auto-increment id.
+    pub id: i64,
+    /// 6-digit KRX ticker code.
+    pub ticker: String,
+    /// Korean display name.
+    pub name_ko: String,
+    /// `"HOLDING"` (owned) or `"WATCH"` (watchlist only).
+    pub kind: String,
+    /// Owned quantity (shares), `None` for WATCH rows.
+    pub quantity: Option<i64>,
+    /// Average buy price, `None` for WATCH rows.
+    pub avg_price: Option<f64>,
+    /// Risk cells to monitor, as JSON array text (e.g. `["C09-08"]`).
+    pub risk_cells: String,
+    /// Latest alert level (`NONE`/`WATCH`/`WARN`/`ALERT`).
+    pub alert_level: String,
+    /// ISO-8601 UTC time of the last alert.
+    pub last_alert_at: Option<String>,
+    /// Cell that triggered the last alert.
+    pub last_alert_cell: Option<String>,
+    /// Suggested replacement ticker (rotation hint).
+    pub replace_hint_ticker: Option<String>,
+    /// Why the replacement was suggested.
+    pub replace_hint_reason: Option<String>,
+    /// `1` while the row is active, `0` after soft removal.
+    pub active: i64,
+    /// Free-form user notes.
+    pub notes: Option<String>,
+    /// ISO-8601 UTC registration time.
+    pub registered_at: String,
+    /// ISO-8601 UTC last update time.
+    pub updated_at: String,
+}
+
+/// One row of `connector_health`: per-source circuit/bucket/DART status.
+///
+/// The manual [`Default`] mirrors the SQL column defaults (`CLOSED`, zeroed
+/// counters, no keys), so `..Default::default()` builds a valid sparse row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectorHealthRow {
+    /// Connector `site_id`.
+    pub site_id: String,
+    /// Category `C01`..`C10` (empty when not category-scoped).
+    pub category: String,
+    /// Route tier from the spec (e.g. `1`/`2`), empty when unset.
+    pub route_tier: String,
+    /// Feasibility note from the spec (e.g. `OPEN`/`KEY_REQUIRED`).
+    pub feasibility: String,
+    /// Circuit state (`CLOSED`/`OPEN`/`HALF_OPEN`).
+    pub circuit_state: String,
+    /// Consecutive failure count.
+    pub consecutive_failures: i64,
+    /// ISO-8601 UTC last success time.
+    pub last_success_at: Option<String>,
+    /// ISO-8601 UTC last failure time.
+    pub last_failure_at: Option<String>,
+    /// Last observed latency in ms.
+    pub last_latency_ms: Option<i64>,
+    /// Token bucket level (0..=capacity).
+    pub tokens_available: f64,
+    /// Bucket refill rate (tokens per minute).
+    pub bucket_per_min: f64,
+    /// `1` when the API key is configured for this source.
+    pub key_configured: i64,
+    /// Fallback `site_id` when this source fail-closes.
+    pub fallback_site_id: Option<String>,
+    /// ISO-8601 UTC of the last successful DART check.
+    pub dart_last_ok_at: Option<String>,
+    /// `1` while the DART 60s fail-closed switch is tripped.
+    pub dart_fail_closed: i64,
+    /// ISO-8601 UTC last update time.
+    pub updated_at: String,
+}
+
+impl Default for ConnectorHealthRow {
+    fn default() -> Self {
+        Self {
+            site_id: String::new(),
+            category: String::new(),
+            route_tier: String::new(),
+            feasibility: String::new(),
+            circuit_state: "CLOSED".to_string(),
+            consecutive_failures: 0,
+            last_success_at: None,
+            last_failure_at: None,
+            last_latency_ms: None,
+            tokens_available: 0.0,
+            bucket_per_min: 0.0,
+            key_configured: 0,
+            fallback_site_id: None,
+            dart_last_ok_at: None,
+            dart_fail_closed: 0,
+            updated_at: String::new(),
+        }
+    }
+}
+
+/// A recommended pick with the v1.1 advisory/scoring columns.
+///
+/// Like [`RecommendedPick`], this is **advisory data only** — evidence,
+/// Korean catalyst summary, reference price guides, gate status and
+/// forward-scoring history. Nothing here places or routes an order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RichRecommendedPick {
+    /// Client-supplied idempotency key (e.g. `pick-YYYYMMDD-<ticker>`).
+    pub id: String,
+    /// Recommendation date (`YYYY-MM-DD`, KST trading day).
+    pub pick_date: String,
+    /// Ticker code (e.g. `005930`).
+    pub ticker: String,
+    /// Company name (display).
+    pub company_name: String,
+    /// Advisory verdict (`BUY`/`WATCH`/`HOLD`/`AVOID`).
+    pub verdict: String,
+    /// Rank within the day's designated picks (1 = top).
+    pub rank: i64,
+    /// Evidence heatmap cells backing the recommendation (e.g. `C03-01`).
+    pub evidence_cells: String,
+    /// Reference price guide (zone low).
+    pub reference_price_low: Option<f64>,
+    /// Reference price guide (zone high).
+    pub reference_price_high: Option<f64>,
+    /// Forward-scoring history / rationale payload as JSON text.
+    pub score_history_json: String,
+    /// Korean one-line catalyst summary.
+    pub catalyst_summary_ko: String,
+    /// Reference take-profit guide.
+    pub take_profit_guide: Option<f64>,
+    /// Reference stop-loss guide.
+    pub stop_loss_guide: Option<f64>,
+    /// Model confidence in [0,1].
+    pub confidence: Option<f64>,
+    /// `1` while the DART freshness gate has not expired for this pick.
+    pub dart_fresh: i64,
+    /// `1` when all gate checks passed.
+    pub gate_ok: i64,
+    /// `1` while no MINE-shield cell (C09-06/C09-07) is hot.
+    pub mine_cells_clear: i64,
+    /// Lifecycle status (`PROPOSED`/`SCORED`/`SHOWN`...).
+    pub status: String,
+    /// Latest forward score.
+    pub forward_score: Option<f64>,
+    /// ISO-8601 UTC time of the latest scoring run.
+    pub scored_at: Option<String>,
+    /// Latest scoring result payload as JSON text.
+    pub scored_result: Option<String>,
+}
+
+/// A `cell_state` row flagged `dirty` (pin/focus change pending re-embed).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DirtyCellRow {
+    /// Cell id `C01-01`..`C10-10`.
+    pub cell_id: String,
+    /// Pin weight synced from `cell_pins`.
+    pub w_pin: f64,
+    /// Focus tickers JSON text (`[]` when unset).
+    pub focus_tickers: String,
+    /// `1` for the two MINE-shield cells (C09-06/C09-07).
+    pub is_mine: i64,
+    /// ISO-8601 UTC update time.
+    pub updated_at: String,
+}
+
+/// Full v1.1 `cell_state` row: the base columns plus window/grid position,
+/// pin weight, dirty flag, MINE flag and focus tickers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FullCellStateRow {
+    /// Cell id `C01-01`..`C10-10`.
+    pub cell_id: String,
+    /// Attention score in [0,1].
+    pub attention_score: f64,
+    /// Polarity in [-1,1].
+    pub polarity: f64,
+    /// Color class (`emerald`/`crimson`/`amber`/`dark_glass`).
+    pub color: String,
+    /// Independent sources (U).
+    pub independent_sources: i64,
+    /// Categories (K).
+    pub categories: i64,
+    /// Velocity (V5m).
+    pub velocity_5m: i64,
+    /// ISO-8601 UTC update time.
+    pub updated_at: String,
+    /// Parent window `C01`..`C10`.
+    pub window_id: String,
+    /// Grid row inside the window (0/1).
+    pub row_idx: i64,
+    /// Grid column inside the window (0..=4).
+    pub col_idx: i64,
+    /// Pin weight synced from `cell_pins` (default 1.0).
+    pub w_pin: f64,
+    /// `1` when the cell needs a heatmap re-embed.
+    pub dirty: i64,
+    /// `1` for the two MINE-shield cells (C09-06/C09-07).
+    pub is_mine: i64,
+    /// Focus tickers JSON text (`[]` when unset).
+    pub focus_tickers: String,
 }
 
 /// A recommended pick row for `recommended_picks`.
@@ -213,6 +431,13 @@ impl Db {
                 independent_sources INTEGER NOT NULL DEFAULT 0,
                 categories         INTEGER NOT NULL DEFAULT 0,
                 velocity_5m        INTEGER NOT NULL DEFAULT 0,
+                window_id          TEXT NOT NULL DEFAULT '',
+                row_idx            INTEGER NOT NULL DEFAULT 0,
+                col_idx            INTEGER NOT NULL DEFAULT 0,
+                w_pin              REAL NOT NULL DEFAULT 1.0,
+                dirty              INTEGER NOT NULL DEFAULT 0,
+                is_mine            INTEGER NOT NULL DEFAULT 0,
+                focus_tickers      TEXT NOT NULL DEFAULT '[]',
                 updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
             );
 
@@ -243,6 +468,17 @@ impl Db {
                 reference_price_low  REAL,
                 reference_price_high REAL,
                 score_history_json  TEXT NOT NULL DEFAULT '[]',
+                catalyst_summary_ko TEXT NOT NULL DEFAULT '',
+                take_profit_guide   REAL,
+                stop_loss_guide     REAL,
+                confidence          REAL,
+                dart_fresh          INTEGER NOT NULL DEFAULT 1,
+                gate_ok             INTEGER NOT NULL DEFAULT 0,
+                mine_cells_clear    INTEGER NOT NULL DEFAULT 1,
+                status              TEXT NOT NULL DEFAULT 'PROPOSED',
+                forward_score       REAL,
+                scored_at           TEXT,
+                scored_result       TEXT,
                 created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
             );
             CREATE INDEX IF NOT EXISTS idx_recommended_picks_date ON recommended_picks(pick_date);
@@ -252,16 +488,86 @@ impl Db {
                 weight       REAL NOT NULL DEFAULT 1.0,
                 updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
             );
+
+            CREATE TABLE IF NOT EXISTS user_watchlist_holdings (
+                id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticker               TEXT NOT NULL,
+                name_ko              TEXT NOT NULL,
+                kind                 TEXT NOT NULL CHECK(kind IN ('HOLDING','WATCH')),
+                quantity             INTEGER,
+                avg_price            REAL,
+                risk_cells           TEXT NOT NULL DEFAULT '[]',
+                alert_level          TEXT NOT NULL DEFAULT 'NONE',
+                last_alert_at        TEXT,
+                last_alert_cell      TEXT,
+                replace_hint_ticker  TEXT,
+                replace_hint_reason  TEXT,
+                active               INTEGER NOT NULL DEFAULT 1,
+                notes                TEXT,
+                registered_at        TEXT NOT NULL,
+                updated_at           TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_watchlist_ticker_kind
+                ON user_watchlist_holdings (ticker, kind);
+            CREATE INDEX IF NOT EXISTS idx_watchlist_active_alert
+                ON user_watchlist_holdings (active, alert_level, updated_at DESC);
+
+            CREATE TABLE IF NOT EXISTS connector_health (
+                site_id              TEXT PRIMARY KEY,
+                category             TEXT NOT NULL DEFAULT '',
+                route_tier           TEXT NOT NULL DEFAULT '',
+                feasibility          TEXT NOT NULL DEFAULT '',
+                circuit_state        TEXT NOT NULL DEFAULT 'CLOSED',
+                consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                last_success_at      TEXT,
+                last_failure_at      TEXT,
+                last_latency_ms      INTEGER,
+                tokens_available     REAL NOT NULL DEFAULT 0.0,
+                bucket_per_min       REAL NOT NULL DEFAULT 0.0,
+                key_configured       INTEGER NOT NULL DEFAULT 0,
+                fallback_site_id     TEXT,
+                dart_last_ok_at      TEXT,
+                dart_fail_closed     INTEGER NOT NULL DEFAULT 0,
+                updated_at           TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_connector_health_circuit
+                ON connector_health (circuit_state, updated_at);
+
+            CREATE TRIGGER IF NOT EXISTS trg_cell_pins_sync
+            AFTER UPDATE ON cell_pins
+            BEGIN
+                UPDATE cell_state
+                   SET w_pin = NEW.weight,
+                       dirty = 1,
+                       updated_at = NEW.updated_at
+                 WHERE cell_id = NEW.cell_id;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_cell_pins_insert_sync
+            AFTER INSERT ON cell_pins
+            BEGIN
+                UPDATE cell_state
+                   SET w_pin = NEW.weight,
+                       dirty = 1,
+                       updated_at = NEW.updated_at
+                 WHERE cell_id = NEW.cell_id;
+            END;
             "#,
         )?;
         // Seed all 100 cells so the UI can read a full grid from day one.
-        let mut stmt = self
-            .conn
-            .prepare("INSERT OR IGNORE INTO cell_state (cell_id) VALUES (?1)")?;
+        let mut stmt = self.conn.prepare(
+            "INSERT OR IGNORE INTO cell_state
+                 (cell_id, window_id, row_idx, col_idx, is_mine)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
         for row in 1..=10u8 {
             for col in 1..=10u8 {
                 let cell_id = format!("C{row:02}-{col:02}");
-                stmt.execute(params![cell_id])?;
+                let window_id = format!("C{row:02}");
+                let row_idx = if col <= 5 { 0 } else { 1 };
+                let col_idx = (col - 1) % 5;
+                let is_mine = matches!(&cell_id[..], "C09-06" | "C09-07") as i64;
+                stmt.execute(params![cell_id, window_id, row_idx, col_idx, is_mine])?;
             }
         }
         Ok(())
@@ -422,6 +728,121 @@ impl Db {
         Ok(w)
     }
 
+    /// Lists all 100 cell state rows including the v1.1 columns
+    /// (`window_id`, `row_idx`, `col_idx`, `w_pin`, `dirty`, `is_mine`,
+    /// `focus_tickers`), ordered by cell id.
+    pub fn list_all_cell_states(&self) -> Result<Vec<FullCellStateRow>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT cell_id, attention_score, polarity, color,
+                    independent_sources, categories, velocity_5m, updated_at,
+                    window_id, row_idx, col_idx, w_pin, dirty, is_mine, focus_tickers
+             FROM cell_state ORDER BY cell_id ASC",
+        )?;
+        let rows = stmt.query_map([], map_full_cell_state)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Upserts one cell state row including the v1.1 columns.
+    pub fn upsert_cell_state_full(&self, row: &FullCellStateRow) -> Result<(), DbError> {
+        self.conn.execute(
+            "INSERT INTO cell_state (cell_id, attention_score, polarity, color,
+                                     independent_sources, categories, velocity_5m, updated_at,
+                                     window_id, row_idx, col_idx, w_pin, dirty, is_mine,
+                                     focus_tickers)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT(cell_id) DO UPDATE SET
+                attention_score=excluded.attention_score,
+                polarity=excluded.polarity,
+                color=excluded.color,
+                independent_sources=excluded.independent_sources,
+                categories=excluded.categories,
+                velocity_5m=excluded.velocity_5m,
+                updated_at=excluded.updated_at,
+                window_id=excluded.window_id,
+                row_idx=excluded.row_idx,
+                col_idx=excluded.col_idx,
+                w_pin=excluded.w_pin,
+                dirty=excluded.dirty,
+                is_mine=excluded.is_mine,
+                focus_tickers=excluded.focus_tickers",
+            params![
+                row.cell_id,
+                row.attention_score,
+                row.polarity,
+                row.color,
+                row.independent_sources,
+                row.categories,
+                row.velocity_5m,
+                row.updated_at,
+                row.window_id,
+                row.row_idx,
+                row.col_idx,
+                row.w_pin,
+                row.dirty,
+                row.is_mine,
+                row.focus_tickers
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Takes all dirty cells and clears the flag in one transaction
+    /// (read `WHERE dirty = 1`, then `UPDATE ... SET dirty = 0`).
+    pub fn take_dirty_cells(&self) -> Result<Vec<DirtyCellRow>, DbError> {
+        let mut rows = Vec::new();
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "SELECT cell_id, w_pin, focus_tickers, is_mine, updated_at
+                 FROM cell_state WHERE dirty = 1 ORDER BY cell_id ASC",
+            )?;
+            let mapped = stmt.query_map([], |r| {
+                Ok(DirtyCellRow {
+                    cell_id: r.get(0)?,
+                    w_pin: r.get(1)?,
+                    focus_tickers: r.get(2)?,
+                    is_mine: r.get(3)?,
+                    updated_at: r.get(4)?,
+                })
+            })?;
+            rows.extend(mapped.collect::<Result<Vec<_>, _>>()?);
+        }
+        tx.execute("UPDATE cell_state SET dirty = 0 WHERE dirty = 1", [])?;
+        tx.commit()?;
+        Ok(rows)
+    }
+
+    /// Flags one cell as dirty (e.g. after a heatmap state change).
+    pub fn mark_cell_dirty(&self, cell_id: &str) -> Result<(), DbError> {
+        self.conn.execute(
+            "UPDATE cell_state SET dirty = 1, updated_at = ?2 WHERE cell_id = ?1",
+            params![cell_id, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    /// Stores the tickers currently in focus for the given risk cells and
+    /// flags those cells dirty (design doc §4: hold/watch focus routing).
+    pub fn set_focus_tickers(
+        &self,
+        focus_code: Option<&str>,
+        risk_cells: &[String],
+        now_iso: &str,
+    ) -> Result<(), DbError> {
+        let json = serde_json::to_string(&focus_code.unwrap_or(""))?;
+        let tx = self.conn.unchecked_transaction()?;
+        for cell in risk_cells {
+            tx.execute(
+                "UPDATE cell_state
+                    SET focus_tickers = ?2, dirty = 1, updated_at = ?3
+                  WHERE cell_id = ?1",
+                params![cell, json, now_iso],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Upserts a recommended pick (advisory data only — never an order).
     pub fn upsert_recommended_pick(&self, pick: &RecommendedPick) -> Result<(), DbError> {
         self.conn.execute(
@@ -466,6 +887,316 @@ impl Db {
              FROM recommended_picks WHERE pick_date = ?1 ORDER BY rank ASC, ticker ASC",
         )?;
         let rows = stmt.query_map(params![pick_date], map_recommended_pick)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Upserts a rich recommended pick (v1.1 advisory columns).
+    pub fn upsert_rich_recommended_pick(&self, pick: &RichRecommendedPick) -> Result<(), DbError> {
+        self.conn.execute(
+            "INSERT INTO recommended_picks (id, pick_date, ticker, company_name, verdict, rank,
+                                            evidence_cells, reference_price_low, reference_price_high,
+                                            score_history_json, catalyst_summary_ko,
+                                            take_profit_guide, stop_loss_guide, confidence,
+                                            dart_fresh, gate_ok, mine_cells_clear, status,
+                                            forward_score, scored_at, scored_result)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+             ON CONFLICT(id) DO UPDATE SET
+                pick_date=excluded.pick_date,
+                ticker=excluded.ticker,
+                company_name=excluded.company_name,
+                verdict=excluded.verdict,
+                rank=excluded.rank,
+                evidence_cells=excluded.evidence_cells,
+                reference_price_low=excluded.reference_price_low,
+                reference_price_high=excluded.reference_price_high,
+                score_history_json=excluded.score_history_json,
+                catalyst_summary_ko=excluded.catalyst_summary_ko,
+                take_profit_guide=excluded.take_profit_guide,
+                stop_loss_guide=excluded.stop_loss_guide,
+                confidence=excluded.confidence,
+                dart_fresh=excluded.dart_fresh,
+                gate_ok=excluded.gate_ok,
+                mine_cells_clear=excluded.mine_cells_clear,
+                status=excluded.status,
+                forward_score=excluded.forward_score,
+                scored_at=excluded.scored_at,
+                scored_result=excluded.scored_result",
+            params![
+                pick.id,
+                pick.pick_date,
+                pick.ticker,
+                pick.company_name,
+                pick.verdict,
+                pick.rank,
+                pick.evidence_cells,
+                pick.reference_price_low,
+                pick.reference_price_high,
+                pick.score_history_json,
+                pick.catalyst_summary_ko,
+                pick.take_profit_guide,
+                pick.stop_loss_guide,
+                pick.confidence,
+                pick.dart_fresh,
+                pick.gate_ok,
+                pick.mine_cells_clear,
+                pick.status,
+                pick.forward_score,
+                pick.scored_at,
+                pick.scored_result
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Lists rich recommended picks for a date, ranked ascending.
+    pub fn list_rich_picks_for_date(
+        &self,
+        pick_date: &str,
+    ) -> Result<Vec<RichRecommendedPick>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, pick_date, ticker, company_name, verdict, rank,
+                    evidence_cells, reference_price_low, reference_price_high, score_history_json,
+                    catalyst_summary_ko, take_profit_guide, stop_loss_guide, confidence,
+                    dart_fresh, gate_ok, mine_cells_clear, status, forward_score, scored_at,
+                    scored_result
+             FROM recommended_picks WHERE pick_date = ?1 ORDER BY rank ASC, ticker ASC",
+        )?;
+        let rows = stmt.query_map(params![pick_date], map_rich_pick)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Updates the lifecycle status and forward-scoring result of a pick.
+    pub fn update_pick_status_and_score(
+        &self,
+        id: &str,
+        status: &str,
+        forward_score: Option<f64>,
+        scored_at: Option<&str>,
+        scored_result: Option<&str>,
+    ) -> Result<(), DbError> {
+        self.conn.execute(
+            "UPDATE recommended_picks
+                SET status = ?2, forward_score = ?3, scored_at = ?4, scored_result = ?5
+              WHERE id = ?1",
+            params![id, status, forward_score, scored_at, scored_result],
+        )?;
+        Ok(())
+    }
+
+    /// Lists picks that have been forward-scored (latest first).
+    pub fn list_scored_picks(&self) -> Result<Vec<RichRecommendedPick>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, pick_date, ticker, company_name, verdict, rank,
+                    evidence_cells, reference_price_low, reference_price_high, score_history_json,
+                    catalyst_summary_ko, take_profit_guide, stop_loss_guide, confidence,
+                    dart_fresh, gate_ok, mine_cells_clear, status, forward_score, scored_at,
+                    scored_result
+             FROM recommended_picks
+             WHERE scored_at IS NOT NULL
+             ORDER BY scored_at DESC, rank ASC, ticker ASC",
+        )?;
+        let rows = stmt.query_map([], map_rich_pick)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Lists the most recently published raw items (newest first).
+    pub fn list_recent_raw_items(&self, limit: usize) -> Result<Vec<RawItem>, DbError> {
+        let sql = format!(
+            "SELECT id, site_id, domain, title, url, published_at, category, payload_json
+             FROM raw_items ORDER BY published_at DESC LIMIT {}",
+            limit as i64
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], map_raw_item)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Upserts one user watchlist/holding row keyed by (ticker, kind).
+    #[allow(clippy::too_many_arguments)] // flat upsert signature mirrors the table columns
+    pub fn upsert_watchlist_holding(
+        &self,
+        ticker: &str,
+        name_ko: &str,
+        kind: &str,
+        quantity: Option<i64>,
+        avg_price: Option<f64>,
+        risk_cells: &[String],
+        notes: Option<&str>,
+        now_iso: &str,
+    ) -> Result<WatchlistHolding, DbError> {
+        let risk_cells_json = serde_json::to_string(risk_cells)?;
+        // Preserve the original registration time on update.
+        let registered_at: String = self
+            .conn
+            .query_row(
+                "SELECT registered_at FROM user_watchlist_holdings
+                 WHERE ticker = ?1 AND kind = ?2",
+                params![ticker, kind],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| now_iso.to_string());
+        self.conn.execute(
+            "INSERT INTO user_watchlist_holdings (ticker, name_ko, kind, quantity, avg_price,
+                                                  risk_cells, notes, registered_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(ticker, kind) DO UPDATE SET
+                name_ko=excluded.name_ko,
+                quantity=excluded.quantity,
+                avg_price=excluded.avg_price,
+                risk_cells=excluded.risk_cells,
+                notes=excluded.notes,
+                active=1,
+                updated_at=excluded.updated_at",
+            params![
+                ticker,
+                name_ko,
+                kind,
+                quantity,
+                avg_price,
+                risk_cells_json,
+                notes,
+                registered_at,
+                now_iso
+            ],
+        )?;
+        Ok(self
+            .get_watchlist_holding(ticker, kind)?
+            .expect("row exists after upsert"))
+    }
+
+    /// Fetches one watchlist row by (ticker, kind).
+    fn get_watchlist_holding(
+        &self,
+        ticker: &str,
+        kind: &str,
+    ) -> Result<Option<WatchlistHolding>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, ticker, name_ko, kind, quantity, avg_price, risk_cells, alert_level,
+                    last_alert_at, last_alert_cell, replace_hint_ticker, replace_hint_reason,
+                    active, notes, registered_at, updated_at
+             FROM user_watchlist_holdings WHERE ticker = ?1 AND kind = ?2",
+        )?;
+        Ok(stmt
+            .query_row(params![ticker, kind], map_watchlist_holding)
+            .optional()?)
+    }
+
+    /// Soft-removes (deactivates) a watchlist row; returns whether an active
+    /// row was found (a second call on the same id is a no-op → `false`).
+    pub fn remove_watchlist_holding(&self, id: i64, now_iso: &str) -> Result<bool, DbError> {
+        let n = self.conn.execute(
+            "UPDATE user_watchlist_holdings SET active = 0, updated_at = ?2
+             WHERE id = ?1 AND active = 1",
+            params![id, now_iso],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Lists active (not soft-removed) watchlist rows, most recently updated
+    /// first.
+    pub fn list_active_watchlist(&self) -> Result<Vec<WatchlistHolding>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, ticker, name_ko, kind, quantity, avg_price, risk_cells, alert_level,
+                    last_alert_at, last_alert_cell, replace_hint_ticker, replace_hint_reason,
+                    active, notes, registered_at, updated_at
+             FROM user_watchlist_holdings
+             WHERE active = 1
+             ORDER BY updated_at DESC, id ASC",
+        )?;
+        let rows = stmt.query_map([], map_watchlist_holding)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Records the latest alert verdict for a watchlist row.
+    pub fn update_watchlist_alert(
+        &self,
+        id: i64,
+        alert_level: &str,
+        last_alert_cell: Option<&str>,
+        replace_hint_ticker: Option<&str>,
+        replace_hint_reason: Option<&str>,
+        now_iso: &str,
+    ) -> Result<(), DbError> {
+        self.conn.execute(
+            "UPDATE user_watchlist_holdings
+                SET alert_level = ?2,
+                    last_alert_at = ?3,
+                    last_alert_cell = ?4,
+                    replace_hint_ticker = ?5,
+                    replace_hint_reason = ?6,
+                    updated_at = ?7
+              WHERE id = ?1",
+            params![
+                id,
+                alert_level,
+                now_iso,
+                last_alert_cell,
+                replace_hint_ticker,
+                replace_hint_reason,
+                now_iso
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Upserts one connector health row.
+    pub fn upsert_connector_health(&self, row: &ConnectorHealthRow) -> Result<(), DbError> {
+        self.conn.execute(
+            "INSERT INTO connector_health (site_id, category, route_tier, feasibility,
+                                           circuit_state, consecutive_failures, last_success_at,
+                                           last_failure_at, last_latency_ms, tokens_available,
+                                           bucket_per_min, key_configured, fallback_site_id,
+                                           dart_last_ok_at, dart_fail_closed, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             ON CONFLICT(site_id) DO UPDATE SET
+                category=excluded.category,
+                route_tier=excluded.route_tier,
+                feasibility=excluded.feasibility,
+                circuit_state=excluded.circuit_state,
+                consecutive_failures=excluded.consecutive_failures,
+                last_success_at=excluded.last_success_at,
+                last_failure_at=excluded.last_failure_at,
+                last_latency_ms=excluded.last_latency_ms,
+                tokens_available=excluded.tokens_available,
+                bucket_per_min=excluded.bucket_per_min,
+                key_configured=excluded.key_configured,
+                fallback_site_id=excluded.fallback_site_id,
+                dart_last_ok_at=excluded.dart_last_ok_at,
+                dart_fail_closed=excluded.dart_fail_closed,
+                updated_at=excluded.updated_at",
+            params![
+                row.site_id,
+                row.category,
+                row.route_tier,
+                row.feasibility,
+                row.circuit_state,
+                row.consecutive_failures,
+                row.last_success_at,
+                row.last_failure_at,
+                row.last_latency_ms,
+                row.tokens_available,
+                row.bucket_per_min,
+                row.key_configured,
+                row.fallback_site_id,
+                row.dart_last_ok_at,
+                row.dart_fail_closed,
+                row.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Lists all connector health rows, ordered by site id.
+    pub fn list_connector_health(&self) -> Result<Vec<ConnectorHealthRow>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT site_id, category, route_tier, feasibility, circuit_state,
+                    consecutive_failures, last_success_at, last_failure_at, last_latency_ms,
+                    tokens_available, bucket_per_min, key_configured, fallback_site_id,
+                    dart_last_ok_at, dart_fail_closed, updated_at
+             FROM connector_health ORDER BY site_id ASC",
+        )?;
+        let rows = stmt.query_map([], map_connector_health)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -526,6 +1257,94 @@ fn map_recommended_pick(r: &rusqlite::Row<'_>) -> rusqlite::Result<RecommendedPi
         reference_price_low: r.get(7)?,
         reference_price_high: r.get(8)?,
         score_history_json: r.get(9)?,
+    })
+}
+
+fn map_full_cell_state(r: &rusqlite::Row<'_>) -> rusqlite::Result<FullCellStateRow> {
+    Ok(FullCellStateRow {
+        cell_id: r.get(0)?,
+        attention_score: r.get(1)?,
+        polarity: r.get(2)?,
+        color: r.get(3)?,
+        independent_sources: r.get(4)?,
+        categories: r.get(5)?,
+        velocity_5m: r.get(6)?,
+        updated_at: r.get(7)?,
+        window_id: r.get(8)?,
+        row_idx: r.get(9)?,
+        col_idx: r.get(10)?,
+        w_pin: r.get(11)?,
+        dirty: r.get(12)?,
+        is_mine: r.get(13)?,
+        focus_tickers: r.get(14)?,
+    })
+}
+
+fn map_rich_pick(r: &rusqlite::Row<'_>) -> rusqlite::Result<RichRecommendedPick> {
+    Ok(RichRecommendedPick {
+        id: r.get(0)?,
+        pick_date: r.get(1)?,
+        ticker: r.get(2)?,
+        company_name: r.get(3)?,
+        verdict: r.get(4)?,
+        rank: r.get(5)?,
+        evidence_cells: r.get(6)?,
+        reference_price_low: r.get(7)?,
+        reference_price_high: r.get(8)?,
+        score_history_json: r.get(9)?,
+        catalyst_summary_ko: r.get(10)?,
+        take_profit_guide: r.get(11)?,
+        stop_loss_guide: r.get(12)?,
+        confidence: r.get(13)?,
+        dart_fresh: r.get(14)?,
+        gate_ok: r.get(15)?,
+        mine_cells_clear: r.get(16)?,
+        status: r.get(17)?,
+        forward_score: r.get(18)?,
+        scored_at: r.get(19)?,
+        scored_result: r.get(20)?,
+    })
+}
+
+fn map_watchlist_holding(r: &rusqlite::Row<'_>) -> rusqlite::Result<WatchlistHolding> {
+    Ok(WatchlistHolding {
+        id: r.get(0)?,
+        ticker: r.get(1)?,
+        name_ko: r.get(2)?,
+        kind: r.get(3)?,
+        quantity: r.get(4)?,
+        avg_price: r.get(5)?,
+        risk_cells: r.get(6)?,
+        alert_level: r.get(7)?,
+        last_alert_at: r.get(8)?,
+        last_alert_cell: r.get(9)?,
+        replace_hint_ticker: r.get(10)?,
+        replace_hint_reason: r.get(11)?,
+        active: r.get(12)?,
+        notes: r.get(13)?,
+        registered_at: r.get(14)?,
+        updated_at: r.get(15)?,
+    })
+}
+
+fn map_connector_health(r: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectorHealthRow> {
+    Ok(ConnectorHealthRow {
+        site_id: r.get(0)?,
+        category: r.get(1)?,
+        route_tier: r.get(2)?,
+        feasibility: r.get(3)?,
+        circuit_state: r.get(4)?,
+        consecutive_failures: r.get(5)?,
+        last_success_at: r.get(6)?,
+        last_failure_at: r.get(7)?,
+        last_latency_ms: r.get(8)?,
+        tokens_available: r.get(9)?,
+        bucket_per_min: r.get(10)?,
+        key_configured: r.get(11)?,
+        fallback_site_id: r.get(12)?,
+        dart_last_ok_at: r.get(13)?,
+        dart_fail_closed: r.get(14)?,
+        updated_at: r.get(15)?,
     })
 }
 
@@ -695,5 +1514,322 @@ mod tests {
         // Duplicate briefing id upserts.
         db.insert_openbot_briefing("b-1", "2026-11-27", r#"{"picks":[1]}"#)
             .unwrap();
+    }
+
+    #[test]
+    fn seeds_window_grid_and_mine_flags() {
+        let db = Db::open_in_memory().unwrap();
+        let all = db.list_all_cell_states().unwrap();
+        assert_eq!(all.len(), 100);
+        let c0101 = &all[0];
+        assert_eq!(c0101.cell_id, "C01-01");
+        assert_eq!(c0101.window_id, "C01");
+        assert_eq!(c0101.row_idx, 0);
+        assert_eq!(c0101.col_idx, 0);
+        assert_eq!(c0101.w_pin, 1.0);
+        assert_eq!(c0101.dirty, 0);
+        // C01-06 is the 6th column → second grid row (row_idx=1, col_idx=0).
+        let c0106 = all.iter().find(|c| c.cell_id == "C01-06").unwrap();
+        assert_eq!((c0106.row_idx, c0106.col_idx), (1, 0));
+        // MINE-shield flags only on C09-06 / C09-07.
+        let mine: Vec<&str> = all
+            .iter()
+            .filter(|c| c.is_mine == 1)
+            .map(|c| c.cell_id.as_str())
+            .collect();
+        assert_eq!(mine, vec!["C09-06", "C09-07"]);
+    }
+
+    #[test]
+    fn cell_pin_trigger_syncs_w_pin_and_dirty() {
+        let db = Db::open_in_memory().unwrap();
+        let now = Utc::now();
+        db.set_cell_pin("C05-04", 2.0, now).unwrap();
+        let full = db
+            .list_all_cell_states()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.cell_id == "C05-04")
+            .unwrap();
+        assert_eq!(full.w_pin, 2.0);
+        assert_eq!(full.dirty, 1);
+        // Update path of the trigger also fires.
+        db.set_cell_pin("C05-04", 0.0, now).unwrap();
+        let full = db
+            .list_all_cell_states()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.cell_id == "C05-04")
+            .unwrap();
+        assert_eq!(full.w_pin, 0.0);
+        assert_eq!(full.dirty, 1);
+    }
+
+    #[test]
+    fn dirty_cells_take_and_mark() {
+        let db = Db::open_in_memory().unwrap();
+        // Empty at seed time.
+        assert!(db.take_dirty_cells().unwrap().is_empty());
+        db.mark_cell_dirty("C02-03").unwrap();
+        db.mark_cell_dirty("C02-04").unwrap();
+        let taken = db.take_dirty_cells().unwrap();
+        let ids: Vec<&str> = taken.iter().map(|c| c.cell_id.as_str()).collect();
+        assert_eq!(ids, vec!["C02-03", "C02-04"]);
+        // Consumed: the flag is cleared transactionally.
+        assert!(db.take_dirty_cells().unwrap().is_empty());
+        let states = db.list_all_cell_states().unwrap();
+        assert!(states.iter().all(|c| c.dirty == 0));
+        // Marking an unknown cell is a silent no-op.
+        db.mark_cell_dirty("C99-99").unwrap();
+    }
+
+    #[test]
+    fn focus_tickers_update_and_flag_dirty() {
+        let db = Db::open_in_memory().unwrap();
+        let cells = vec!["C09-08".to_string(), "C01-03".to_string()];
+        db.set_focus_tickers(Some("005930"), &cells, "2026-11-27T09:00:00Z")
+            .unwrap();
+        let states = db.list_all_cell_states().unwrap();
+        let c0908 = states.iter().find(|c| c.cell_id == "C09-08").unwrap();
+        assert_eq!(c0908.focus_tickers, "\"005930\"");
+        assert_eq!(c0908.dirty, 1);
+        let c0103 = states.iter().find(|c| c.cell_id == "C01-03").unwrap();
+        assert_eq!(c0103.focus_tickers, "\"005930\"");
+        // Other cells untouched.
+        let c0201 = states.iter().find(|c| c.cell_id == "C02-01").unwrap();
+        assert_eq!(c0201.focus_tickers, "[]");
+        assert_eq!(c0201.dirty, 0);
+        // None clears the focus back to an empty marker.
+        db.set_focus_tickers(None, &cells, "2026-11-27T09:05:00Z")
+            .unwrap();
+        let states = db.list_all_cell_states().unwrap();
+        let c0908 = states.iter().find(|c| c.cell_id == "C09-08").unwrap();
+        assert_eq!(c0908.focus_tickers, "\"\"");
+    }
+
+    #[test]
+    fn full_cell_state_round_trip() {
+        let db = Db::open_in_memory().unwrap();
+        let row = FullCellStateRow {
+            cell_id: "C03-01".into(),
+            attention_score: 0.9,
+            polarity: -0.4,
+            color: "crimson".into(),
+            independent_sources: 5,
+            categories: 3,
+            velocity_5m: 2,
+            updated_at: "2026-11-27T09:00:00Z".into(),
+            window_id: "C03".into(),
+            row_idx: 0,
+            col_idx: 0,
+            w_pin: 1.5,
+            dirty: 1,
+            is_mine: 0,
+            focus_tickers: r#"["005930"]"#.into(),
+        };
+        db.upsert_cell_state_full(&row).unwrap();
+        let got = db.list_all_cell_states().unwrap();
+        let c0301 = got.iter().find(|c| c.cell_id == "C03-01").unwrap();
+        assert_eq!(c0301, &row);
+    }
+
+    #[test]
+    fn watchlist_upsert_list_alert_and_soft_remove() {
+        let db = Db::open_in_memory().unwrap();
+        let risk = vec!["C09-08".to_string(), "C01-03".to_string()];
+        let h = db
+            .upsert_watchlist_holding(
+                "005930",
+                "삼성전자",
+                "HOLDING",
+                Some(100),
+                Some(70_000.0),
+                &risk,
+                Some("메인 보유"),
+                "2026-11-27T09:00:00Z",
+            )
+            .unwrap();
+        assert_eq!(h.risk_cells, r#"["C09-08","C01-03"]"#);
+        assert_eq!(h.alert_level, "NONE");
+        assert_eq!(h.active, 1);
+        // Re-upsert updates in place, preserving registered_at and id.
+        let h2 = db
+            .upsert_watchlist_holding(
+                "005930",
+                "삼성전자",
+                "HOLDING",
+                Some(150),
+                Some(71_000.0),
+                &risk,
+                None,
+                "2026-11-27T10:00:00Z",
+            )
+            .unwrap();
+        assert_eq!(h2.id, h.id);
+        assert_eq!(h2.registered_at, "2026-11-27T09:00:00Z");
+        assert_eq!(h2.quantity, Some(150));
+        assert_eq!(h2.notes, None);
+        // WATCH row with the same ticker is a separate (ticker, kind) row.
+        let w = db
+            .upsert_watchlist_holding(
+                "005930",
+                "삼성전자",
+                "WATCH",
+                None,
+                None,
+                &risk,
+                None,
+                "2026-11-27T10:00:00Z",
+            )
+            .unwrap();
+        assert_ne!(w.id, h.id);
+        assert_eq!(db.list_active_watchlist().unwrap().len(), 2);
+        // Alert update.
+        db.update_watchlist_alert(
+            h.id,
+            "ALERT",
+            Some("C09-08"),
+            Some("000660"),
+            Some("지뢰 셀 급등보"),
+            "2026-11-27T11:00:00Z",
+        )
+        .unwrap();
+        let listed = db.list_active_watchlist().unwrap();
+        let alerted = listed.iter().find(|r| r.id == h.id).unwrap();
+        assert_eq!(alerted.alert_level, "ALERT");
+        assert_eq!(alerted.last_alert_cell.as_deref(), Some("C09-08"));
+        assert_eq!(alerted.replace_hint_ticker.as_deref(), Some("000660"));
+        // Soft remove hides the row but keeps it in the table.
+        assert!(db
+            .remove_watchlist_holding(w.id, "2026-11-27T12:00:00Z")
+            .unwrap());
+        assert!(!db
+            .remove_watchlist_holding(w.id, "2026-11-27T12:00:00Z")
+            .unwrap());
+        let listed = db.list_active_watchlist().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, h.id);
+        assert_eq!(db.count_raw_items().unwrap(), 0); // unrelated sanity
+    }
+
+    #[test]
+    fn connector_health_round_trip() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(db.list_connector_health().unwrap().is_empty());
+        let row = ConnectorHealthRow {
+            site_id: "dart".into(),
+            category: "C09".into(),
+            route_tier: "1".into(),
+            feasibility: "KEY_REQUIRED".into(),
+            circuit_state: "OPEN".into(),
+            consecutive_failures: 3,
+            last_success_at: Some("2026-11-27T08:00:00Z".into()),
+            last_failure_at: Some("2026-11-27T08:59:00Z".into()),
+            last_latency_ms: Some(812),
+            tokens_available: 0.5,
+            bucket_per_min: 6.0,
+            key_configured: 1,
+            fallback_site_id: Some("kind".into()),
+            dart_last_ok_at: Some("2026-11-27T08:00:00Z".into()),
+            dart_fail_closed: 1,
+            updated_at: "2026-11-27T09:00:00Z".into(),
+        };
+        db.upsert_connector_health(&row).unwrap();
+        // Upsert overwrites by site_id.
+        let mut updated = row.clone();
+        updated.circuit_state = "CLOSED".into();
+        updated.consecutive_failures = 0;
+        db.upsert_connector_health(&updated).unwrap();
+        let all = db.list_connector_health().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0], updated);
+        // Defaults applied for sparse rows (serde defaults mirror SQL ones).
+        let sparse = ConnectorHealthRow {
+            site_id: "fred".into(),
+            updated_at: "2026-11-27T09:00:00Z".into(),
+            ..Default::default()
+        };
+        db.upsert_connector_health(&sparse).unwrap();
+        let all = db.list_connector_health().unwrap();
+        assert_eq!(all.len(), 2);
+        let fred = all.iter().find(|r| r.site_id == "fred").unwrap();
+        assert_eq!(fred.circuit_state, "CLOSED");
+        assert_eq!(fred.consecutive_failures, 0);
+        assert_eq!(fred.tokens_available, 0.0);
+        assert_eq!(fred.key_configured, 0);
+    }
+
+    #[test]
+    fn rich_pick_round_trip_status_and_score() {
+        let db = Db::open_in_memory().unwrap();
+        let pick = RichRecommendedPick {
+            id: "pick-20261127-005930".into(),
+            pick_date: "2026-11-27".into(),
+            ticker: "005930".into(),
+            company_name: "삼성전자".into(),
+            verdict: "BUY".into(),
+            rank: 1,
+            evidence_cells: "C03-01,C09-09".into(),
+            reference_price_low: Some(70_000.0),
+            reference_price_high: Some(75_000.0),
+            score_history_json: "[]".into(),
+            catalyst_summary_ko: "FOMC 비둘기파 + 목표가 상향".into(),
+            take_profit_guide: Some(82_000.0),
+            stop_loss_guide: Some(68_000.0),
+            confidence: Some(0.82),
+            dart_fresh: 1,
+            gate_ok: 1,
+            mine_cells_clear: 1,
+            status: "PROPOSED".into(),
+            forward_score: None,
+            scored_at: None,
+            scored_result: None,
+        };
+        db.upsert_rich_recommended_pick(&pick).unwrap();
+        let got = db.list_rich_picks_for_date("2026-11-27").unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0], pick);
+        // Not on another date, and not yet "scored".
+        assert!(db
+            .list_rich_picks_for_date("2026-11-28")
+            .unwrap()
+            .is_empty());
+        assert!(db.list_scored_picks().unwrap().is_empty());
+        // Status/score update flows into the scored list.
+        db.update_pick_status_and_score(
+            &pick.id,
+            "SCORED",
+            Some(0.87),
+            Some("2026-11-27T09:30:00Z"),
+            Some(r#"{"forward":0.87}"#),
+        )
+        .unwrap();
+        let scored = db.list_scored_picks().unwrap();
+        assert_eq!(scored.len(), 1);
+        assert_eq!(scored[0].status, "SCORED");
+        assert_eq!(scored[0].forward_score, Some(0.87));
+        assert_eq!(
+            scored[0].scored_result.as_deref(),
+            Some(r#"{"forward":0.87}"#)
+        );
+        // The legacy plain pick API still reads the same row.
+        let legacy = db.recommended_picks_for_date("2026-11-27").unwrap();
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].ticker, "005930");
+    }
+
+    #[test]
+    fn recent_raw_items_newest_first_with_limit() {
+        let db = Db::open_in_memory().unwrap();
+        db.upsert_raw_item(&sample_item(1)).unwrap();
+        db.upsert_raw_item(&sample_item(2)).unwrap();
+        db.upsert_raw_item(&sample_item(3)).unwrap();
+        let recent = db.list_recent_raw_items(2).unwrap();
+        assert_eq!(recent.len(), 2);
+        // All sample items share one published_at, so stable order suffices.
+        assert!(recent
+            .iter()
+            .all(|i| i.published_at == "2026-11-27T09:00:00Z"));
+        assert_eq!(db.list_recent_raw_items(10).unwrap().len(), 3);
     }
 }
