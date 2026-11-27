@@ -10,6 +10,9 @@
 `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`
 모두 통과. 외부 API 키 없이 오프라인 유닛 테스트로만 동작을 검증했다.
 
+- 초기 스캐폴드 보고: 커밋 `8248337`
+- 읽기 전용 경계 반영(`recommended_picks` 전환): 커밋 `259abfa`
+
 ## 2. 워크스페이스 구조
 
 ```
@@ -22,7 +25,8 @@ crates/cockpit-core/
   src/heatmap.rs              # 100셀 Heatmap, attention_score, CellColor, PinWeight
   src/dedup.rs                # SyndicationDedup: eTLD+1, 통신사 전재 제거, SimHash/Jaccard, 30분 TTL
   src/gate.rs                 # FreshnessGate(Open DART 60초 fail-closed) + LexiconFilter(한국어 부정 렉시콘)
-  src/db.rs                   # Db: SQLite WAL 단일 쓰기, 6테이블 초기화 + CRUD
+  src/db.rs                   # Db: SQLite WAL 단일 쓰기, 6테이블(raw_items, cell_state, openbot_briefings,
+                              #     jev_decisions, recommended_picks, cell_pins) 초기화 + CRUD
 crates/cockpit-collector/
   Cargo.toml                  # + tokio, reqwest(rustls)
   src/lib.rs
@@ -59,8 +63,8 @@ docs/reports/yeongin_core_scaffold.md  # 본 보고서
 - **`db.rs`** — `Db::open` / `open_in_memory`: `journal_mode=WAL`,
   `busy_timeout=5000`, `synchronous=NORMAL`. 6테이블 생성
   (`raw_items`, `cell_state`, `openbot_briefings`, `jev_decisions`,
-  `shadow_orders`, `cell_pins`) + 100셀 시드. RawItem/cell_state/cell_pin
-  upsert·조회, shadow order 삽입/상태 갱신, Jev/Briefing 적재.
+  `recommended_picks`, `cell_pins`) + 100셀 시드. RawItem/cell_state/cell_pin
+  upsert·조회, 추천 종목 적재·날짜별 랭킹 조회, Jev/Briefing 적재.
   파일 DB에서 `PRAGMA journal_mode`가 실제로 `wal` 반환하는 것을 테스트로 확인.
 
 ### cockpit-collector
@@ -103,7 +107,23 @@ $ cargo clippy --workspace --all-targets -- -D warnings   # 통과 (warning 0)
 `connectors/`, `config/`, `scripts/`, `specs/` 등 타 워커 영역은 건드리지 않았고,
 커넥터는 경로 기반 로더로 런타임 흡수하도록만 설계했다.
 
-## 6. 남은 것 (다음 단계 제안)
+## 6. 읽기 전용 트레이딩 경계 (소유자 지침 2026-11-27 반영)
+
+소유자 확정 원칙에 따라 **앱 내 주문 실행은 일체 없다**. 코어는 읽기 전용
+수집·중복제거·게이트·추천 스코어링만 담당하며, 실제 주문은 사용자가 직접 한다.
+
+- 초기 스캐폴드의 `shadow_orders`(가주문) 테이블과 `ShadowOrder` 구조체,
+  삽입/상태 갱신 메서드를 **삭제**했다 (커밋 `259abfa`).
+- 같은 자리에 **`recommended_picks`** 테이블을 새로 두었다: 추천 종목·판정
+  (`verdict`: BUY/WATCH/HOLD/AVOID — 조언일 뿐 주문이 아님)·근거 셀
+  (`evidence_cells`)·참고가격 가이드(`reference_price_low/high`)·전진 채점
+  이력(`score_history_json`)을 기록하고 날짜별 랭킹 조회를 제공한다.
+- `jev_decisions` 역시 조언 판정 기록이지 발주가 아니다.
+- `crates` 전체에서 `shadow_order`, `oco`, 주문 실행 관련 식별자가 남아
+  있지 않음을 grep으로 확인했다. collector의 `Protocol::ShadowLocal`은
+  `route_schema.json`의 공식 프로토콜 enum(로컬 읽기 전용 피드)이므로 유지했다.
+
+## 7. 남은 것 (다음 단계 제안)
 
 - `connectors/*.spec.json` 실제 명세 파일들이 타 워커 커밋 후 로더 통과하는지 통합 확인
 - cockpit-core의 `Heatmap` ↔ `db.cell_state` 동기화 서비스 레이어 (Phase 1 후속)
