@@ -535,3 +535,92 @@ async fn hourly_regime_shift_and_macro_shock_replay_contract() {
         assert!(json["picks_count"].is_u64());
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shadow_tick_preserves_live_c01_c09_cells() {
+    let state = test_state();
+    let cell_id: cockpit_core::CellId = "C03-02".parse().unwrap();
+    {
+        let mut heatmap = state.service.heatmap.lock().unwrap();
+        heatmap.update_cell(
+            cell_id,
+            cockpit_core::AttentionInputs {
+                independent_sources: 4,
+                categories: 3,
+                velocity_5m: 7,
+                polarity: 0.75,
+            },
+        );
+    }
+    state.service.persist_heatmap_dirty().unwrap();
+
+    let before_score = state
+        .service
+        .heatmap
+        .lock()
+        .unwrap()
+        .cell(cell_id)
+        .expect("C03-02 present")
+        .attention_score;
+    assert!(
+        before_score >= 0.30,
+        "C03-02 must be lit (>= 0.30) before shadow tick, got {before_score}"
+    );
+
+    state
+        .service
+        .run_shadow_tick(&["normal"])
+        .expect("normal shadow tick");
+
+    let after_score = state
+        .service
+        .heatmap
+        .lock()
+        .unwrap()
+        .cell(cell_id)
+        .expect("C03-02 still present")
+        .attention_score;
+    assert!(
+        after_score >= 0.30,
+        "C03-02 must remain lit (>= 0.30) after shadow tick, got {after_score}"
+    );
+    assert!(
+        (after_score - before_score).abs() < f64::EPSILON,
+        "C03-02 attention_score should be preserved ({before_score} vs {after_score})"
+    );
+
+    let db_row = state
+        .service
+        .db
+        .lock()
+        .unwrap()
+        .list_all_cell_states()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.cell_id == "C03-02")
+        .expect("C03-02 in DB");
+    assert!(
+        db_row.attention_score >= 0.30,
+        "persisted C03-02 must remain lit (>= 0.30), got {}",
+        db_row.attention_score
+    );
+
+    // Also verify boot seeded initial token buckets (`tokens_available == bucket_per_min`).
+    let health = state
+        .service
+        .db
+        .lock()
+        .unwrap()
+        .list_connector_health()
+        .unwrap();
+    assert!(
+        health
+            .iter()
+            .all(|h| (h.tokens_available - h.bucket_per_min).abs() < f64::EPSILON),
+        "boot must seed tokens_available == bucket_per_min for all 40 connectors"
+    );
+    assert!(
+        health.iter().any(|h| h.tokens_available > 0.0),
+        "positive-bucket connectors must have non-zero initial tokens_available"
+    );
+}
