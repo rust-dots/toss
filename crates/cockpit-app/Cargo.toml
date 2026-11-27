@@ -1,0 +1,27 @@
+[package]
+name = "cockpit-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Radial intelligence trading cockpit integration runtime: 4Hz WS/HTTP server wiring core, collector, parsers, engine and Toss read-only adapter behind the 13-endpoint JSON contract"
+license = "MIT"
+
+[dependencies]
+cockpit-core = { path = "../cockpit-core" }
+cockpit-parsers = { path = "../cockpit-parsers" }
+cockpit-collector = { path = "../cockpit-collector" }
+cockpit-engine = { path = "../cockpit-engine" }
+cockpit-toss = { path = "../cockpit-toss" }
+axum = { version = "0.7", features = ["ws"] }
+tower-http = { version = "0.5", features = ["cors", "fs"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+futures-util = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+
+[dev-dependencies]
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
