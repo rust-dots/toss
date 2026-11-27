@@ -123,6 +123,15 @@ impl RateLimiter {
         self.buckets.contains_key(site_id)
     }
 
+    /// Read-only remaining-token probe for a source (`None` when the source
+    /// has no registered bucket). Does not consume tokens or mutate state.
+    ///
+    /// Note: tokens refill continuously, so the value is a snapshot at the
+    /// last `try_acquire`/`register` point (no clock interpolation here).
+    pub fn remaining_tokens(&self, site_id: &str) -> Option<f64> {
+        self.buckets.get(site_id).map(|b| b.tokens())
+    }
+
     /// Tries to consume one token for `site_id` at `now_ms`.
     ///
     /// Unknown sources get a bucket with the default budget.
@@ -213,5 +222,23 @@ mod tests {
             RateLimitDecision::Throttled(_)
         ));
         assert!(b.tokens() < 1.0);
+    }
+
+    #[test]
+    fn remaining_tokens_reports_snapshot_or_none() {
+        let mut rl = RateLimiter::new(1.0);
+        // Unregistered source -> None.
+        assert_eq!(rl.remaining_tokens("ghost"), None);
+        // Registered source starts at capacity.
+        rl.register("fred", 10.0);
+        let before = rl.remaining_tokens("fred").unwrap();
+        assert!((before - 10.0).abs() < 1e-9, "{before}");
+        // Consuming tokens drains the snapshot.
+        assert_eq!(rl.try_acquire("fred", 0), RateLimitDecision::Allowed);
+        assert_eq!(rl.try_acquire("fred", 0), RateLimitDecision::Allowed);
+        let after = rl.remaining_tokens("fred").unwrap();
+        assert!((after - 8.0).abs() < 1e-9, "{after}");
+        // The probe never consumes: two reads agree.
+        assert_eq!(rl.remaining_tokens("fred"), Some(after));
     }
 }
