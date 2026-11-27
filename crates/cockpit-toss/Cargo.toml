@@ -1,0 +1,27 @@
+# Standalone workspace root: this crate is intentionally NOT a member of the
+# parent repository workspace (the root Cargo.toml must stay untouched), so
+# it declares its own (empty) workspace here.
+[workspace]
+
+[package]
+name = "cockpit-toss"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Radial intelligence trading cockpit Toss Securities read-only adapter: OAuth2 single-token lock, read-only REST client with order-surface guard, declarative WS client, shadow feed and C10 cell evaluators"
+license = "MIT"
+
+[dependencies]
+cockpit-core = { path = "../cockpit-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "net"] }
