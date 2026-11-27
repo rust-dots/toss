@@ -1,8 +1,12 @@
 /**
  * 통합 API 클라이언트.
  * - Tauri: window.__TAURI_INTERNALS__ 감지 → invoke + listen("cockpit:tick")
- * - REST/WS 폴백: http://127.0.0.1:8787 + ws://127.0.0.1:8787/ws
+ * - REST/WS 폴백: same-origin /api (Tauri webview·포트 5173 이외) 또는
+ *   Vite 개발 서버/비브라우저 환경에서 http://127.0.0.1:8787
  * - 둘 다 실패: 읽기 전용 오프라인 데모 폴백 (오프라인 배지 표시)
+ *
+ * 백엔드 응답(Canonical JSON)과 UI 뷰 모델 사이의 필드 정규화 어댑터가
+ * 여기서 한 곳에만 산다(normalize*). 컴포넌트는 정규화된 타입만 본다.
  */
 
 import type {
@@ -27,8 +31,20 @@ import type {
   WatchlistResponse,
 } from "./types";
 
-const REST_BASE = "http://127.0.0.1:8787";
-const WS_URL = "ws://127.0.0.1:8787/ws";
+/** same-origin(/api/...) 사용 가능 여부: Tauri webview 또는 5173 이외 http 포트. */
+function detectSameOrigin(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.location.protocol.startsWith("http") &&
+    window.location.port !== "5173"
+  );
+}
+
+const SAME_ORIGIN = detectSameOrigin();
+const REST_BASE = SAME_ORIGIN ? "" : "http://127.0.0.1:8787";
+const WS_URL = SAME_ORIGIN
+  ? `${window.location.protocol === "https:" ? "wss://" : "ws://"}${window.location.host}/ws`
+  : "ws://127.0.0.1:8787/ws";
 const TAURI_TICK_EVENT = "cockpit:tick";
 
 export type TransportKind = "tauri" | "rest" | "offline";
@@ -126,12 +142,18 @@ export class ApiClient {
   // ---- 계약 메서드 (Tauri cmd | REST) ----
 
   async getInitialSnapshot(): Promise<SnapshotResponse> {
-    return this.both<SnapshotResponse>("get_initial_snapshot", "/api/snapshot");
+    const raw = await this.both<unknown>("get_initial_snapshot", "/api/snapshot");
+    return normalizeSnapshot(raw);
   }
 
   async getRecommendedPicks(date: string): Promise<PicksResponse> {
-    if (this.isTauri()) return this.invoke<PicksResponse>("get_recommended_picks", { date });
-    return this.rest<PicksResponse>(`/api/picks?date=${encodeURIComponent(date)}`);
+    if (this.isTauri()) {
+      // apiClient.test.ts 계약: { date } 인자 전달.
+      const raw = await this.invoke<unknown>("get_recommended_picks", { date });
+      return normalizePicks(raw, date);
+    }
+    const raw = await this.rest<unknown>(`/api/picks?date=${encodeURIComponent(date)}`);
+    return normalizePicks(raw, date);
   }
 
   async traceTicker(code: string): Promise<TraceResponse> {
@@ -148,7 +170,14 @@ export class ApiClient {
   }
 
   async setFocusHolding(code: string): Promise<FocusHoldingResponse> {
-    return this.both<FocusHoldingResponse>("set_focus_holding", "/api/focus-holding", {
+    if (this.isTauri()) {
+      // Tauri IPC 계약: set_focus_holding(cell_id, tickers).
+      return this.invoke<FocusHoldingResponse>("set_focus_holding", {
+        cell_id: code,
+        tickers: [code],
+      });
+    }
+    return this.rest<FocusHoldingResponse>("/api/focus-holding", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code }),
@@ -156,17 +185,31 @@ export class ApiClient {
   }
 
   async getWatchlist(): Promise<WatchlistResponse> {
-    return this.both<WatchlistResponse>("get_watchlist", "/api/watchlist");
+    const raw = await this.both<unknown>("get_watchlist", "/api/watchlist");
+    return normalizeWatchlist(raw);
   }
 
   async upsertWatchlistHolding(
-    holding: Pick<WatchlistHoldingView, "ticker" | "name_ko">,
+    holding: Pick<WatchlistHoldingView, "ticker" | "name_ko"> & { kind?: string },
   ): Promise<UpsertHoldingResponse> {
-    return this.both<UpsertHoldingResponse>("upsert_watchlist_holding", "/api/watchlist", {
+    if (this.isTauri()) {
+      const raw = await this.invoke<unknown>("upsert_watchlist_holding", {
+        ticker: holding.ticker,
+        name_ko: holding.name_ko,
+        kind: holding.kind ?? "HOLDING",
+      });
+      return normalizeUpsertHolding(raw, holding.name_ko);
+    }
+    const raw = await this.rest<unknown>("/api/watchlist", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ticker: holding.ticker, name_ko: holding.name_ko }),
+      body: JSON.stringify({
+        ticker: holding.ticker,
+        name_ko: holding.name_ko,
+        kind: holding.kind ?? "HOLDING",
+      }),
     });
+    return normalizeUpsertHolding(raw, holding.name_ko);
   }
 
   async removeWatchlistHolding(id: string): Promise<RemoveHoldingResponse> {
@@ -177,19 +220,22 @@ export class ApiClient {
   }
 
   async getConnectorHealth(): Promise<ConnectorHealthResponse> {
-    return this.both<ConnectorHealthResponse>("get_connector_health", "/api/health/connectors");
+    const raw = await this.both<unknown>("get_connector_health", "/api/health/connectors");
+    return normalizeConnectorHealth(raw);
   }
 
   async getForwardScorecard(): Promise<ScorecardResponse> {
-    return this.both<ScorecardResponse>("get_forward_scorecard", "/api/scorecard");
+    const raw = await this.both<unknown>("get_forward_scorecard", "/api/scorecard");
+    return normalizeScorecard(raw);
   }
 
   async triggerShadowCycle(scenario?: string): Promise<ShadowCycleResponse> {
-    return this.both<ShadowCycleResponse>("trigger_shadow_cycle", "/api/replay/trigger", {
+    const raw = await this.both<unknown>("trigger_shadow_cycle", "/api/replay/trigger", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(scenario ? { scenario } : {}),
     });
+    return normalizeShadowCycle(raw);
   }
 
   // ---- 실시간 틱 ----
@@ -270,18 +316,29 @@ export class ApiClient {
   /** 틱의 dirty_cells를 현재 셀 상태에 병합한다(4Hz 미만 diff, 설계서 §5.6-5). */
   mergeDirtyCells(current: Map<string, CellView>, tick: TickMessage): Map<string, CellView> {
     const merged = new Map(current);
-    for (const cellId of tick.dirty_cells) {
+    for (const dirty of tick.dirty_cells) {
+      if (typeof dirty === "string") {
+        // 문자열 id diff: 기존 상태에 +0.1 증가(테스트 계약 유지).
+        const cellId = dirty;
+        const prev = merged.get(cellId);
+        merged.set(cellId, {
+          cell_id: cellId,
+          u: prev?.u ?? 0,
+          k: prev?.k ?? 0,
+          v5m: prev?.v5m ?? 0,
+          polarity: prev?.polarity ?? 0,
+          attention_score: prev ? Math.min(1, prev.attention_score + 0.1) : 0.1,
+          w_pin: prev?.w_pin ?? 1.0,
+          active: true,
+        });
+        continue;
+      }
+      // DirtyCellDto(서버 실측값): 정확히 병합·갱신.
+      const raw = dirty as unknown as Record<string, unknown>;
+      const cellId = str(raw.cell_id) ?? "";
+      if (!cellId) continue;
       const prev = merged.get(cellId);
-      merged.set(cellId, {
-        cell_id: cellId,
-        u: prev?.u ?? 0,
-        k: prev?.k ?? 0,
-        v5m: prev?.v5m ?? 0,
-        polarity: prev?.polarity ?? 0,
-        attention_score: prev ? Math.min(1, prev.attention_score + 0.1) : 0.1,
-        w_pin: prev?.w_pin ?? 1.0,
-        active: true,
-      });
+      merged.set(cellId, normalizeCell(raw, prev));
     }
     return merged;
   }
@@ -296,6 +353,373 @@ function argsFor(body?: string): Record<string, unknown> {
   }
 }
 
+// ---- 정규화 어댑터 (Canonical JSON ↔ UI 뷰 모델) ----
+
+function num(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+function str(v: unknown): string | null {
+  return typeof v === "string" ? v : null;
+}
+function bool(v: unknown): boolean | null {
+  return typeof v === "boolean" ? v : null;
+}
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v != null && typeof v === "object" && !Array.isArray(v);
+}
+
+/** 서버 셀(Canonical/Dual-Schema) → UI CellView. */
+export function normalizeCell(raw: Record<string, unknown>, prev?: CellView): CellView {
+  const u = num(raw.u) ?? num(raw.independent_sources) ?? num(raw.u_independent) ?? prev?.u ?? 0;
+  const k = num(raw.k) ?? num(raw.categories) ?? num(raw.k_windows) ?? prev?.k ?? 0;
+  const v5m = num(raw.v5m) ?? num(raw.velocity_5m) ?? num(raw.v5m_join) ?? prev?.v5m ?? 0;
+  const attention =
+    num(raw.attention_score) ?? num(raw.score) ?? prev?.attention_score ?? 0;
+  const polarity = num(raw.polarity) ?? prev?.polarity ?? 0;
+  const wPin = num(raw.w_pin) ?? prev?.w_pin ?? 1.0;
+  const active =
+    bool(raw.active) ?? (attention > 0 || u > 0);
+  return {
+    cell_id: str(raw.cell_id) ?? prev?.cell_id ?? "",
+    u,
+    k,
+    v5m,
+    polarity,
+    attention_score: Math.max(0, Math.min(1, attention)),
+    w_pin: wPin,
+    active,
+  };
+}
+
+/** 서버 픽(Canonical/Dual-Schema) → UI RecommendedPickView. */
+export function normalizePick(raw: unknown): PicksResponse["picks"][number] {
+  if (!isRecord(raw)) {
+    return {
+      rank: 0,
+      ticker: "",
+      name_ko: "",
+      jev_verdict: "NEUTRAL",
+      cause_cells: [],
+      risk_cells: [],
+      ref_entry: null,
+      ref_target: null,
+      ref_stop: null,
+      score: 0,
+    };
+  }
+  const jev = str(raw.jev_verdict) ?? str(raw.jev_action) ?? "NEUTRAL";
+  return {
+    rank: num(raw.rank) ?? num(raw.rank_no) ?? 0,
+    ticker: str(raw.ticker) ?? "",
+    name_ko: str(raw.name_ko) ?? "",
+    jev_verdict: (
+      ["BUY", "ROTATE", "HOLD", "NEUTRAL", "RISK_OFF"] as const
+    ).find((v) => v === jev) ?? "NEUTRAL",
+    cause_cells: strArray(raw.cause_cells) ?? strArray(raw.trace_cells) ?? [],
+    risk_cells: strArray(raw.risk_cells) ?? [],
+    ref_entry: num(raw.ref_entry) ?? num(raw.entry_price_guide) ?? null,
+    ref_target: num(raw.ref_target) ?? num(raw.take_profit_guide) ?? null,
+    ref_stop: num(raw.ref_stop) ?? num(raw.stop_loss_guide) ?? null,
+    score: num(raw.score) ?? num(raw.confidence) ?? 0,
+    reasoning_ko: str(raw.reasoning_ko) ?? str(raw.catalyst_summary_ko) ?? null,
+  };
+}
+
+function strArray(v: unknown): string[] | null {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null;
+}
+
+/** key_configured(0/1) 또는 env_var 유실 여부로 .env 키 상태를 판정한다. */
+function envVarMissing(c: Record<string, unknown>): boolean {
+  if (c.key_configured !== undefined) return (num(c.key_configured) ?? 1) === 0;
+  if (c.env_var !== undefined) return true; // env_var가 명시된 행은 유실 키 존재
+  return false;
+}
+
+/** snapshot | picks 응답 → PicksResponse. */
+function normalizePicks(raw: unknown, date: string): PicksResponse {
+  if (!isRecord(raw)) {
+    return { ok: false, pick_date: date, picks: [] };
+  }
+  const list = Array.isArray(raw.picks) ? raw.picks : [];
+  return {
+    ok: raw.ok !== false,
+    pick_date: str(raw.pick_date) ?? date,
+    picks: list.map(normalizePick),
+  };
+}
+
+/** GET /api/snapshot | get_initial_snapshot 응답 → SnapshotResponse. */
+export function normalizeSnapshot(raw: unknown): SnapshotResponse {
+  if (!isRecord(raw)) {
+    return {
+      ok: false,
+      ts_ms: Date.now(),
+      phase: "PRE_OPEN",
+      kst_phase: "pre_open",
+      dart_fresh_sec: null,
+      dart_fail_closed: true,
+      cells: [],
+      picks: [],
+      holdings: [],
+      connectors_summary: { total: 0, ok: 0, degraded: 0, waiting_key: 0 },
+    };
+  }
+  const cells = (Array.isArray(raw.cells) ? raw.cells : [])
+    .filter(isRecord)
+    .map((c) => normalizeCell(c));
+  const picks = (Array.isArray(raw.picks) ? raw.picks : []).map(normalizePick);
+  const holdings = normalizeHoldings(raw.holdings);
+  const summary = raw.connectors_summary;
+  return {
+    ok: raw.ok !== false,
+    ts_ms: num(raw.ts_ms) ?? Date.now(),
+    phase: (str(raw.phase) as MarketPhase | null) ?? "PRE_OPEN",
+    kst_phase: str(raw.kst_phase) ?? str(raw.phase) ?? "pre_open",
+    dart_fresh_sec: num(raw.dart_fresh_sec),
+    dart_fail_closed: Boolean(raw.dart_fail_closed),
+    cells,
+    picks,
+    holdings,
+    connectors_summary: {
+      total: num(isRecord(summary) ? summary.total : null) ?? 0,
+      ok: num(isRecord(summary) ? summary.ok : null) ?? 0,
+      degraded: num(isRecord(summary) ? summary.degraded : null) ?? 0,
+      waiting_key: num(isRecord(summary) ? summary.waiting_key : null) ?? 0,
+    },
+  };
+}
+
+/** 서버 보유·감시 행 → UI WatchlistHoldingView. */
+function normalizeHolding(raw: Record<string, unknown>): WatchlistHoldingView {
+  const alert = str(raw.alert_level) ?? "NONE";
+  const level = (
+    ["NONE", "WATCH", "ALERT", "ROTATE"] as const
+  ).find((v) => v === alert) ?? "NONE";
+  const id = raw.id;
+  return {
+    id: String(id ?? ""),
+    ticker: str(raw.ticker) ?? "",
+    name_ko: str(raw.name_ko) ?? "",
+    is_focus: bool(raw.is_focus) ?? Boolean(raw.focus_tickers),
+    active: bool(raw.active) ?? true,
+    risk_cells: strArray(raw.risk_cells) ?? [],
+    alert_level: level,
+    alert_message_ko:
+      str(raw.alert_message_ko) ??
+      str(raw.last_alert_cell) ??
+      null,
+  };
+}
+
+function normalizeHoldings(v: unknown): WatchlistHoldingView[] {
+  return (Array.isArray(v) ? v : []).filter(isRecord).map(normalizeHolding);
+}
+
+/** GET /api/watchlist | get_watchlist 응답 → WatchlistResponse. */
+function normalizeWatchlist(raw: unknown): WatchlistResponse {
+  if (!isRecord(raw)) return { ok: false, holdings: [] };
+  return {
+    ok: raw.ok !== false,
+    holdings: normalizeHoldings(raw.holdings),
+  };
+}
+
+/** POST /api/watchlist | upsert_watchlist_holding 응답 정규화 (id → 문자열). */
+function normalizeUpsertHolding(
+  raw: unknown,
+  nameKo: string,
+): UpsertHoldingResponse {
+  const r = isRecord(raw) ? raw : {};
+  const alert = str(r.alert_level) ?? "NONE";
+  const level = (
+    ["NONE", "WATCH", "ALERT", "ROTATE"] as const
+  ).find((v) => v === alert) ?? "NONE";
+  return {
+    ok: r.ok !== false,
+    id: String(r.id ?? ""),
+    ticker: str(r.ticker) ?? "",
+    risk_cells: strArray(r.risk_cells) ?? [],
+    alert_level: level,
+    name_ko: str(r.name_ko) ?? nameKo,
+  };
+}
+
+/** GET /api/health/connectors 응답 → ConnectorHealthResponse. */
+export function normalizeConnectorHealth(raw: unknown): ConnectorHealthResponse {
+  if (!isRecord(raw)) {
+    return {
+      ok: false,
+      dart_last_ok_at: null,
+      dart_fail_closed: true,
+      connectors: [],
+    };
+  }
+  const connectors = (Array.isArray(raw.connectors) ? raw.connectors : [])
+    .filter(isRecord)
+    .map((c) => {
+      const circuit = str(c.circuit_state) ?? "OPEN";
+      const bucket = isRecord(c.token_bucket) ? c.token_bucket : null;
+      const capacity =
+        num(bucket?.capacity) ??
+        num(c.bucket_per_min) ??
+        60;
+      const remaining =
+        num(bucket?.remaining) ??
+        num(c.tokens_available) ??
+        60;
+      const envOk =
+        bool(c.env_keys_ok) ??
+        (() => {
+          const kc = bool(c.key_configured);
+          if (kc !== null) return kc;
+          return !envVarMissing(c);
+        })();
+      const envVar = str(c.env_var);
+      const missing = strArray(c.missing_env_keys) ??
+        (envOk ? [] : envVar ? [envVar] : []);
+      return {
+        site_id: str(c.site_id) ?? "",
+        category: str(c.category) ?? "",
+        domain: str(c.domain) ?? "",
+        protocol: str(c.protocol) ?? "",
+        tier: str(c.route_tier) ?? str(c.tier) ?? "",
+        circuit_state: (
+          ["CLOSED", "OPEN", "HALF_OPEN"] as const
+        ).includes(circuit as "CLOSED" | "OPEN" | "HALF_OPEN")
+          ? (circuit as "CLOSED" | "OPEN" | "HALF_OPEN")
+          : (circuit.toUpperCase() as "CLOSED" | "OPEN" | "HALF_OPEN"),
+        latency_ms: num(c.latency_ms) ?? num(c.last_latency_ms) ?? 0,
+        token_bucket: {
+          capacity,
+          remaining,
+          refill_per_min: num(bucket?.refill_per_min) ?? capacity,
+        },
+        env_keys_ok: envOk,
+        missing_env_keys: missing,
+      };
+    });
+  return {
+    ok: raw.ok !== false,
+    dart_last_ok_at: str(raw.dart_last_ok_at) ?? null,
+    dart_fail_closed: Boolean(raw.dart_fail_closed),
+    connectors,
+  };
+}
+
+/** GET /api/scorecard 응답 → UI ScorecardResponse (집계형·행형 듀얼 스키마). */
+export function normalizeScorecard(raw: unknown): ScorecardResponse {
+  if (!isRecord(raw)) {
+    return { ok: false, summary: emptySummary(), daily_records: [] };
+  }
+  const daily: ScorecardResponse["daily_records"] = [];
+  const rows = Array.isArray(raw.daily_records) ? raw.daily_records : [];
+
+  if (
+    rows.length > 0 &&
+    rows.every(
+      (r) => isRecord(r) && ("pick_date" in r || "forward_return_pct" in r || "hit" in r),
+    ) &&
+    rows.some((r) => isRecord(r) && ("forward_return_pct" in r || "ticker" in r))
+  ) {
+    // 종목별 scored row → 일자별 집계로 변환.
+    const byDate = new Map<string, { picks: number; hits: number; misses: number; sum: number; cum: number }>();
+    let cumulative = 0;
+    for (const r of rows) {
+      if (!isRecord(r)) continue;
+      const date = str(r.pick_date) ?? str(r.date) ?? "";
+      const ret = num(r.forward_return_pct) ?? 0;
+      const hit = bool(r.hit) ?? false;
+      cumulative += ret;
+      const agg = byDate.get(date) ?? { picks: 0, hits: 0, misses: 0, sum: 0, cum: 0 };
+      agg.picks += 1;
+      if (hit) agg.hits += 1;
+      else agg.misses += 1;
+      agg.sum += ret;
+      agg.cum = cumulative;
+      byDate.set(date, agg);
+    }
+    for (const [date, agg] of byDate) {
+      daily.push({
+        date,
+        picks_count: agg.picks,
+        hits: agg.hits,
+        misses: agg.misses,
+        hit_rate_pct: agg.picks > 0 ? (agg.hits / agg.picks) * 100 : 0,
+        avg_return_pct: agg.picks > 0 ? agg.sum / agg.picks : 0,
+        cumulative_return_pct: agg.cum,
+      });
+    }
+  } else {
+    // 이미 일자별 집계형이면 그대로 매핑.
+    for (const r of rows) {
+      if (!isRecord(r)) continue;
+      const date = str(r.date) ?? str(r.pick_date) ?? "";
+      daily.push({
+        date,
+        picks_count: num(r.picks_count) ?? 0,
+        hits: num(r.hits) ?? 0,
+        misses: num(r.misses) ?? 0,
+        hit_rate_pct: num(r.hit_rate_pct) ?? 0,
+        avg_return_pct: num(r.avg_return_pct) ?? 0,
+        cumulative_return_pct: num(r.cumulative_return_pct) ?? 0,
+      });
+    }
+  }
+
+  // summary: 서버가 주면 정규화, 없으면 daily에서 재계산.
+  const s = isRecord(raw.summary) ? raw.summary : null;
+  const totalScored =
+    num(s?.total_scored) ?? daily.reduce((acc, d) => acc + d.picks_count, 0);
+  const totalHits = num(s?.hits) ?? daily.reduce((acc, d) => acc + d.hits, 0);
+  const totalMisses = num(s?.misses) ?? daily.reduce((acc, d) => acc + d.misses, 0);
+  const hitRate =
+    num(s?.hit_rate_pct) ??
+    (totalScored > 0 ? (totalHits / totalScored) * 100 : 0);
+  const avgReturn =
+    num(s?.avg_return_pct) ??
+    (daily.length > 0
+      ? daily.reduce((acc, d) => acc + d.avg_return_pct, 0) / daily.length
+      : 0);
+  const cumReturn =
+    num(s?.cumulative_return_pct) ??
+    (daily.length > 0 ? daily[daily.length - 1].cumulative_return_pct : 0);
+  return {
+    ok: raw.ok !== false,
+    summary: {
+      total_scored: totalScored,
+      hits: { buy: totalHits, rotate: 0, risk_off: 0 },
+      misses: { buy: totalMisses, rotate: 0, risk_off: 0 },
+      hit_rate_pct: hitRate,
+      avg_return_pct: avgReturn,
+      cumulative_return_pct: cumReturn,
+    },
+    daily_records: daily,
+  };
+}
+
+function emptySummary(): ScorecardResponse["summary"] {
+  return {
+    total_scored: 0,
+    hits: { buy: 0, rotate: 0, risk_off: 0 },
+    misses: { buy: 0, rotate: 0, risk_off: 0 },
+    hit_rate_pct: 0,
+    avg_return_pct: 0,
+    cumulative_return_pct: 0,
+  };
+}
+
+/** POST /api/replay/trigger | trigger_shadow_cycle 응답 정규화. */
+function normalizeShadowCycle(raw: unknown): ShadowCycleResponse {
+  const r = isRecord(raw) ? raw : {};
+  return {
+    ok: r.ok !== false,
+    ingested_items: num(r.ingested_items) ?? 0,
+    dirty_count: num(r.dirty_count) ?? 0,
+    picks_count: num(r.picks_count) ?? 0,
+  };
+}
+
 export function normalizeTick(raw: unknown): TickMessage | null {
   if (raw == null || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -307,17 +731,29 @@ export function normalizeTick(raw: unknown): TickMessage | null {
     ts_ms: num(tick.ts_ms) ?? Date.now(),
     kst_phase: str(tick.kst_phase) ?? "PRE_OPEN",
     dart_fail_closed: Boolean(tick.dart_fail_closed),
-    dirty_cells: Array.isArray(tick.dirty_cells) ? tick.dirty_cells.map(String) : [],
-    watchlist_alert: tick.watchlist_alert ?? null,
-    picks_ref: str(tick.picks_ref) ?? "",
+    dirty_cells: Array.isArray(tick.dirty_cells)
+      ? (tick.dirty_cells as TickMessage["dirty_cells"])
+      : [],
+    watchlist_alert: normalizeWatchlistAlert(tick.watchlist_alert),
+    picks_ref:
+      typeof tick.picks_ref === "object" && tick.picks_ref != null
+        ? str((tick.picks_ref as Record<string, unknown>).date) ?? ""
+        : str(tick.picks_ref) ?? "",
   };
 }
 
-function num(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
-function str(v: unknown): string | null {
-  return typeof v === "string" ? v : null;
+/** watchlist_alert: null | { ticker, level, message_ko } | [](빈 배열=없음). */
+function normalizeWatchlistAlert(
+  v: unknown,
+): TickMessage["watchlist_alert"] {
+  if (!isRecord(v)) return null;
+  const ticker = str(v.ticker);
+  if (!ticker) return null;
+  return {
+    ticker,
+    level: str(v.level) ?? "NONE",
+    message_ko: str(v.message_ko) ?? null,
+  };
 }
 
 /** YYYYMMDD (KST 기준, 오프라인 데모 폴백용). */
