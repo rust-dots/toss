@@ -1,0 +1,2418 @@
+{
+  "schema_version": "1.0.0",
+  "generated_at": "2026-11-27T12:30:19.363Z",
+  "app_mode": "READ_ONLY_RECOMMENDATION_ONLY",
+  "zero_order_surface": true,
+  "total_connectors": 40,
+  "cell_coverage": {
+    "total_cells": 100,
+    "covered_cells": 100,
+    "coverage_pct": 100,
+    "uncovered_cells": []
+  },
+  "summary": {
+    "by_category": {
+      "C01": 8,
+      "C02": 8,
+      "C03": 3,
+      "C04": 2,
+      "C05": 3,
+      "C06": 1,
+      "C07": 2,
+      "C08": 3,
+      "C09": 7,
+      "C10": 3
+    },
+    "by_tier": {
+      "T0_OFFICIAL_WS": 3,
+      "T0_OFFICIAL_REST": 15,
+      "T1_OFFICIAL_FEED": 11,
+      "T2_REA_PUBLIC_XHR": 8,
+      "T3_FALLBACK": 3
+    },
+    "by_feasibility": {
+      "READY_NO_KEY": 20,
+      "READY_WITH_FREE_KEY": 12,
+      "CONDITIONAL": 6,
+      "READY_WITH_TOSS_KEY": 2
+    },
+    "by_protocol": {
+      "ws_json": 3,
+      "rest_json": 17,
+      "csv": 2,
+      "rss": 10,
+      "html_xhr": 2,
+      "html_table": 2,
+      "rest_xml": 3,
+      "shadow_local": 1
+    },
+    "by_probe_status": {
+      "OK": 24,
+      "UNPROBED_KEY_REQUIRED": 14,
+      "ERROR": 1,
+      "LOCAL_ONLY": 1
+    }
+  },
+  "cells": [
+    {
+      "cell_id": "C01-01",
+      "window_id": "C01",
+      "title_ko": "Fed·FOMC",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c01_fred_api",
+        "c01_fred_csv",
+        "c01_investing_kr_rss"
+      ]
+    },
+    {
+      "cell_id": "C01-02",
+      "window_id": "C01",
+      "title_ko": "미 10년/2년 금리",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c01_fred_api",
+        "c01_fred_csv"
+      ]
+    },
+    {
+      "cell_id": "C01-03",
+      "window_id": "C01",
+      "title_ko": "원/달러(USD/KRW)",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c01_investing_kr_rss",
+        "c01_koreaexim_fx",
+        "c01_yahoo_macro"
+      ]
+    },
+    {
+      "cell_id": "C01-04",
+      "window_id": "C01",
+      "title_ko": "미 CPI/PCE/고용",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c01_fred_api",
+        "c01_fred_csv"
+      ]
+    },
+    {
+      "cell_id": "C01-05",
+      "window_id": "C01",
+      "title_ko": "DXY·엔화",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c01_yahoo_macro"
+      ]
+    },
+    {
+      "cell_id": "C01-06",
+      "window_id": "C01",
+      "title_ko": "한은 금리·국고채",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c01_bok_ecos"
+      ]
+    },
+    {
+      "cell_id": "C01-07",
+      "window_id": "C01",
+      "title_ko": "미 선물(NDX/SPX)",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c01_yahoo_macro"
+      ]
+    },
+    {
+      "cell_id": "C01-08",
+      "window_id": "C01",
+      "title_ko": "VIX·신용스프레드",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c01_fred_api",
+        "c01_fred_csv",
+        "c01_yahoo_macro"
+      ]
+    },
+    {
+      "cell_id": "C01-09",
+      "window_id": "C01",
+      "title_ko": "BTC 리스크심리",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c01_binance_ws",
+        "c01_upbit_ws"
+      ]
+    },
+    {
+      "cell_id": "C01-10",
+      "window_id": "C01",
+      "title_ko": "채권·달러·인버스",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c01_yahoo_macro"
+      ]
+    },
+    {
+      "cell_id": "C02-01",
+      "window_id": "C02",
+      "title_ko": "중동·호르무즈",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c02_aljazeera_rss",
+        "c02_bbc_world_rss",
+        "c02_gdelt_v2_bulk"
+      ]
+    },
+    {
+      "cell_id": "C02-02",
+      "window_id": "C02",
+      "title_ko": "러-우·유럽 재무장",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c02_bbc_world_rss",
+        "c02_gdelt_v2_bulk"
+      ]
+    },
+    {
+      "cell_id": "C02-03",
+      "window_id": "C02",
+      "title_ko": "미-중·대만",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c02_gdelt_v2_bulk",
+        "c02_ustr_rss",
+        "c02_whitehouse_rss"
+      ]
+    },
+    {
+      "cell_id": "C02-04",
+      "window_id": "C02",
+      "title_ko": "미 관세·USTR 제재",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c02_google_news_geo_rss",
+        "c02_ustr_rss",
+        "c02_whitehouse_rss"
+      ]
+    },
+    {
+      "cell_id": "C02-05",
+      "window_id": "C02",
+      "title_ko": "한반도·동북아",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c02_gdelt_v2_bulk",
+        "c02_google_news_geo_rss",
+        "c02_korea_gov_press",
+        "c02_naver_news_gov"
+      ]
+    },
+    {
+      "cell_id": "C02-06",
+      "window_id": "C02",
+      "title_ko": "K-방산 수주",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c02_korea_gov_press",
+        "c02_naver_news_gov"
+      ]
+    },
+    {
+      "cell_id": "C02-07",
+      "window_id": "C02",
+      "title_ko": "사이버보안·드론",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c02_bbc_world_rss"
+      ]
+    },
+    {
+      "cell_id": "C02-08",
+      "window_id": "C02",
+      "title_ko": "희토류·핵심광물 통제",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c02_google_news_geo_rss"
+      ]
+    },
+    {
+      "cell_id": "C02-09",
+      "window_id": "C02",
+      "title_ko": "글로벌 물류 병목",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c02_aljazeera_rss",
+        "c02_bbc_world_rss",
+        "c02_gdelt_v2_bulk",
+        "c02_google_news_geo_rss"
+      ]
+    },
+    {
+      "cell_id": "C02-10",
+      "window_id": "C02",
+      "title_ko": "재건·인프라 복구",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c02_whitehouse_rss"
+      ]
+    },
+    {
+      "cell_id": "C03-01",
+      "window_id": "C03",
+      "title_ko": "엔비디아·SOXX",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_sec_edgar",
+        "c03_yahoo_semi"
+      ]
+    },
+    {
+      "cell_id": "C03-02",
+      "window_id": "C03",
+      "title_ko": "HBM·DRAM 가격",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_trendforce"
+      ]
+    },
+    {
+      "cell_id": "C03-03",
+      "window_id": "C03",
+      "title_ko": "파운드리·TSMC",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_sec_edgar",
+        "c03_yahoo_semi"
+      ]
+    },
+    {
+      "cell_id": "C03-04",
+      "window_id": "C03",
+      "title_ko": "AI 서버·데이터센터",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_sec_edgar"
+      ]
+    },
+    {
+      "cell_id": "C03-05",
+      "window_id": "C03",
+      "title_ko": "온디바이스·CXL",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_yahoo_semi"
+      ]
+    },
+    {
+      "cell_id": "C03-06",
+      "window_id": "C03",
+      "title_ko": "전공정 장비·소재",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_yahoo_semi"
+      ]
+    },
+    {
+      "cell_id": "C03-07",
+      "window_id": "C03",
+      "title_ko": "후공정·유리기판",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_yahoo_semi"
+      ]
+    },
+    {
+      "cell_id": "C03-08",
+      "window_id": "C03",
+      "title_ko": "낸드·eSSD",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_trendforce",
+        "c03_yahoo_semi"
+      ]
+    },
+    {
+      "cell_id": "C03-09",
+      "window_id": "C03",
+      "title_ko": "AI SW·클라우드",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_sec_edgar"
+      ]
+    },
+    {
+      "cell_id": "C03-10",
+      "window_id": "C03",
+      "title_ko": "빅테크 CapEx",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_sec_edgar"
+      ]
+    },
+    {
+      "cell_id": "C04-01",
+      "window_id": "C04",
+      "title_ko": "초고압 변압기·전력망",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c04_eia_api",
+        "c09_naver_news_api",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C04-02",
+      "window_id": "C04",
+      "title_ko": "대형 원전 수주",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_naver_news_api",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C04-03",
+      "window_id": "C04",
+      "title_ko": "SMR·핵융합",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_naver_news_api",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C04-04",
+      "window_id": "C04",
+      "title_ko": "유가(WTI)·정유",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c04_eia_api",
+        "c04_yahoo_commodities"
+      ]
+    },
+    {
+      "cell_id": "C04-05",
+      "window_id": "C04",
+      "title_ko": "천연가스·LNG",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c04_eia_api",
+        "c04_yahoo_commodities"
+      ]
+    },
+    {
+      "cell_id": "C04-06",
+      "window_id": "C04",
+      "title_ko": "태양광·풍력",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c04_eia_api"
+      ]
+    },
+    {
+      "cell_id": "C04-07",
+      "window_id": "C04",
+      "title_ko": "ESS·스마트그리드",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c04_eia_api"
+      ]
+    },
+    {
+      "cell_id": "C04-08",
+      "window_id": "C04",
+      "title_ko": "구리·비철금속",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c04_yahoo_commodities"
+      ]
+    },
+    {
+      "cell_id": "C04-09",
+      "window_id": "C04",
+      "title_ko": "금·은 안전자산",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c04_yahoo_commodities"
+      ]
+    },
+    {
+      "cell_id": "C04-10",
+      "window_id": "C04",
+      "title_ko": "곡물·식량·비료",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c04_yahoo_commodities"
+      ]
+    },
+    {
+      "cell_id": "C05-01",
+      "window_id": "C05",
+      "title_ko": "LNG·친환경 선박",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c05_customs_10d"
+      ]
+    },
+    {
+      "cell_id": "C05-02",
+      "window_id": "C05",
+      "title_ko": "미 해군 MRO·특수선",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_naver_news_api",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C05-03",
+      "window_id": "C05",
+      "title_ko": "선박엔진·기자재",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c05_customs_hs_monthly"
+      ]
+    },
+    {
+      "cell_id": "C05-04",
+      "window_id": "C05",
+      "title_ko": "해상운임(SCFI/BDI)",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c05_sse_scfi"
+      ]
+    },
+    {
+      "cell_id": "C05-05",
+      "window_id": "C05",
+      "title_ko": "완성차·북미판매",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c05_customs_10d",
+        "c05_customs_hs_monthly"
+      ]
+    },
+    {
+      "cell_id": "C05-06",
+      "window_id": "C05",
+      "title_ko": "자율주행·전장",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_naver_news_api",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C05-07",
+      "window_id": "C05",
+      "title_ko": "우주항공·위성·UAM",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_naver_news_api",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C05-08",
+      "window_id": "C05",
+      "title_ko": "철도·건설기계",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c05_customs_hs_monthly",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C05-09",
+      "window_id": "C05",
+      "title_ko": "휴머노이드·로봇",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_naver_news_api",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C05-10",
+      "window_id": "C05",
+      "title_ko": "항공·여행",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_hankyung_rss",
+        "c09_naver_news_api"
+      ]
+    },
+    {
+      "cell_id": "C06-01",
+      "window_id": "C06",
+      "title_ko": "리튬·니켈·코발트",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c04_yahoo_commodities",
+        "c06_battery_materials"
+      ]
+    },
+    {
+      "cell_id": "C06-02",
+      "window_id": "C06",
+      "title_ko": "북미/유럽 EV 판매",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c03_trendforce"
+      ]
+    },
+    {
+      "cell_id": "C06-03",
+      "window_id": "C06",
+      "title_ko": "배터리 셀 가동률",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c06_battery_materials"
+      ]
+    },
+    {
+      "cell_id": "C06-04",
+      "window_id": "C06",
+      "title_ko": "양극/음극/전해질",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c05_customs_hs_monthly",
+        "c06_battery_materials"
+      ]
+    },
+    {
+      "cell_id": "C06-05",
+      "window_id": "C06",
+      "title_ko": "전고체·실리콘음극",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c06_battery_materials"
+      ]
+    },
+    {
+      "cell_id": "C06-06",
+      "window_id": "C06",
+      "title_ko": "LFP·ESS 전지",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c06_battery_materials"
+      ]
+    },
+    {
+      "cell_id": "C06-07",
+      "window_id": "C06",
+      "title_ko": "폐배터리 리사이클",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c06_battery_materials"
+      ]
+    },
+    {
+      "cell_id": "C06-08",
+      "window_id": "C06",
+      "title_ko": "테슬라·글로벌 OEM",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c06_battery_materials"
+      ]
+    },
+    {
+      "cell_id": "C06-09",
+      "window_id": "C06",
+      "title_ko": "석유화학 스프레드",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c06_battery_materials"
+      ]
+    },
+    {
+      "cell_id": "C06-10",
+      "window_id": "C06",
+      "title_ko": "첨단 특수소재",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c06_battery_materials"
+      ]
+    },
+    {
+      "cell_id": "C07-01",
+      "window_id": "C07",
+      "title_ko": "FDA 승인·임상",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c07_clinicaltrials_v2",
+        "c07_openfda"
+      ]
+    },
+    {
+      "cell_id": "C07-02",
+      "window_id": "C07",
+      "title_ko": "빅파마 기술수출",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c07_clinicaltrials_v2",
+        "c09_naver_news_api"
+      ]
+    },
+    {
+      "cell_id": "C07-03",
+      "window_id": "C07",
+      "title_ko": "비만치료(GLP-1)",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c07_clinicaltrials_v2"
+      ]
+    },
+    {
+      "cell_id": "C07-04",
+      "window_id": "C07",
+      "title_ko": "ADC·면역항암",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c07_clinicaltrials_v2"
+      ]
+    },
+    {
+      "cell_id": "C07-05",
+      "window_id": "C07",
+      "title_ko": "시밀러·CDMO 수주",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c07_clinicaltrials_v2",
+        "c07_openfda"
+      ]
+    },
+    {
+      "cell_id": "C07-06",
+      "window_id": "C07",
+      "title_ko": "의료AI·미용기기",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c07_openfda"
+      ]
+    },
+    {
+      "cell_id": "C07-07",
+      "window_id": "C07",
+      "title_ko": "K-뷰티 화장품 수출",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c05_customs_hs_monthly"
+      ]
+    },
+    {
+      "cell_id": "C07-08",
+      "window_id": "C07",
+      "title_ko": "K-푸드 북미/유럽",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c05_customs_hs_monthly",
+        "c09_naver_news_api"
+      ]
+    },
+    {
+      "cell_id": "C07-09",
+      "window_id": "C07",
+      "title_ko": "엔터·게임 흥행",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_hankyung_rss",
+        "c09_naver_news_api"
+      ]
+    },
+    {
+      "cell_id": "C07-10",
+      "window_id": "C07",
+      "title_ko": "면세·인바운드 소비",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_hankyung_rss",
+        "c09_naver_news_api"
+      ]
+    },
+    {
+      "cell_id": "C08-01",
+      "window_id": "C08",
+      "title_ko": "은행·금융지주",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c08_fsc_stock_price",
+        "c08_opendart_financials"
+      ]
+    },
+    {
+      "cell_id": "C08-02",
+      "window_id": "C08",
+      "title_ko": "증권(거래대금·NXT)",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c08_opendart_financials"
+      ]
+    },
+    {
+      "cell_id": "C08-03",
+      "window_id": "C08",
+      "title_ko": "보험·주주환원",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c08_fsc_stock_price"
+      ]
+    },
+    {
+      "cell_id": "C08-04",
+      "window_id": "C08",
+      "title_ko": "저PBR 지주·밸류업",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c08_fsc_stock_price",
+        "c08_opendart_financials"
+      ]
+    },
+    {
+      "cell_id": "C08-05",
+      "window_id": "C08",
+      "title_ko": "자사주 소각·배당",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c08_opendart_financials"
+      ]
+    },
+    {
+      "cell_id": "C08-06",
+      "window_id": "C08",
+      "title_ko": "상법·세제·정책",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c08_kr_policy_press",
+        "c09_hankyung_rss"
+      ]
+    },
+    {
+      "cell_id": "C08-07",
+      "window_id": "C08",
+      "title_ko": "건설·부동산 PF",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c08_kr_policy_press"
+      ]
+    },
+    {
+      "cell_id": "C08-08",
+      "window_id": "C08",
+      "title_ko": "통신·유틸리티",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c08_fsc_stock_price"
+      ]
+    },
+    {
+      "cell_id": "C08-09",
+      "window_id": "C08",
+      "title_ko": "M&A·행동주의",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c08_kr_policy_press"
+      ]
+    },
+    {
+      "cell_id": "C08-10",
+      "window_id": "C08",
+      "title_ko": "MSCI·KOSPI200 편입",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c08_fsc_stock_price"
+      ]
+    },
+    {
+      "cell_id": "C09-01",
+      "window_id": "C09",
+      "title_ko": "어닝 서프라이즈",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_einfomax_rss",
+        "c09_krx_kind_today",
+        "c09_naver_news_api"
+      ]
+    },
+    {
+      "cell_id": "C09-02",
+      "window_id": "C09",
+      "title_ko": "단일판매·공급계약",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C09-03",
+      "window_id": "C09",
+      "title_ko": "신규시설 투자",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_krx_kind_today"
+      ]
+    },
+    {
+      "cell_id": "C09-04",
+      "window_id": "C09",
+      "title_ko": "특허·국책과제",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_krx_kind_today"
+      ]
+    },
+    {
+      "cell_id": "C09-05",
+      "window_id": "C09",
+      "title_ko": "무증·액면분할",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_krx_kind_today",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C09-06",
+      "window_id": "C09",
+      "title_ko": "유증·CB·BW (지뢰)",
+      "is_mine_shield": true,
+      "connector_site_ids": [
+        "c09_krx_kind_today",
+        "c09_naver_news_api",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C09-07",
+      "window_id": "C09",
+      "title_ko": "관리·감사의견 (차단)",
+      "is_mine_shield": true,
+      "connector_site_ids": [
+        "c09_krx_kind_today",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C09-08",
+      "window_id": "C09",
+      "title_ko": "블록딜·오버행 (주의)",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_krx_kind_today",
+        "c09_opendart_list"
+      ]
+    },
+    {
+      "cell_id": "C09-09",
+      "window_id": "C09",
+      "title_ko": "목표가 상향",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c09_edaily_rss",
+        "c09_einfomax_rss",
+        "c09_hankyung_rss",
+        "c09_mk_rss",
+        "c09_naver_news_api"
+      ]
+    },
+    {
+      "cell_id": "C09-10",
+      "window_id": "C09",
+      "title_ko": "관세청 10/20일 수출",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c05_customs_10d"
+      ]
+    },
+    {
+      "cell_id": "C10-01",
+      "window_id": "C10",
+      "title_ko": "NXT 장전 거래대금 급증",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c10_shadow_feed",
+        "c10_toss_openapi_rest",
+        "c10_toss_openapi_ws"
+      ]
+    },
+    {
+      "cell_id": "C10-02",
+      "window_id": "C10",
+      "title_ko": "시초가 눌림 지지",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c10_shadow_feed",
+        "c10_toss_openapi_rest",
+        "c10_toss_openapi_ws"
+      ]
+    },
+    {
+      "cell_id": "C10-03",
+      "window_id": "C10",
+      "title_ko": "외국인 순매수 전환",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c10_shadow_feed",
+        "c10_toss_openapi_rest",
+        "c10_toss_openapi_ws"
+      ]
+    },
+    {
+      "cell_id": "C10-04",
+      "window_id": "C10",
+      "title_ko": "기관 연속 순매수",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c10_shadow_feed",
+        "c10_toss_openapi_rest",
+        "c10_toss_openapi_ws"
+      ]
+    },
+    {
+      "cell_id": "C10-05",
+      "window_id": "C10",
+      "title_ko": "프로그램 매수",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c10_shadow_feed",
+        "c10_toss_openapi_rest",
+        "c10_toss_openapi_ws"
+      ]
+    },
+    {
+      "cell_id": "C10-06",
+      "window_id": "C10",
+      "title_ko": "체결강도 120%+",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c10_shadow_feed",
+        "c10_toss_openapi_rest",
+        "c10_toss_openapi_ws"
+      ]
+    },
+    {
+      "cell_id": "C10-07",
+      "window_id": "C10",
+      "title_ko": "거래대금 3x+ 폭증",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c10_shadow_feed",
+        "c10_toss_openapi_rest",
+        "c10_toss_openapi_ws"
+      ]
+    },
+    {
+      "cell_id": "C10-08",
+      "window_id": "C10",
+      "title_ko": "과매도 VWAP 회복",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c10_shadow_feed",
+        "c10_toss_openapi_rest",
+        "c10_toss_openapi_ws"
+      ]
+    },
+    {
+      "cell_id": "C10-09",
+      "window_id": "C10",
+      "title_ko": "대장→2등주 확산",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c10_shadow_feed",
+        "c10_toss_openapi_rest",
+        "c10_toss_openapi_ws"
+      ]
+    },
+    {
+      "cell_id": "C10-10",
+      "window_id": "C10",
+      "title_ko": "단기 과열 경보",
+      "is_mine_shield": false,
+      "connector_site_ids": [
+        "c10_shadow_feed",
+        "c10_toss_openapi_rest",
+        "c10_toss_openapi_ws"
+      ]
+    }
+  ],
+  "connectors": [
+    {
+      "site_id": "c01_binance_ws",
+      "spec_file": "connectors/c01_binance_ws.spec.json",
+      "category": "C01",
+      "domain": "stream.binance.com",
+      "protocol": "ws_json",
+      "route_tier": "T0_OFFICIAL_WS",
+      "feasibility": "READY_NO_KEY",
+      "method": "WS",
+      "url": "wss://stream.binance.com:9443/ws/btcusdt@ticker",
+      "poll_sec": 0,
+      "token_bucket_per_min": 0,
+      "trust_weight": 0.9,
+      "auth_env": [],
+      "default_cells": [
+        "C01-09"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "바이낸스 공식 WebSocket(24hr ticker 스트림, 1초 푸시). 키 불필요(시세는 공개).",
+        "REST probe_override_url 실측(2026-11-27): 200 OK 77ms, BTCUSDT 61,680.23 USDT.",
+        "일부 국가/리전 IP는 접근 제한될 수 있음 - 차단 시 c01_upbit_ws가 1차 폴백(KRW-BTC 리스크 심리는 상동)."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 120,
+        "format": "JSON",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c01_bok_ecos",
+      "spec_file": "connectors/c01_bok_ecos.spec.json",
+      "category": "C01",
+      "domain": "ecos.bok.or.kr",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://ecos.bok.or.kr/api/StatisticSearch/{ECOS_API_KEY}/json/kr/1/10/722Y001/M/202501/202511/0101000",
+      "poll_sec": 1800,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.95,
+      "auth_env": [
+        "ECOS_API_KEY"
+      ],
+      "default_cells": [
+        "C01-06"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "한국은행 ECOS Open API(무료 키, https://ecos.bok.or.kr/jsp/openapi/OpenApiController.jsp). URL의 {ECOS_API_KEY}는 실행 시 치환.",
+        "실측(2026-11-27): TESTKEY로 200 OK JSON 반환, RESULT.CODE=INFO-100(유효하지 않은 키) - 엔드포인트 생존 및 응답 스키마 확인.",
+        "서버가 content-type은 utf-8로 표기하지만 한글 메시지는 CP949 바이트로 내려옴(메시지 필드 깨짐). 코드 필드(INFO-xxx)는 ASCII라 파싱에 영향 없음.",
+        "월별 통계(기준금리)는 발표 빈도가 낮아 실질 갱신은 월 1회+일별 국고채 병행 권장."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c01_fred_api",
+      "spec_file": "connectors/c01_fred_api.spec.json",
+      "category": "C01",
+      "domain": "api.stlouisfed.org",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://api.stlouisfed.org/fred/series/observations?series_id=DGS10&api_key={FRED_API_KEY}&file_type=json&sort_order=desc&limit=5",
+      "poll_sec": 1800,
+      "token_bucket_per_min": 6,
+      "trust_weight": 0.95,
+      "auth_env": [
+        "FRED_API_KEY"
+      ],
+      "default_cells": [
+        "C01-01",
+        "C01-02",
+        "C01-04",
+        "C01-08"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "무료 키 필요(https://fred.stlouisfed.org/docs/api/api_key.html). 키 없이 호출 시 400 error_code=400 'api_key is not a 32 character...' 확인(2026-11-27 실측) - 엔드포인트 생존 확인.",
+        "일 5,000회 호출 제한(공식 문서 기준). poll_sec 1800이면 7계열 폴링에 충분."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c01_fred_csv",
+      "spec_file": "connectors/c01_fred_csv.spec.json",
+      "category": "C01",
+      "domain": "fred.stlouisfed.org",
+      "protocol": "csv",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10,DGS2",
+      "poll_sec": 1800,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.95,
+      "auth_env": [],
+      "default_cells": [
+        "C01-01",
+        "C01-02",
+        "C01-04",
+        "C01-08"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "무인증 fredgraph.csv는 FRED 공식 차트 다운로드 엔드포인트. 시리즈는 매일 1회 갱신되므로 15초급 폴링은 무의미(새벽 배치 권장).",
+        "실측(2026-11-27): id=DGS10 단일 200 OK application/csv 97ms, id=DGS10,DGS2 2계열 200 OK 일반 CSV 338KB.",
+        "7계열 한 번에 요청(id=DGS10,DGS2,FEDFUNDS,CPIAUCSL,PCEPI,PAYEMS,BAMLH0A0HYM2)하면 일반 CSV가 아니라 application/zip으로 반환됨 - 요청당 1~2계열로 유지할 것.",
+        "BAMLH0A0HYM2(하이일드 신용스프레드)는 일반 CSV 모드에서 2023-11-27 이후 데이터만 반환됨."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 132,
+        "format": "CSV",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c01_investing_kr_rss",
+      "spec_file": "connectors/c01_investing_kr_rss.spec.json",
+      "category": "C01",
+      "domain": "kr.investing.com",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://kr.investing.com/rss/news.rss",
+      "poll_sec": 300,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.6,
+      "auth_env": [],
+      "default_cells": [
+        "C01-01",
+        "C01-03"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "인베스팅.com 한국판 공개 뉴스 RSS(경제 전반). 공식 제공 피드이나 매체 보도이므로 trust_weight 0.6.",
+        "실측(2026-11-27): 200 OK application/rss+xml 129ms, item 10개 확인.",
+        "경제캘린더 전용 RSS는 별도(https://kr.investing.com/rss/news_285.rss 등) - 본 스펙은 전체 뉴스 피드만 담보."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 110,
+        "format": "XML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c01_koreaexim_fx",
+      "spec_file": "connectors/c01_koreaexim_fx.spec.json",
+      "category": "C01",
+      "domain": "oapi.koreaexim.go.kr",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://oapi.koreaexim.go.kr/site/program/financial/exchangeJSON?auth={EXIM_API_KEY}&data=AP01",
+      "poll_sec": 1800,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.95,
+      "auth_env": [
+        "EXIM_API_KEY"
+      ],
+      "default_cells": [
+        "C01-03"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "한국수출입은행 공식 환율 Open API(무료 키, 영업일 10:30AM KST 발표). URL의 {EXIM_API_KEY}는 실행 시 치환.",
+        "실측(2026-11-27): oapi.koreaexim.go.kr 200 OK 112ms, TESTKEY는 result=3(인증실패) null 필드 배열 반환 - 엔드포인트 생존 확인.",
+        "www.koreaexim.go.kr 호스트는 TLS 인증서 체인 오류(unable to verify the first certificate)와 ECONNRESET이 동시 관찰됨 - 반드시 oapi 호스트 사용.",
+        "발표가 하루 1회이므로 장중 폴링은 30분 이상 간격으로 충분."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c01_upbit_ws",
+      "spec_file": "connectors/c01_upbit_ws.spec.json",
+      "category": "C01",
+      "domain": "api.upbit.com",
+      "protocol": "ws_json",
+      "route_tier": "T0_OFFICIAL_WS",
+      "feasibility": "READY_NO_KEY",
+      "method": "WS",
+      "url": "wss://api.upbit.com/websocket/v1",
+      "poll_sec": 0,
+      "token_bucket_per_min": 0,
+      "trust_weight": 0.9,
+      "auth_env": [],
+      "default_cells": [
+        "C01-09"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "업비트 공식 WebSocket 시세(quotation websocket). 키 불필요(시세는 공개).",
+        "공식 제약: 동시 WS 접속 수 제한(문서 기준 5개)과 주기적 PING 전송 필요 - 컬렉터는 단일 연결 + 120초 PING.",
+        "REST probe_override_url 실측(2026-11-27): 200 OK 61ms, KRW-BTC 체결가 83,287,000 KRW 정상 응답."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 48,
+        "format": "JSON",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c01_yahoo_macro",
+      "spec_file": "connectors/c01_yahoo_macro.spec.json",
+      "category": "C01",
+      "domain": "query1.finance.yahoo.com",
+      "protocol": "rest_json",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "CONDITIONAL",
+      "method": "GET",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?range=1d&interval=1d",
+      "poll_sec": 60,
+      "token_bucket_per_min": 6,
+      "trust_weight": 0.8,
+      "auth_env": [],
+      "default_cells": [
+        "C01-03",
+        "C01-05",
+        "C01-07",
+        "C01-08",
+        "C01-10"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "야후 파이낸스 웹 UI가 쓰는 비공식(문서화되지 않은) 공개 XHR 차트 엔드포인트. 로그인·유료가 아니라 공개 응답이지만 계약·SLA가 없음.",
+        "CONDITIONAL 사유: UA 헤더 없이 일부 리전에서 429/차단 사례가 알려져 있고 스키마가 통보 없이 바뀔 수 있음. 실측(2026-11-27)에서는 Chrome UA로 200 OK(^GSPC 438ms, KRW=X 154ms).",
+        "장중 지수·환율 1분급 폴링용. 차단 시 폴백은 c01_koreaexim_fx(환율) + c01_fred_csv(지수 대용 불가 → 공식 선물 데이터는 별도 확보 필요)."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 331,
+        "format": "JSON",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c02_aljazeera_rss",
+      "spec_file": "connectors/c02_aljazeera_rss.spec.json",
+      "category": "C02",
+      "domain": "www.aljazeera.com",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://www.aljazeera.com/xml/rss/all.xml",
+      "poll_sec": 300,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.7,
+      "auth_env": [],
+      "default_cells": [
+        "C02-01",
+        "C02-09"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "Al Jazeera 공식 전체 뉴스 RSS(중동 셀 C02-01의 1차 매체 원천). 실측(2026-11-27): 200 OK 158ms RSS 확인."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 145,
+        "format": "XML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c02_bbc_world_rss",
+      "spec_file": "connectors/c02_bbc_world_rss.spec.json",
+      "category": "C02",
+      "domain": "feeds.bbci.co.uk",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "poll_sec": 300,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.75,
+      "auth_env": [],
+      "default_cells": [
+        "C02-01",
+        "C02-02",
+        "C02-07",
+        "C02-09"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "BBC 공식 World 뉴스 RSS. 실측(2026-11-27): 200 OK 175ms, RSS 2.0 item 다수 확인.",
+        "지정학 브로드 커버리지 - 세부 셀 분류(C02-01 중동 등)는 키워드 분류기가 담당."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 180,
+        "format": "XML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c02_gdelt_v2_bulk",
+      "spec_file": "connectors/c02_gdelt_v2_bulk.spec.json",
+      "category": "C02",
+      "domain": "data.gdeltproject.org",
+      "protocol": "csv",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "http://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+      "poll_sec": 900,
+      "token_bucket_per_min": 1,
+      "trust_weight": 0.7,
+      "auth_env": [],
+      "default_cells": [
+        "C02-01",
+        "C02-02",
+        "C02-03",
+        "C02-05",
+        "C02-09"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "GDELT 2.0 15분 벌크. lastupdate.txt는 '크기 sha256 URL' 3줄 텍스트 - export.CSV.zip을 내려받아 압축 해제 후 사용.",
+        "실측(2026-11-27): lastupdate.txt 200 OK 238~263ms, export zip 다운로드 200 OK 42,203B, ZIP 시그니처 PK 확인 - 벌크 체인 전 구간 정상.",
+        "Doc API(api.gdeltproject.org/api/v2/doc/doc)는 실측에서 12.2초 경과 후 HTTP 429 'one every 5 seconds' - 폴링 원천으로 부적합, 벌크 루트가 최단.",
+        "파일이 15분 단위로 생성되므로 poll_sec 900 이하로 당길 필요 없음. 이전 15분 파일은 순차 삭제됨(지연 수집 시 즉시 저장 필요)."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 319,
+        "format": "TEXT",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c02_google_news_geo_rss",
+      "spec_file": "connectors/c02_google_news_geo_rss.spec.json",
+      "category": "C02",
+      "domain": "news.google.com",
+      "protocol": "rss",
+      "route_tier": "T3_FALLBACK",
+      "feasibility": "CONDITIONAL",
+      "method": "GET",
+      "url": "https://news.google.com/rss/search?hl=ko&gl=KR&ceid=KR:ko&q=%EA%B4%80%EC%84%B8",
+      "poll_sec": 300,
+      "token_bucket_per_min": 4,
+      "trust_weight": 0.5,
+      "auth_env": [],
+      "default_cells": [
+        "C02-04",
+        "C02-05",
+        "C02-08",
+        "C02-09"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "Google News 검색 RSS(집계 피드). 중단된 Reuters/AP 공식 RSS의 대체 및 쿼리별 세부 셀 수집용.",
+        "CONDITIONAL 사유: 검색 쿼리에 따라 결과 품질이 좌우되고, 언론 원문이 아닌 집계 링크(redirect)라 trust_weight 0.5.",
+        "실측(2026-11-27): 한글 '관세' 쿼리 200 OK 570ms, USTR tariff 쿼리 200 OK 520ms, 둘 다 RSS item 반환.",
+        "Reuters 공식 RSS는 401, AP는 Cloudflare 403(2026-11-27 실측) - 집계 피드로만 대체 가능하고 원사 복원은 별도 협의 필요."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 568,
+        "format": "XML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c02_korea_gov_press",
+      "spec_file": "connectors/c02_korea_gov_press.spec.json",
+      "category": "C02",
+      "domain": "www.korea.kr",
+      "protocol": "html_xhr",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://www.korea.kr/briefing/pressReleaseList.do",
+      "poll_sec": 1800,
+      "token_bucket_per_min": 1,
+      "trust_weight": 0.9,
+      "auth_env": [],
+      "default_cells": [
+        "C02-05",
+        "C02-06"
+      ],
+      "rea_evidence_ref": "rea-evidence/sumin_korea_gov.evidence.json",
+      "limitations": [
+        "정책브리핑(korea.kr) RSS는 사망: 실측(2026-11-27) /rss/rssIndex.do, /rss/pressRelease.do 모두 HTTP 200이면서 본문은 '정책브리핑 - Error' 페이지(기존 evidence와 동일). 유일한 살아있는 루트는 HTML 목록 페이지.",
+        "REA 실측(sumin_korea_gov.evidence.json): pressReleaseList.do document 200, 당일(2026.11.27) 첨부 이미지 다수 로드 확인 - 페이지 생존 및 갱신 중 확인.",
+        "부처 개별 사이트는 대부분 수집 불가: 외교부 mofa.go.kr 리다이렉트 무한 루프(Node fetch), 기재부 mofe.go.kr 'Error' 페이지, 국방부·방위사업청 404 - 해당 부처 소식은 c02_naver_news_gov(네이버 뉴스 API) 폴백.",
+        "HTML 스크레이핑이라 구조 변경 리스크 있음 - 셀렉터 검증 헬스체크를 폴링마다 수행할 것."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 181,
+        "format": "HTML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c02_naver_news_gov",
+      "spec_file": "connectors/c02_naver_news_gov.spec.json",
+      "category": "C02",
+      "domain": "openapi.naver.com",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://openapi.naver.com/v1/search/news.json?query=%EA%B4%80%EC%84%B8&display=20&sort=date",
+      "poll_sec": 300,
+      "token_bucket_per_min": 10,
+      "trust_weight": 0.6,
+      "auth_env": [
+        "NAVER_CLIENT_ID",
+        "NAVER_CLIENT_SECRET"
+      ],
+      "default_cells": [
+        "C02-05",
+        "C02-06"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "네이버 뉴스 검색 공식 Open API(무료 키, 일 25,000회). 막힌 한국 부처 사이트(외교부·기재부·국방부·방위사업청)의 폴백 원천.",
+        "키 미보유로 실측 미실시(스키마는 공식 문서 기준). READY_NO_KEY가 아니므로 실측 의무 대상 아님.",
+        "언론 보도 경유라 trust_weight 0.6 - 공시급 확정 정보는 korea.kr 원문 링크로 상위 검증 권장."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c02_ustr_rss",
+      "spec_file": "connectors/c02_ustr_rss.spec.json",
+      "category": "C02",
+      "domain": "ustr.gov",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://ustr.gov/rss.xml",
+      "poll_sec": 600,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.85,
+      "auth_env": [],
+      "default_cells": [
+        "C02-03",
+        "C02-04"
+      ],
+      "rea_evidence_ref": "rea-evidence/sumin_ustr.evidence.json",
+      "limitations": [
+        "미 무역대표부(USTR) 공식 RSS - C02-04(미 관세·USTR 제재)의 1차 공식 원천.",
+        "실측(2026-11-27): rss.xml 200 OK 145ms item 10개(최신 'Weekly Trade Focus: APEC'), 보도자료 목록 페이지도 200 OK.",
+        "REA 실측(sumin_ustr.evidence.json): 보도자료 페이지 document 200, 사이트 내 XHR/API 프런트 없이 서버 렌더링 HTML - RSS가 최단 루트.",
+        "commerce.gov(미 상무부)는 Cloudflare 'Just a moment...' 403으로 무인증 수집 불가 - USTR + 백악관 + Google News로 대체."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 1700,
+        "format": "HTML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c02_whitehouse_rss",
+      "spec_file": "connectors/c02_whitehouse_rss.spec.json",
+      "category": "C02",
+      "domain": "www.whitehouse.gov",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://www.whitehouse.gov/news/feed/",
+      "poll_sec": 300,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.85,
+      "auth_env": [],
+      "default_cells": [
+        "C02-03",
+        "C02-04",
+        "C02-10"
+      ],
+      "rea_evidence_ref": null,
+      "limitations": [
+        "백악관 공식 뉴스 RSS(WordPress). 행정명령·관세 관련 발표의 1차 공식 원천.",
+        "실측(2026-11-27): 200 OK 144ms, item 12개 확인.",
+        "과거 행정부 RSS가 정권 교체 때 경로가 바뀐 전례(구 정부 아카이브 404) - 헬스 체크 필수."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 178,
+        "format": "XML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c03_sec_edgar",
+      "spec_file": "connectors/c03_sec_edgar.spec.json",
+      "category": "C03",
+      "domain": "data.sec.gov",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://data.sec.gov/submissions/{cik}.json",
+      "poll_sec": 300,
+      "token_bucket_per_min": 10,
+      "trust_weight": 0.98,
+      "auth_env": [
+        "SEC_USER_AGENT"
+      ],
+      "default_cells": [
+        "C03-01",
+        "C03-03",
+        "C03-04",
+        "C03-09",
+        "C03-10"
+      ],
+      "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+      "limitations": [
+        "SEC 공식 EDGAR 공개 API. 무료·인증키 불필요하나 User-Agent 식별 문자열(이메일 포함) 헤더가 사실상 필수이며(SEC 공식 요청 예절), 10 req/s 상한.",
+        "cik은 10자리 0-패딩 필수: NVDA=CIK0001045810, TSM=CIK0001046179, MU=CIK0000723125, AVGO=CIK0001730168.",
+        "실측(2026-11-27): NVDA 200 OK/61ms, TSM 200 OK/30ms, MU 200 OK/58ms, AVGO 200 OK/50ms.",
+        "TSMC는 외국인기업(20-F/6-K 위주)이라 8-K 빈도가 미국 기업보다 낮음."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 60,
+        "format": "JSON",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c03_trendforce",
+      "spec_file": "connectors/c03_trendforce.spec.json",
+      "category": "C03",
+      "domain": "www.trendforce.com",
+      "protocol": "html_table",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "CONDITIONAL",
+      "method": "GET",
+      "url": "https://www.trendforce.com/presscenter/news",
+      "poll_sec": 600,
+      "token_bucket_per_min": 6,
+      "trust_weight": 0.82,
+      "auth_env": [
+        "BROWSER_UA"
+      ],
+      "default_cells": [
+        "C03-02",
+        "C03-08",
+        "C06-02"
+      ],
+      "rea_evidence_ref": "rea-evidence/trendforce.evidence.json",
+      "limitations": [
+        "실증(2026-11-27): GET https://www.trendforce.com/presscenter/news → 200 OK/248~334ms, HTML 136KB, 서버 렌더링 기사 목록 5개 직접 파싱 성공(예: /presscenter/news/20261127-13327.html).",
+        "https://www.trendforce.com/rss → 404 (피드 없음). rss.html 페이지에 유효 RSS URL 없음 확인.",
+        "trendforce.substack.com/feed → 200이지만 item 0개(빈 피드, C03 소스로 불가).",
+        "페이지에 Google reCAPTCHA 스크립트(api.js?render=6LeXsBYm...)와 DoubleClick 광고 로드 확인 — 우회 금지 원칙상 reCAPTCHA 대상 폼은 건드리지 않고 목록 HTML 파싱만 사용.",
+        "페이지당 기사 5개만 노출되며 페이지네이션 파라미터 미확인 — 최신 5개 제한이 실측 한계.",
+        "기사 개별 페이지(예: 20261127-13327.html)도 200 OK/128ms, og:title 파싱 가능.",
+        "C03(DRAM/NAND) + C06(EV·NEV 배터리 리포트) 셀 공용: 3Q26 NEV 판매 등 C06 관련 기사 실측 확인."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 280,
+        "format": "HTML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c03_yahoo_semi",
+      "spec_file": "connectors/c03_yahoo_semi.spec.json",
+      "category": "C03",
+      "domain": "query1.finance.yahoo.com",
+      "protocol": "rest_json",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "CONDITIONAL",
+      "method": "GET",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1d&interval=1d",
+      "poll_sec": 30,
+      "token_bucket_per_min": 30,
+      "trust_weight": 0.85,
+      "auth_env": [
+        "BROWSER_UA"
+      ],
+      "default_cells": [
+        "C03-01",
+        "C03-03",
+        "C03-05",
+        "C03-06",
+        "C03-07",
+        "C03-08"
+      ],
+      "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+      "limitations": [
+        "Yahoo 비공개(공식 문서화되지 않은) 차트 API — 비공개 웹 스크래핑 금지 원칙상 CONDITIONAL로 등재하고 브라우저 UA 없이는 간헐 429/401 가능성을 전제로 낮은 빈도(poll 30s)로만 사용.",
+        "실측(2026-11-27): SOXX 200 OK/363ms(127.98 USD), NVDA 200 OK/365ms(149.30), TSM 200 OK/387ms(342.34), MU 200 OK/385ms(601.25) — 키·쿠키 없이 브라우저 UA만으로 응답 확인.",
+        "심볼: SOXX(ETF), NVDA, TSM(ADR), MU — AVGO 등 추가 확장 가능.",
+        "없는 심볼은 404 + 'No data found, symbol may be delisted' 구조화 에러(LI=F/CO=F/NICKEL=F에서 확인) — Yahoo에 리튬·코발트 선물 심볼 없음."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 174,
+        "format": "JSON",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c04_eia_api",
+      "spec_file": "connectors/c04_eia_api.spec.json",
+      "category": "C04",
+      "domain": "api.eia.gov",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://api.eia.gov/v2/{route}/data/?api_key=${EIA_API_KEY}&frequency={frequency}&data[0]={facet}",
+      "poll_sec": 60,
+      "token_bucket_per_min": 30,
+      "trust_weight": 0.97,
+      "auth_env": [
+        "EIA_API_KEY"
+      ],
+      "default_cells": [
+        "C04-01",
+        "C04-04",
+        "C04-05",
+        "C04-06",
+        "C04-07"
+      ],
+      "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+      "limitations": [
+        "무료 키 등록제(https://www.eia.gov/opendata/register.php). 시간당 5,000회 제한.",
+        "실증(2026-11-27): 키 없이 GET → 403 + {\"error\":{\"code\":\"API_KEY_MISSING\",...}} 구조화 응답 554ms — 루트·스키마 유효 확인, 본 데이터는 키 발급 후 검증 필요(조건부 통과).",
+        "WTI 현물(PET.RWTC), 천연가스(Henry Hub NG.RNGWHHD), 전력망 RTO 데이터가 v2 대표 루트.",
+        "C04-04 유가(WTI), C04-05 천연가스·LNG, C04-07 ESS·스마트그리드(전력망) 셀에 매핑."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c04_yahoo_commodities",
+      "spec_file": "connectors/c04_yahoo_commodities.spec.json",
+      "category": "C04",
+      "domain": "query1.finance.yahoo.com",
+      "protocol": "rest_json",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "CONDITIONAL",
+      "method": "GET",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1d&interval=1d",
+      "poll_sec": 30,
+      "token_bucket_per_min": 30,
+      "trust_weight": 0.85,
+      "auth_env": [
+        "BROWSER_UA"
+      ],
+      "default_cells": [
+        "C04-04",
+        "C04-05",
+        "C04-08",
+        "C04-09",
+        "C04-10",
+        "C06-01"
+      ],
+      "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+      "limitations": [
+        "유료 LME의 무료 대체: COMEX/NYMEX 선물로 비철·귀금속 커버 — HG=F(구리), GC=F(금), SI=F(은), CL=F(WTI), NG=F(천연가스), ZC=F(옥수수), ZW=F(밀).",
+        "실측(2026-11-27): CL=F 200 OK/338ms(85.33), NG=F 200 OK/344ms(3.558), HG=F 200 OK/340ms(5.658), GC=F 200 OK/326ms(3695.6), SI=F 200 OK/342ms(44.225), ZC=F 200 OK/349ms(439.5 USX), ZW=F 200 OK/353ms(564 USX) — 전 심볼 성공.",
+        "LME 니켈·납·주석 등은 COMEX 대체 심볼이 없어 미커버 — Yahoo에 LI=F/CO=F/NICKEL=F 모두 404 실측(리튬·코발트 선물 없음). 해당 셀(C06-01)은 관세청 HS코드 수출통계 + 뉴스 결합으로 대체.",
+        "곡물(ZC/ZW) 응답 currency가 'USX'(센트 단위)로 표기 — 단위 변환 주의.",
+        "비공개 차트 API 성격은 c03_yahoo_semi와 동일 — CONDITIONAL, 낮은 빈도 운용."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 438,
+        "format": "JSON",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c05_customs_10d",
+      "spec_file": "connectors/c05_customs_10d.spec.json",
+      "category": "C05",
+      "domain": "apis.data.go.kr",
+      "protocol": "rest_xml",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://apis.data.go.kr/1220000/prlstMmUtPrviExpAcrs/getPrlstMmUtPrviExpAcrs?serviceKey=${DATA_GO_KR_API_KEY}&strtYymm={YYYYMM}&endYymm={YYYYMM}",
+      "poll_sec": 43200,
+      "token_bucket_per_min": 10,
+      "trust_weight": 0.96,
+      "auth_env": [
+        "DATA_GO_KR_API_KEY"
+      ],
+      "default_cells": [
+        "C05-01",
+        "C05-05",
+        "C09-10"
+      ],
+      "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+      "limitations": [
+        "공공데이터포털(data.go.kr) 무료 키 + 서비스별 활용신청(자동승인) 필요. 개발계정 일 10,000회.",
+        "실증(2026-11-27): 키 없이 GET → 401 + XML OpenAPI_ServiceResponse{errMsg: SERVICE_KEY_IS_NULL, returnReasonCode: 20} 52ms — 루트·에러 스키마 유효 확인, 본 데이터는 키 발급 후 검증 필요(조건부 통과).",
+        "제약(명시): 10일/20일 잠정치는 전체 수출금액 + 성질별 10대 주요 품목(반도체, 철강제품, 승용차, 석유제품, 무선통신기기, 선박, 자동차부품, 컴퓨터 주변기기, 정밀기기, 가전제품)만 제공 — 세부 HS코드 불가.",
+        "공표 일정: 1~10일분은 11일, 1~20일분은 21일, 1일~말일분은 익월 1일 공표. 금액은 천 달러 단위·쉼표 포함 문자열.",
+        "선박·자동차 품목이 10대 품목에 포함되어 C05(조선·자동차) 실시간 잠정수출로 적합. C09-10(관세청 10/20일 수출) 셀과 공용.",
+        "10년 이내 조회 가능, 당월 수치는 잠정치(이후 정정·현행화됨)."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c05_customs_hs_monthly",
+      "spec_file": "connectors/c05_customs_hs_monthly.spec.json",
+      "category": "C05",
+      "domain": "apis.data.go.kr",
+      "protocol": "rest_xml",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList?serviceKey=${DATA_GO_KR_API_KEY}&strtYymm={YYYYMM}&endYymm={YYYYMM}&hsSgn={HS_CODE}",
+      "poll_sec": 86400,
+      "token_bucket_per_min": 10,
+      "trust_weight": 0.96,
+      "auth_env": [
+        "DATA_GO_KR_API_KEY"
+      ],
+      "default_cells": [
+        "C05-03",
+        "C05-05",
+        "C05-08",
+        "C06-04",
+        "C07-07",
+        "C07-08"
+      ],
+      "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+      "limitations": [
+        "공공데이터포털 무료 키 + 활용신청(자동승인) 필요. 개발계정 일 10,000회, 30tps.",
+        "실증(2026-11-27): 키 없이 GET(hsSgn=850760 리튬이온배터리) → 401 + XML SERVICE_KEY_IS_NULL 15ms — 루트 유효 확인, 본 데이터는 키 발급 후 검증 필요(조건부 통과).",
+        "세부 HS코드(10단위) 월간 확정·현행화 수치 제공: 매월 15일경 전월까지 자료 현행화, 연 확정치는 매년 2월 말.",
+        "조회기간 1년 이내 제한(초과 시 에러 99). 품목별 국가별 실적(nitemtrade)은 cntyCd 필수.",
+        "C05/C06/C07 공용: C05-03(선박엔진·기자재 HS 8407~8512), C05-05(완성차 HS 8703), C06-04(양극재 HS 8507.60 리튬이온배터리·전해질), C07-07(K-뷰티 HS 3304) 매핑.",
+        "응답 XML, 숫자는 서비스마다 쉼표 포함/미포함 문자열 상이 — 파서에서 정규화 필수."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c05_sse_scfi",
+      "spec_file": "connectors/c05_sse_scfi.spec.json",
+      "category": "C05",
+      "domain": "en.sse.net.cn",
+      "protocol": "rest_json",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://en.sse.net.cn/currentIndex?indexName={index}",
+      "poll_sec": 3600,
+      "token_bucket_per_min": 4,
+      "trust_weight": 0.93,
+      "auth_env": [
+        "BROWSER_UA"
+      ],
+      "default_cells": [
+        "C05-04"
+      ],
+      "rea_evidence_ref": "rea-evidence/sse_scfi.evidence.json",
+      "limitations": [
+        "REA 실측 XHR 캡처(request-31, 200 OK, elapsed 168ms) + HTTP 직접 GET 재실증(2026-11-27): 200 OK/472ms, application/json;charset=UTF-8, 6,641 bytes — 로그인·키·쿠키 불필요(POST /islogin은 UI 상태 확인용, 데이터 조회와 무관).",
+        "JSON 스키마: {data:{currentDate:'2026-11-27', lastDate:'2026-11-20', lineDataList[21], display}, msg, status}. lineDataList 항목 = {properties:{lineName_EN, lineName_ZH, unit_EN, unit_ZH, weighting_EN, weighting_ZH}, currentContent, lastContent, absolute, percentage, dataItemTypeName}.",
+        "SCFI_T=종합지수(3569.5377, 전주 3503.7828, +1.8767%), 세부 항선(SCFI_L1~L31)은 주간 발표 직후 null → 익일 채워짐(null 허용 처리 필수).",
+        "indexName 파라미터 확장 실측: scfi 200, ccfi 200(라인 13), cbfi 200(라인 27) — BDI는 500 Internal Server Error, qbpi도 500 (BDI는 본 루트 불가, Bloomberg/무료 대체 별도 확보 필요).",
+        "갱신 주기: SCFI 매주 금요일 발표 → poll_sec 3600이면 충분(일일 확인 수준).",
+        "default_cells C05-04(해상운임 SCFI/BDI): SCFI/CCFI/CBFI로 커버, BDI 부분만 제한."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 391,
+        "format": "JSON",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c06_battery_materials",
+      "spec_file": "connectors/c06_battery_materials.spec.json",
+      "category": "C06",
+      "domain": "apis.data.go.kr + news.google.com",
+      "protocol": "rest_xml",
+      "route_tier": "T3_FALLBACK",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList?serviceKey=${DATA_GO_KR_API_KEY}&strtYymm={YYYYMM}&endYymm={YYYYMM}&hsSgn={HS_CODE}",
+      "poll_sec": 86400,
+      "token_bucket_per_min": 10,
+      "trust_weight": 0.9,
+      "auth_env": [
+        "DATA_GO_KR_API_KEY"
+      ],
+      "default_cells": [
+        "C06-01",
+        "C06-03",
+        "C06-04",
+        "C06-05",
+        "C06-06",
+        "C06-07",
+        "C06-08",
+        "C06-09",
+        "C06-10"
+      ],
+      "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
+      "limitations": [
+        "리튬·니켈 현물선물은 무료 공개 루트가 없음 실증: Yahoo LI=F/CO=F/NICKEL=F 모두 404('symbol may be delisted'), ALI=F(알루미늄)만 200. LME 유료 데이터 우회 금지 원칙 유지.",
+        "따라서 T3_FALLBACK 구성: (1) 관세청 HS코드 월간 수출통계(리튬이온배터리 850760, 양극재 원료 282200, 니켈 750210 등) + (2) Google News RSS '리튬|니켈|양극재|배터리' 무료 피드 + (3) TrendForce NEV 리포트(c03_trendforce 공용) 결합.",
+        "실증(2026-11-27): 관세청 루트 401 SERVICE_KEY_IS_NULL(루트 유효), Google News RSS 200 OK(29 items, 402ms) — 뉴스 결합부는 무키 즉시 사용 가능.",
+        "관세청 월간 수치는 전월 확정·현행화 기준(매월 15일경)이라 10일 잠정치(c05_customs_10d)보다 1~2주 지연 — C06-01 원자재 셀은 뉴스 피드가 리드하고 수출통계가 팔로우하는 이중 구조.",
+        "TrendForce 3Q26 NEV 판매(+7.6% YoY) 기사 실측 — C06-02(북미/유럽 EV 판매) 셀은 c03_trendforce에서 커버.",
+        "테슬라·글로벌 OEM 공시는 C09(DART)/SEC EDGAR(TSLA CIK0001318605)로 분산 처리."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c07_clinicaltrials_v2",
+      "spec_file": "connectors/c07_clinicaltrials_v2.spec.json",
+      "category": "C07",
+      "domain": "clinicaltrials.gov",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5",
+      "poll_sec": 300,
+      "token_bucket_per_min": 20,
+      "trust_weight": 0.95,
+      "auth_env": [],
+      "default_cells": [
+        "C07-01",
+        "C07-02",
+        "C07-03",
+        "C07-04",
+        "C07-05"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c07_clinicaltrials_v2",
+      "limitations": [
+        "인증 불필요이나 과도 호출 시 429 반환 가능(분당 수십 회 이하 권장).",
+        "K-바이오 국내 임상(식약처 임상정보)은 미커버 — 글로벌 등록 임상만."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 242,
+        "format": "JSON",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c07_openfda",
+      "spec_file": "connectors/c07_openfda.spec.json",
+      "category": "C07",
+      "domain": "api.fda.gov",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://api.fda.gov/drug/drugsfda.json?limit=5",
+      "poll_sec": 300,
+      "token_bucket_per_min": 20,
+      "trust_weight": 0.95,
+      "auth_env": [],
+      "default_cells": [
+        "C07-01",
+        "C07-05",
+        "C07-06"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c07_openfda_drugsfda",
+      "limitations": [
+        "무료 키 없이 시간당 240회/일 1,000회 제한, API 키(api_key 파라미터) 사용 시 일 240,000회로 확장(과제 명세 기준 일 12만 회 표기는 이전 한도, 실측 시점 기준 문서상 240k/day).",
+        "미국 FDA 승인만 커버, 한국 식약처 승인은 미커버."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 645,
+        "format": "JSON",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c08_fsc_stock_price",
+      "spec_file": "connectors/c08_fsc_stock_price.spec.json",
+      "category": "C08",
+      "domain": "api.odcloud.kr",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://api.odcloud.kr/api/StockPriceInformationSvc/v1/getStockPriceInfo?page=1&perPage=10&resultType=json&serviceKey={DATA_GO_KR_API_KEY}",
+      "poll_sec": 86400,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.9,
+      "auth_env": [
+        "DATA_GO_KR_API_KEY"
+      ],
+      "default_cells": [
+        "C08-01",
+        "C08-03",
+        "C08-04",
+        "C08-08",
+        "C08-10"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results_r2.json#odcloud_StockPriceInformationSvc",
+      "limitations": [
+        "무료 키 필요(data.go.kr 회원가입 후 활용신청). 일일 트래픽 10,000회 기본.",
+        "실시간 시세 아님: KRX 확정 일별 데이터이므로 C10 실시간 수급 대체 불가.",
+        "KRX Open API(openapi.krx.co.kr)의 PER/PBR/외국인·기관 순매수 미제공 문제에 대한 무료 대체 1순위."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c08_kr_policy_press",
+      "spec_file": "connectors/c08_kr_policy_press.spec.json",
+      "category": "C08",
+      "domain": "fsc.go.kr",
+      "protocol": "html_table",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "CONDITIONAL",
+      "method": "GET",
+      "url": "https://www.fsc.go.kr/no010101",
+      "poll_sec": 60,
+      "token_bucket_per_min": 1,
+      "trust_weight": 0.96,
+      "auth_env": [],
+      "default_cells": [
+        "C08-06",
+        "C08-07",
+        "C08-09"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_kr_finance_press.evidence.json",
+      "limitations": [
+        "RSS/XHR 없음(REA 실증) — HTML 파싱은 사이트 개편 시 깨질 수 있는 CONDITIONAL 루트.",
+        "기재부 상세 본문은 JS 폼 제출(fn_egov_select)으로 직접 URL 접근 불가 — 목록 메타데이터만 수신.",
+        "실시간성 부족 시 네이버 뉴스 API(c09_naver_news_api) 폴백 필수."
+      ],
+      "probe": {
+        "status": "ERROR",
+        "http_status": null,
+        "ms": 10003,
+        "format": null,
+        "note": "timeout(10000ms)"
+      }
+    },
+    {
+      "site_id": "c08_opendart_financials",
+      "spec_file": "connectors/c08_opendart_financials.spec.json",
+      "category": "C08",
+      "domain": "opendart.fss.or.kr",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json?crtfc_key={DART_API_KEY}&corp_code={CORP_CODE}&bsns_year={YEAR}&reprt_code=11011&fs_div=CFS",
+      "poll_sec": 86400,
+      "token_bucket_per_min": 1,
+      "trust_weight": 0.97,
+      "auth_env": [
+        "DART_API_KEY"
+      ],
+      "default_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-04",
+        "C08-05"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results_r2.json#dart_fnltt_nokev",
+      "limitations": [
+        "무료 키 필요(opendart.fss.or.kr 회원가입). 일 10,000건·분당 1,000회 제한.",
+        "키 없이 호출 시 JSON이 아닌 HTML 에러 페이지 반환(실측: status 200 + OpenDART 에러 HTML) — 응답 검증 시 status 필드와 content-type을 함께 확인할 것.",
+        "외국인/기관 순매수는 이 API로도 미제공 → C10 토스 WS/KRX 일별 데이터로 별도 확보.",
+        "회사별 corp_code는 corpCode.xml 전체 목록 1회 다운로드 후 로컬 매핑 권장(호출 절약)."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c09_edaily_rss",
+      "spec_file": "connectors/c09_edaily_rss.spec.json",
+      "category": "C09",
+      "domain": "rss.edaily.co.kr",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "http://rss.edaily.co.kr/edaily_news.xml",
+      "poll_sec": 30,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.78,
+      "auth_env": [],
+      "default_cells": [
+        "C09-09"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c09_edaily_rss",
+      "limitations": [
+        "http(비TLS) 엔드포인트 — https 시도 시 실패 확인 후 http 사용(호스트 rss.edaily.co.kr은 https 미제공). 중간자 노출 감안해 요약 수신용으로만 사용.",
+        "RSS 항목 수 최신 수십 건 한정."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 19,
+        "format": "XML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c09_einfomax_rss",
+      "spec_file": "connectors/c09_einfomax_rss.spec.json",
+      "category": "C09",
+      "domain": "news.einfomax.co.kr",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://news.einfomax.co.kr/rss/allArticle.xml",
+      "poll_sec": 20,
+      "token_bucket_per_min": 3,
+      "trust_weight": 0.85,
+      "auth_env": [],
+      "default_cells": [
+        "C09-01",
+        "C09-09"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c09_einfomax_rss",
+      "limitations": [
+        "RSS 항목 수는 최신 수십 건으로 제한 — 과거 조회 불가.",
+        "일부 기사 유료 전문(paywalled 본문)은 RSS 요약만 제공 — 본문 스크래핑 금지, 요약만 사용."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 61,
+        "format": "XML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c09_hankyung_rss",
+      "spec_file": "connectors/c09_hankyung_rss.spec.json",
+      "category": "C09",
+      "domain": "www.hankyung.com",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://www.hankyung.com/feed/all-news",
+      "poll_sec": 30,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.8,
+      "auth_env": [],
+      "default_cells": [
+        "C05-10",
+        "C07-09",
+        "C07-10",
+        "C08-06",
+        "C09-09"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c09_hankyung_rss",
+      "limitations": [
+        "전체기사 피드라 섹터 필터링은 category 태그로 사후 분류.",
+        "RSS 항목 수 최신 수십 건 한정."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 49,
+        "format": "XML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c09_krx_kind_today",
+      "spec_file": "connectors/c09_krx_kind_today.spec.json",
+      "category": "C09",
+      "domain": "kind.krx.co.kr",
+      "protocol": "html_xhr",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "READY_NO_KEY",
+      "method": "POST",
+      "url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do",
+      "poll_sec": 20,
+      "token_bucket_per_min": 3,
+      "trust_weight": 0.99,
+      "auth_env": [],
+      "default_cells": [
+        "C09-01",
+        "C09-03",
+        "C09-04",
+        "C09-05",
+        "C09-06",
+        "C09-07",
+        "C09-08"
+      ],
+      "rea_evidence_ref": "rea-evidence/krx_kind.evidence.json#request-91/92 (캡처 body sha256=8ad7eb9c...)",
+      "limitations": [
+        "응답 charset이 euc-kr 계열(CP949) — UTF-8 고정 파싱 시 한글 깨짐.",
+        "Akamai CDN이 sensor XHR(/g929pR4Se0fGNAy3MA/...)을 함께 호출하나, 실측상 이 토큰 없이도 공시 목록 XHR은 성공 — 단, 동일 IP 고빈도 호출 시 Akamai 차단(403/챌린지) 전환 가능성은 상존(조건부 리스크). 20초 폴링·토큰버킷 3/min으로 완화.",
+        "공시 상세 본문은 dialog 뷰어(rcept_no)로 별도 호출 필요.",
+        "장외시간(자정~새벽) selDate=전일 처리 로직 필요."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 134,
+        "format": "HTML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c09_mk_rss",
+      "spec_file": "connectors/c09_mk_rss.spec.json",
+      "category": "C09",
+      "domain": "www.mk.co.kr",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY",
+      "method": "GET",
+      "url": "https://www.mk.co.kr/rss/30000001/",
+      "poll_sec": 30,
+      "token_bucket_per_min": 2,
+      "trust_weight": 0.8,
+      "auth_env": [],
+      "default_cells": [
+        "C09-09"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c09_mk_rss",
+      "limitations": [
+        "채널 번호(30000001)가 사이트 개편 시 변경될 수 있음 — 404/빈 피드 시 매경 RSS 페이지에서 재확인.",
+        "RSS 항목 수 최신 수십 건 한정."
+      ],
+      "probe": {
+        "status": "OK",
+        "http_status": 200,
+        "ms": 52,
+        "format": "XML",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c09_naver_news_api",
+      "spec_file": "connectors/c09_naver_news_api.spec.json",
+      "category": "C09",
+      "domain": "openapi.naver.com",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://openapi.naver.com/v1/search/news.json?query={QUERY}&display=30&sort=sim",
+      "poll_sec": 30,
+      "token_bucket_per_min": 10,
+      "trust_weight": 0.7,
+      "auth_env": [
+        "NAVER_CLIENT_ID",
+        "NAVER_CLIENT_SECRET"
+      ],
+      "default_cells": [
+        "C04-01",
+        "C04-02",
+        "C04-03",
+        "C05-02",
+        "C05-06",
+        "C05-07",
+        "C05-09",
+        "C05-10",
+        "C07-02",
+        "C07-08",
+        "C07-09",
+        "C07-10",
+        "C09-01",
+        "C09-06",
+        "C09-09"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results_r2.json#naver_news_nokev",
+      "limitations": [
+        "무료 키(네이버 개발자센터, 검색 25,000회/일). 키 없이 호출 시 401 {errorMessage:'Not Exist Client ID'}(실측 — 엔드포인트 생존 확인).",
+        "쿼리당 100건 한 번만 반환 — 페이지네이션(start 파라미터) 최대 1,000.",
+        "링크가 언론사 리다이렉트일 수 있어 originallink 우선."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c09_opendart_list",
+      "spec_file": "connectors/c09_opendart_list.spec.json",
+      "category": "C09",
+      "domain": "opendart.fss.or.kr",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY",
+      "method": "GET",
+      "url": "https://opendart.fss.or.kr/api/list.json?crtfc_key={DART_API_KEY}&corp_code=&bgn_de={TODAY}&end_de={TODAY}&last_reprt_at=N&page_no=1&page_count=100",
+      "poll_sec": 15,
+      "token_bucket_per_min": 3,
+      "trust_weight": 0.99,
+      "auth_env": [
+        "DART_API_KEY"
+      ],
+      "default_cells": [
+        "C04-01",
+        "C04-02",
+        "C04-03",
+        "C05-02",
+        "C05-06",
+        "C05-07",
+        "C05-08",
+        "C05-09",
+        "C09-02",
+        "C09-05",
+        "C09-06",
+        "C09-07",
+        "C09-08"
+      ],
+      "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results_r2.json#dart_list_nokev",
+      "limitations": [
+        "무료 키 필요. 일 10,000건·분당 1,000회 — 15초 폴링 시 page_count=100으로 1일 예상 호출 5,760회 이내.",
+        "키 없이 호출 시 HTML 에러 페이지 반환(실측) — status 필드 검증 필수.",
+        "실시간 공시는 KRX KIND(c09_krx_kind_today)가 1차, DART 목록은 법적 최종본 — 양쪽 병행 권장.",
+        "corp_code 빈 값 = 전체 기업 신규 공시 스트림."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c10_shadow_feed",
+      "spec_file": "connectors/c10_shadow_feed.spec.json",
+      "category": "C10",
+      "domain": "local://shadow-feed",
+      "protocol": "shadow_local",
+      "route_tier": "T3_FALLBACK",
+      "feasibility": "READY_NO_KEY",
+      "method": "LOCAL",
+      "url": "local://shadow-feed/c10",
+      "poll_sec": 0,
+      "token_bucket_per_min": 0,
+      "trust_weight": 0.3,
+      "auth_env": [],
+      "default_cells": [
+        "C10-01",
+        "C10-02",
+        "C10-03",
+        "C10-04",
+        "C10-05",
+        "C10-06",
+        "C10-07",
+        "C10-08",
+        "C10-09",
+        "C10-10"
+      ],
+      "rea_evidence_ref": "rea-evidence/toss_dev_portal.evidence.json",
+      "limitations": [
+        "신뢰도 0.3 — 합성 데이터는 히트맵 실제 판단 근거로 쓰지 않고 파이프라인·UI 검증에만 사용.",
+        "READ-ONLY 스코프(소유자 확정 2026-11-27): 주문 시뮬레이션·OCO 시뮬레이션·ROTATE 리허설 제거 — 앱은 주문을 내지 않으므로 합성 주문 수명주기도 필요 없음.",
+        "합성 체결에는 매수/매도 구분도 없음(공식 스펙과 동일 한계) — 체결강도 근사 로직을 Shadow 단계에서부터 동일하게 검증.",
+        "토스 실제 시세·수급과 무관한 데이터이며, Shadow 결과는 전진 채점(Forward Scoring)에서 실전 결과와 분리 집계.",
+        "주문은 절대 외부로 전송되지 않으며 이제 내부 합성 주문도 없음 — 앱은 추천 종목·가격 가이드·리스크 감시까지만 제공.",
+        "제3자 배포 금지 정책은 Shadow에도 동일 적용 — 합성 피드라도 저장소 밖 반출·공유하지 않음."
+      ],
+      "probe": {
+        "status": "LOCAL_ONLY",
+        "http_status": null,
+        "ms": 0,
+        "format": "LOCAL",
+        "note": null
+      }
+    },
+    {
+      "site_id": "c10_toss_openapi_rest",
+      "spec_file": "connectors/c10_toss_openapi_rest.spec.json",
+      "category": "C10",
+      "domain": "openapi.tossinvest.com",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_TOSS_KEY",
+      "method": "GET",
+      "url": "https://openapi.tossinvest.com",
+      "poll_sec": 15,
+      "token_bucket_per_min": 360,
+      "trust_weight": 1,
+      "auth_env": [
+        "TOSS_CLIENT_ID",
+        "TOSS_CLIENT_SECRET",
+        "TOSS_ACCOUNT_SEQ"
+      ],
+      "default_cells": [
+        "C10-01",
+        "C10-02",
+        "C10-03",
+        "C10-04",
+        "C10-05",
+        "C10-06",
+        "C10-07",
+        "C10-08",
+        "C10-09",
+        "C10-10"
+      ],
+      "rea_evidence_ref": "rea-evidence/toss_dev_portal.evidence.json",
+      "limitations": [
+        "READ-ONLY 스코프(소유자 확정 2026-11-27): 주문·조건주문 쓰기 경로, 주문 조회 경로, realtime-order/realtime-conditional-order 채널은 스코프 완전 제외. 실제 주문은 사용자가 토스 앱/WTS에서 직접.",
+        "모의투자(모의계좌) 없음 — 실계좌 전용. Phase 1은 ShadowFeed(c10_shadow_feed)로 대체 테스트.",
+        "KRX vs NXT 거래소 분리 지정·조회 불가 — 시세·호가 모두 통합(SOR) 전용.",
+        "장전·장후 시간외종가 호가 유형 미지원.",
+        "토스 자체 속보·커뮤니티 API 없음 — 국내 속보는 C09(DART·네이버뉴스·언론 RSS)가 담당.",
+        "재무제표·PER·PBR 미제공 — C08 밸류업 판단은 KRX Open API/공공데이터로 별도 보강.",
+        "실시간 투자자별·프로그램매매 WS 채널 없음 — 일별 REST 폴링만 가능(STOCK_TRADING_TREND 10TPS, 당일 잠정치는 저녁 확정).",
+        "체결(Trade)에 매수/매도 구분(aggressor side) 필드 없음 — 체결강도 직접 산출 불가, 호가 잔량 비율로 근사(C10-06 조건부).",
+        "종목별 전일 기준가·등락률 단독 API 없음 — rankings 응답에만 포함되거나 candles 1d로 계산.",
+        "제3자 데이터 배포 금지 — 본인 매매 목적으로만 이용.",
+        "REPRO용 probe 불가(실계좌 키·허용 IP 필요) — probe_override_url 없음, 계약 검증은 specs/tossinvest/openapi.json 대조로 수행."
+      ],
+      "probe": null
+    },
+    {
+      "site_id": "c10_toss_openapi_ws",
+      "spec_file": "connectors/c10_toss_openapi_ws.spec.json",
+      "category": "C10",
+      "domain": "openapi-ws.tossinvest.com",
+      "protocol": "ws_json",
+      "route_tier": "T0_OFFICIAL_WS",
+      "feasibility": "READY_WITH_TOSS_KEY",
+      "method": "WS",
+      "url": "wss://openapi-ws.tossinvest.com/ws/v1",
+      "poll_sec": 60,
+      "token_bucket_per_min": 300,
+      "trust_weight": 1,
+      "auth_env": [
+        "TOSS_CLIENT_ID",
+        "TOSS_CLIENT_SECRET"
+      ],
+      "default_cells": [
+        "C10-01",
+        "C10-02",
+        "C10-03",
+        "C10-04",
+        "C10-05",
+        "C10-06",
+        "C10-07",
+        "C10-08",
+        "C10-09",
+        "C10-10"
+      ],
+      "rea_evidence_ref": "rea-evidence/toss_dev_portal.evidence.json",
+      "limitations": [
+        "READ-ONLY 스코프(소유자 확정 2026-11-27): realtime-order / realtime-conditional-order 채널 구독 금지. 주문·조건주문 이벤트 감시 스코프 완전 제외.",
+        "모의투자 없음(REST와 동일 인증·실계좌) — Phase 1은 c10_shadow_feed로 대체.",
+        "국내 실시간 채널은 trade:kr / orderbook:kr 통합(KRX+NXT)뿐 — 거래소별 채널·구분 필드 없음.",
+        "실시간 투자자별 매매·프로그램매매 WS 채널 없음 — C10-03/04/05는 REST 일별 폴링(STOCK_TRADING_TREND)으로만 충족.",
+        "trade 프레임에 매수/매도 구분 필드 없음 — 체결강도·공매수/공매도 구분 산출 불가(호가 잔량 비율로 근사).",
+        "시세 채널 LOSSY — 유실 감지용 sequence 미제공. 셀 판단의 마지막 진실은 REST 재조회.",
+        "제3자 배포 금지 — 본인 계좌 데이터만 구독 가능하나 READ-ONLY 스코프에서는 시장 데이터만 구독.",
+        "probe 불가(실계좌 키·허용 IP 필요) — probe_override_url 없음, 계약 검증은 specs/tossinvest/asyncapi.json 대조로 수행."
+      ],
+      "probe": null
+    }
+  ]
+}

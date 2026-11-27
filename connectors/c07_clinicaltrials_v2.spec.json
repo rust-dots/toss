@@ -25,7 +25,7 @@
     },
     "notes": "실시간 상태변경 감시: filter.advanced=AREA[LastUpdatePostDate]RANGE[YYYY-MM-DD,MAX] 파라미터로 최근 갱신 임상만 수신. 한국 바이오 기업 글로벌 임상은 sponsor/협력기관名 검색."
   },
-  "default_cells": ["C07-01", "C07-04", "C07-05"],
+  "default_cells": ["C07-01", "C07-02", "C07-03", "C07-04", "C07-05"],
   "token_bucket_per_min": 20,
   "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c07_clinicaltrials_v2",
   "probe_override_url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5",

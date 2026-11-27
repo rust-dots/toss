@@ -38,7 +38,21 @@
       "관리종목": "report_nm contains (관리종목|감사의견거절)"
     }
   },
-  "default_cells": ["C09-02", "C09-05", "C09-06", "C09-07", "C09-08"],
+  "default_cells": [
+    "C04-01",
+    "C04-02",
+    "C04-03",
+    "C05-02",
+    "C05-06",
+    "C05-07",
+    "C05-08",
+    "C05-09",
+    "C09-02",
+    "C09-05",
+    "C09-06",
+    "C09-07",
+    "C09-08"
+  ],
   "token_bucket_per_min": 3,
   "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results_r2.json#dart_list_nokev",
   "probe_override_url": "https://opendart.fss.or.kr/api/list.json?corp_code=00126380&bgn_de=20261127&end_de=20261127",

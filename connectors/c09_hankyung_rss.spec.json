@@ -25,7 +25,7 @@
     },
     "notes": "한국경제 전체뉴스 RSS. 증권/부동산/금융 정책 커버. 인증 불필요 실측 완료(200 OK, text/xml, UTF-8)."
   },
-  "default_cells": ["C09-09", "C08-06"],
+  "default_cells": ["C05-10", "C07-09", "C07-10", "C08-06", "C09-09"],
   "token_bucket_per_min": 2,
   "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c09_hankyung_rss",
   "probe_override_url": "https://www.hankyung.com/feed/all-news",

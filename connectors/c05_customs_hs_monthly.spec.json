@@ -27,7 +27,7 @@
     "import_amount_usd": "$.item.impDlr",
     "trade_balance": "$.item.balPayments"
   },
-  "default_cells": ["C05-03", "C05-05", "C06-04", "C07-07"],
+  "default_cells": ["C05-03", "C05-05", "C05-08", "C06-04", "C07-07", "C07-08"],
   "token_bucket_per_min": 10,
   "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
   "probe_override_url": "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList?strtYymm=202610&endYymm=202610&hsSgn=850760",

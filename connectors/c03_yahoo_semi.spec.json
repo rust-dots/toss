@@ -24,7 +24,7 @@
     "prev_close": "$.chart.result[0].meta.chartPreviousClose",
     "change_pct": "$.compute((price - prev_close) / prev_close * 100)"
   },
-  "default_cells": ["C03-01", "C03-03", "C03-08"],
+  "default_cells": ["C03-01", "C03-03", "C03-05", "C03-06", "C03-07", "C03-08"],
   "token_bucket_per_min": 30,
   "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
   "probe_override_url": "https://query1.finance.yahoo.com/v8/finance/chart/SOXX?range=1d&interval=1d",

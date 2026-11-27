@@ -35,7 +35,8 @@
     "C01-03",
     "C01-05",
     "C01-07",
-    "C01-08"
+    "C01-08",
+    "C01-10"
   ],
   "token_bucket_per_min": 6,
   "rea_evidence_ref": null,

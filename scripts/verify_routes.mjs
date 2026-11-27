@@ -108,7 +108,8 @@ function validateSpec(spec, file) {
       errs.push(`${field} 허용값 아님: ${JSON.stringify(spec[field])} (허용: ${allowed.join(", ")})`);
     }
   }
-  if (typeof spec.url !== "string" || !/^https?:\/\/|^wss?:\/\//.test(spec.url)) {
+  const isLocalShadow = spec.protocol === "shadow_local" && spec.method === "LOCAL";
+  if (typeof spec.url !== "string" || (!/^https?:\/\/|^wss?:\/\//.test(spec.url) && !(isLocalShadow && /^local:\/\//.test(spec.url)))) {
     errs.push(`url이 http(s)/ws(s) 형식이 아님: ${JSON.stringify(spec.url)}`);
   }
   if (typeof spec.poll_sec !== "number" || spec.poll_sec < 0) errs.push("poll_sec는 0 이상 숫자여야 함");
@@ -208,13 +209,31 @@ function truncate(text, n) {
 
 async function probeConnector(spec) {
   const url = spec.probe_override_url || spec.url;
+  if (spec.method === "LOCAL" || spec.protocol === "shadow_local") {
+    return {
+      status: "LOCAL_ONLY",
+      http_status: null,
+      ms: 0,
+      format: "LOCAL",
+      sample: "local synthetic feed (READ-ONLY)",
+      url,
+    };
+  }
   const method = spec.method === "POST" ? "POST" : "GET";
   const headers = { "User-Agent": USER_AGENT, Accept: "*/*", ...(spec.headers ?? {}) };
+  for (const [k, v] of Object.entries(headers)) {
+    if (typeof v === "string") {
+      if (v.includes("${BROWSER_UA}")) headers[k] = v.replace(/\$\{BROWSER_UA\}/g, USER_AGENT);
+      else if (v.includes("${SEC_USER_AGENT}")) headers[k] = v.replace(/\$\{SEC_USER_AGENT\}/g, process.env.SEC_USER_AGENT || USER_AGENT);
+    }
+  }
 
   // auth_env 중 환경변수가 없는 것이 있으면 키 없이는 프루브 무의미 → 스킵 사유로 기록
-  const missingEnv = (spec.auth_env ?? []).filter((name) => !process.env[name]);
-  if ((spec.auth_env ?? []).length > 0 && missingEnv.length === (spec.auth_env ?? []).length && spec.feasibility !== "READY_NO_KEY") {
-    return { status: "SKIPPED", http_status: null, ms: null, format: null, sample: null, note: `인증 환경변수 없음: ${spec.auth_env.join(", ")}`, url };
+  // BROWSER_UA와 SEC_USER_AGENT는 검증기의 기본 User-Agent로 자동 충족한다.
+  const requiredAuthEnv = (spec.auth_env ?? []).filter((name) => name !== "BROWSER_UA" && name !== "SEC_USER_AGENT");
+  const missingEnv = requiredAuthEnv.filter((name) => !process.env[name]);
+  if (requiredAuthEnv.length > 0 && missingEnv.length === requiredAuthEnv.length && spec.feasibility !== "READY_NO_KEY") {
+    return { status: "SKIPPED", http_status: null, ms: null, format: null, sample: null, note: `인증 환경변수 없음: ${requiredAuthEnv.join(", ")}`, url };
   }
 
   let body;
@@ -339,7 +358,16 @@ async function main() {
     const errs = validateSpec(spec, file);
     for (const e of errs) addViolation(file, "(schema)", e);
     if (errs.length === 0) specs.push(spec);
-    report.schema_checks.push({ file, ok: errs.length === 0, errors: errs, site_id: spec?.site_id ?? null });
+    report.schema_checks.push({
+      file,
+      ok: errs.length === 0,
+      errors: errs,
+      site_id: spec?.site_id ?? null,
+      category: spec?.category ?? null,
+      protocol: spec?.protocol ?? null,
+      route_tier: spec?.route_tier ?? null,
+      feasibility: spec?.feasibility ?? null,
+    });
   }
 
   // ---- 2. Toss OpenAPI/AsyncAPI 스펙 대조
@@ -489,6 +517,7 @@ async function main() {
     probes_ok: probeOk,
     probes_failed: probeFail,
     probes_skipped: probeSkip,
+    probes_local: report.probes.filter((p) => p.status === "LOCAL_ONLY").length,
     exit_code: violations.length > 0 || (STRICT_100CELLS && report.cell_coverage && !report.cell_coverage.complete) ? 1 : 0,
   };
 
@@ -513,7 +542,7 @@ async function main() {
     console.log(`  ${pad("site_id", 26)}${pad("category", 9)}${pad("protocol", 12)}${pad("tier", 20)}${pad("feasibility", 22)}판정`);
     for (const s of report.schema_checks) {
       console.log(
-        `  ${pad(s.site_id ?? "(파싱실패)", 26)}${pad(s.ok ? "?" : "?", 9)}${pad("", 12)}${pad("", 20)}${pad("", 22)}${s.ok ? "OK" : "위반 " + s.errors.length + "건"}`
+        `  ${pad(s.site_id ?? "(파싱실패)", 26)}${pad(s.category ?? "-", 9)}${pad(s.protocol ?? "-", 12)}${pad(s.route_tier ?? "-", 20)}${pad(s.feasibility ?? "-", 22)}${s.ok ? "OK" : "위반 " + s.errors.length + "건"}`
       );
     }
   }

@@ -25,7 +25,7 @@
     "wti_spot_route": "$.route=electricity/rto + petroleum/pd/s + natural gas: v2/series id PET.RWTC or /v2/petroleum/pri/spt/data/",
     "error_shape": "$.error.code=='API_KEY_MISSING' → 키 발급 안내(https://www.eia.gov/opendata/register.php)"
   },
-  "default_cells": ["C04-04", "C04-05", "C04-07"],
+  "default_cells": ["C04-01", "C04-04", "C04-05", "C04-06", "C04-07"],
   "token_bucket_per_min": 30,
   "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
   "probe_override_url": "https://api.eia.gov/v2/electricity/retail-sales/data/?frequency=monthly&data[0]=price",

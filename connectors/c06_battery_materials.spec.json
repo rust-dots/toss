@@ -24,7 +24,7 @@
     "period": "$.item.year",
     "news_feed": "https://news.google.com/rss/search?q={query}&hl=ko&gl=KR&ceid=KR:ko — item.title/link/pubDate"
   },
-  "default_cells": ["C06-01", "C06-04", "C06-08"],
+  "default_cells": ["C06-01", "C06-03", "C06-04", "C06-05", "C06-06", "C06-07", "C06-08", "C06-09", "C06-10"],
   "token_bucket_per_min": 10,
   "rea_evidence_ref": "rea-evidence/seongyeong_http_probes.evidence.json",
   "probe_override_url": "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList?strtYymm=202610&endYymm=202610&hsSgn=850760",

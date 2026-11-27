@@ -76,7 +76,6 @@
   ],
   "token_bucket_per_min": 300,
   "spec_channels": [
-    "connection",
     "realtime-trade",
     "realtime-orderbook"
   ],

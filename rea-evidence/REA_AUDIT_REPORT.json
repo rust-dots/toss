@@ -1,0 +1,1178 @@
+{
+  "generated_at": "2026-11-27T12:28:51.757Z",
+  "tool": "scripts/audit_rea_evidence.mjs",
+  "evidence_dir": "rea-evidence",
+  "count": 10,
+  "targets": {
+    "jonghwan_kr_finance_press": {
+      "file": "jonghwan_kr_finance_press.evidence.json",
+      "evidence_id": null,
+      "scenario_sha256": null,
+      "browser": {
+        "product": null,
+        "version": null,
+        "mode": null
+      },
+      "completeness": "unknown",
+      "duration_ms": null,
+      "final_url": null,
+      "dom_capture_location": "records[0].normalized_result.steps[].artifacts.dom.value.text",
+      "dom_chars_total": 0,
+      "dom_title": null,
+      "total_requests": 0,
+      "request_breakdown": {
+        "document": 0,
+        "xhr": 0,
+        "fetch": 0,
+        "image": 0,
+        "script": 0,
+        "stylesheet": 0,
+        "other": 0
+      },
+      "websockets": {
+        "used": false,
+        "count": 0,
+        "urls": []
+      },
+      "requests_xhr_fetch_document": [],
+      "post_request_bodies": [],
+      "failed_or_slow": [],
+      "dom_signals": [],
+      "dom_extracts": {
+        "feed_or_spec_hrefs": [],
+        "form_actions": [],
+        "ajax_path_hints": []
+      },
+      "limitations": [],
+      "problems": [
+        "completeness=unknown"
+      ]
+    },
+    "korea_gov_press": {
+      "file": "korea_gov_press.evidence.json",
+      "evidence_id": "ev_b14fa7518aa1058fab4e32071604d75cfc4fd2a37ae21db4809e2590e2e3fea2",
+      "scenario_sha256": "90d0d1eaa43387f037acae52237f7a9648ed0f421b43032b12bcd287d7ef0459",
+      "browser": {
+        "product": "Chromium",
+        "version": "158.0.8127.38",
+        "mode": "launch"
+      },
+      "completeness": "incomplete",
+      "duration_ms": 5798,
+      "final_url": "https://www.korea.kr/rss/rssIndex.do",
+      "dom_capture_location": "records[0].normalized_result.steps[].artifacts.dom.value.text",
+      "dom_chars_total": 84034,
+      "dom_title": "정책브리핑 - Error",
+      "total_requests": 65,
+      "request_breakdown": {
+        "document": 1,
+        "xhr": 1,
+        "fetch": 1,
+        "image": 11,
+        "script": 37,
+        "stylesheet": 8,
+        "other": 6
+      },
+      "websockets": {
+        "used": false,
+        "count": 0,
+        "urls": []
+      },
+      "requests_xhr_fetch_document": [
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://www.korea.kr/rss/rssIndex.do",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://nam.veta.naver.com/nac/2",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 204,
+          "resource_type": "fetch",
+          "url": "https://analytics.google.com/g/collect?v=2&tid=G-PLKVKZZ3TZ&gtm=45je6bh1v886397007za20oxf1&_p=1795780382604&_gaz=1&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AAAIAGA&cid=790574893.1795780383&frm=0&pscdl=noapi&rcb=1&sr=1280x720&uaa=x86&uab=64&uafvl=Chromium%3B158.0.8127.38%7CNot.A%252FBrand%3B24.0.0.0%7CGoogle%2520Chrome%3B158.0.8127.38&uam=&uamb=0&uap=Windows&uapv=19.0.0&uaw=0&ul=en-us&gaf=2&_s=1&tag_exp=115938465~115938468~120213116~120385423~120469145~120469153~121246026~121246034&sid=1795780382&sct=1&seg=0&dl=https%3A%2F%2Fwww.korea.kr%2Frss%2FrssIndex.do&dt=%EC%A0%95%EC%B1%85%EB%B8%8C%EB%A6%AC%ED%95%91%20-%20Error&en=page_view&_fv=1&_nsi=1&_ss=1&tfd=659",
+          "content_type_header": "(헤더명만 캡처됨)"
+        }
+      ],
+      "post_request_bodies": [
+        {
+          "transaction_id": "request-46",
+          "url": "https://wcs.naver.com/b",
+          "media_type": "text/plain;charset=UTF-8",
+          "bytes": 363,
+          "binary": false,
+          "text": "{\"wa\":\"239533bd6103e0\",\"bt\":-1,\"os\":\"Win32\",\"ln\":\"en-US\",\"sr\":\"1280x720\",\"bw\":1280,\"bh\":720,\"c\":24,\"j\":\"N\",\"jv\":\"1.8\",\"k\":\"Y\",\"ct\":\"\",\"cs\":\"UTF-8\",\"tl\":\"%EC%A0%95%EC%B1%85%EB%B8%8C%EB%A6%AC%ED%95%91%20-%20Error\",\"e\":\"\",\"u\":\"https://www.korea.kr/rss/rssIndex.do\",\"vs\":\"0.8.32\",\"nt\":1795780382587,\"fwb\":\"127m1uL90Hrxm0CBnYSHDAy.1795780382583\",\"ext\":\"{\\\"wot\\\":457}\"}"
+        }
+      ],
+      "failed_or_slow": [],
+      "dom_signals": [
+        {
+          "signal": "error_page",
+          "count": 7
+        }
+      ],
+      "dom_extracts": {
+        "feed_or_spec_hrefs": [
+          "https://m.korea.kr/rss/rssIndex.do",
+          "https://www.korea.kr/rss/rssIndex.do"
+        ],
+        "form_actions": [
+          "/totalSearch.do"
+        ],
+        "ajax_path_hints": [
+          "/etc/newsNotifySetting.do",
+          "/totalSearch.do",
+          "/etc/noticeList.do",
+          "/etc/ministry.do",
+          "/guide/privacy.do",
+          "/guide/copyRight.do",
+          "/guide/emailReject.do",
+          "/guide/faq.do"
+        ]
+      },
+      "limitations": [
+        "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+        "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+        "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+        "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+        "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+        "Storage values are hashed only after declared-secret redaction.",
+        "Some selected network content was unavailable; per-transaction content states retain the reason.",
+        "Browser host platform and architecture were not observed."
+      ],
+      "problems": [
+        "completeness=incomplete"
+      ]
+    },
+    "krx_kind": {
+      "file": "krx_kind.evidence.json",
+      "evidence_id": "ev_9279de2506ef58876b01b8cf26e87654dfb4e77cff09f7cb167cb115929b4371",
+      "scenario_sha256": "4159c4a54207a9fb489304244bb5cdd263c3e5574e06b25ce9c925f9dd85bc57",
+      "browser": {
+        "product": "Chromium",
+        "version": "158.0.8127.38",
+        "mode": "launch"
+      },
+      "completeness": "incomplete",
+      "duration_ms": 5955,
+      "final_url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do?method=searchTodayDisclosureMain",
+      "dom_capture_location": "records[0].normalized_result.steps[].artifacts.dom.value.text",
+      "dom_chars_total": 99118,
+      "dom_title": "대한민국 대표 기업공시채널 KIND",
+      "total_requests": 112,
+      "request_breakdown": {
+        "document": 3,
+        "xhr": 5,
+        "fetch": 0,
+        "image": 77,
+        "script": 17,
+        "stylesheet": 9,
+        "other": 1
+      },
+      "websockets": {
+        "used": false,
+        "count": 0,
+        "urls": []
+      },
+      "requests_xhr_fetch_document": [
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do?method=searchTodayDisclosureMain",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://kind.krx.co.kr/common/akc_top.html?version=20220624",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://kind.krx.co.kr/common/akc.html",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://kind.krx.co.kr/g929pR4Se0fGNAy3MA/DGitckS3Gi5t/Nj5MLA/bGR/HcTkgHEx2AQ",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://kind.krx.co.kr/g929pR4Se0fGNAy3MA/DGitckS3Gi5t/Nj5MLA/bGR/HcTkgHEx2AQ",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://kind.krx.co.kr/g929pR4Se0fGNAy3MA/DGitckS3Gi5t/Nj5MLA/bGR/HcTkgHEx2AQ",
+          "content_type_header": "(헤더명만 캡처됨)"
+        }
+      ],
+      "post_request_bodies": [
+        {
+          "transaction_id": "request-91",
+          "url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do",
+          "media_type": "application/x-www-form-urlencoded; charset=UTF-8",
+          "bytes": 246,
+          "binary": false,
+          "text": "method=searchTodayDisclosureSub&currentPageSize=15&pageIndex=1&orderMode=0&orderStat=D&marketType=&forward=todaydisclosure_sub&searchMode=&searchCodeType=&chose=S&todayFlag=Y&repIsuSrtCd=&kosdaqSegment=&selDate=2026-11-27&searchCorpName=&copyUrl="
+        },
+        {
+          "transaction_id": "request-92",
+          "url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do",
+          "media_type": "application/x-www-form-urlencoded; charset=UTF-8",
+          "bytes": 246,
+          "binary": false,
+          "text": "method=searchTodayDisclosureSub&currentPageSize=15&pageIndex=1&orderMode=0&orderStat=D&marketType=&forward=todaydisclosure_sub&searchMode=&searchCodeType=&chose=S&todayFlag=Y&repIsuSrtCd=&kosdaqSegment=&selDate=2026-11-27&searchCorpName=&copyUrl="
+        },
+        {
+          "transaction_id": "request-110",
+          "url": "https://kind.krx.co.kr/g929pR4Se0fGNAy3MA/DGitckS3Gi5t/Nj5MLA/bGR/HcTkgHEx2AQ",
+          "media_type": "application/json",
+          "bytes": 5009,
+          "binary": false,
+          "text": "{\"body\":\"\\\"3SC2o\\\"w\\\"?dq1jjd;XKJR.$RB#1ILe:vT^4Nfn*$CUMu$,EAB(+WP|!aV<.RFNO0Y5LjJ@ %UrE\\\":a\\\\\\\"qfwuk\\\\\\\"@\\\\\\\"qdr &G5t*ON5Y\\\\\\\"s ^*P!6ZF>_/\\\"%\\\"Trv>I\\\"n\\\"1]*CTb:JOO3VREx`P4&O#e(L[!-75MNWwi2S^R!r}&^EF)7HILqB@HLn!Ue$\\\"%FI46\\\"P\\\"_t{tb{anq)/\\\"N\\\"R,qv0\\\"v\\\"7T\\\"o\\\"Tb}__\\\"E\\\"F\\\\\\\"rh\\\\\\\"t\\\"p#G-,\\\"c\\\"D+\\\"n\\\"!S,@!\\\"q\\\"M}fHA}sM\\\"a:\\\"~a1B@\\\"9\\\"1y\\\"&\\\\\\\"eyM==]8\\\\\\\"l\\\\\\\"kR\\\\\\\"x4D\\\\\\\"E}qv'\\\\\\\"h\\\\\\\"g@Q1$4tMemJL/\\\\\\\"?\\\"v2D-t\\\"R\\\"I.\\\\\\\"2_?Y'\\\\\\\"/\\\\\\\":af[bHcO\\\\\\\"$GsdW\\\"5\\\"WHeaE\\\"m\\\"X\\\"ffQG\\\\\\\"jJd``cb\\\\\\\"p\\\\\\\"W_s_91i*sFu&#\\\\\\\"-7\\\"y\\\"*( z,\\\"?\\\"e=_YiM%p'G3:0Z@MTT`[;Cuu+A2ktf,Km/`SY%G2$PUnk3w15e4i/~$~79P@\\\"#DlnB\\\"7\\\"b72!|w%qn\\\"Qj\\\"IG6\\\"9\\\"UH5%>$*|;zX2OYdwA G-^<KJ\\\"I\\\"-l<:;\\\"m\\\"Ax~E<F\\\"h\\\"R?WOL\\\"d\\\"QaSB\\\".\\\"%q?A8\\\"$\\\"5X\\\"s\\\"@-bi6\\\"U\\\"O`f\\\"!\\\\\\\"(QLj kV\\\\\\\"l\\\\\\\"FNg<@UATurbrS\\\\\\\"Z6\\\"soaRH\\\"-\\\"l%5_zZdT,K`|eE.P;656Fn:Innv\\\"T\\\"jl@Wn\\\"q\\\"C`\\\"X\\\"K@!Nw\\\"`\\\"zL\\\"&J\\\\\\\"QSb} \\\\\\\"0\\\\\\\"[l:(J;gujp?ty\\\\\\\"T\\\\\\\"Oi,A\\\\\\\"B\\\"~#\\\\\\\"w+$L'\\\\\\\"F\\\\\\\"GpR}.t]j$K&Cm\\\\\\\"k^b*:Bk-t7p~sA7N}):`<-AFem\\\"o\\\"6VZ`r\\\"1\\\",=UP%WK(1Y3\\\"/KpN[\\\"B\\\"3n\\\"j\\\"|RMSB\\\"@\\\"'Gwci\\\"[\\\"V$@Xu\\\"K\\\"2~%qR,dR|Mq\\\"/%~5z\\\"L\\\">TV7=^b9~$6)_in k\\\"/\\\"j@DTL\\\"g\\\"e5>&1$ysqS=]%[b,>tD1YmK8eJ^\\\"l\\\"Np4w \\\"&\\\"X)t\\\"Io6\\\"DrqK*\\\"f\\\"V/\\\"I\\\"QA-S~\\\"X\\\"^q\\\"p\\\"=yU,V\\\"V\\\"e*dbJL-M&QvgA\\\"d\\\"I@71L\\\"g\\\"w<2K5MWE-K+twizR<\\\"^\\\\\\\"vO\\\\\\\"8\\\"e,~B?\\\"W\\\"=rP\\\"7\\\"tjF>N\\\"Nrl-k3<csG?$o'xOX)@TSBWcBg7~P_mG|`c9l)<|GDCP_zVrmM%04t& 6CsXNM^%a0)UW^oZKSVe^mrEa$}6\\\"W\\\"QCjfZ\\\"%\\\"q^O\\\",\\\"GoJ5E\\\"t\\\"jX+ioPaLbTy2JP)jA3?256KBUxz]#S^~U(cwt-rg2%o`}fe+aa9_iIdXwL=1WZ,):^Ch\\\"N_ll8W\\\\\\\"A:q~Fc \\\\\\\"d\\\\\\\"%WK\\\\\\\"Tb\\\"A\\\"nUS|w\\\"T\\\";b\\\"3JdsH[h`\\\"I%GDn2L$PC+a\\\":Yhpx\\\"+\\\"@>\\\"$\\\"9[t}K\\\"X\\\"p@H&s}TYs;e*!tRNl=!}sigj+wUq #-jPJi$;1j'?>4g%'|_^GYX#OHQLD9U#K\\\"D\\\\\\\"?g:.bhY\\\\\\\"D\\\\\\\")&n\\\\\\\"U@]*G=jqQEns`bqOKL'^Z[^L/vXd&9WFR6UEwm<vg,jW%rNr~.>@~\\\"y\\\" b/Lo\\\"[\\\".\\\"8\\\"szA&X\\\"O\\\"`{\\\"=\\\")![mp\\\"u\\\"`<\\\"$ocJ>$-RT+`OCTmnsk6kD[Y.QD;W[J4VWN3EcJmknqI,,Nmc[Ox@5_Z>UJic@&\\\"hH:9d\\\" \\\"l{1hnJ`Q:Wz8 g}kx\\\"I\\\"%6xpE\\\"1\\\"oH\\\"`\\\" )ncO\\\"!\\\"N\\\"T5$v/\\\"^\\\"*B\\\\\\\"sdPJ,\\\\\\\"2\\\\\\\"[Z_mVI+U\\\\\\\"#\\\" -&5m\\\"K\\\"7|\\\"Q\\\"n|B~v\\\"0\\\"5Q2DQhV)uqdKe<\\\"Y#5A+1rfI]pR5OMQyD?NFQ!{9V71F:f \\\".qd7@\\\"E\\\"C-\\\"1.!3@nf(2>&)M\\\"d\\\")4@pG\\\"R\\\"vXpg0^2Z~bq\\\"_)&GH\\\"K\\\"Z\\\"}\\\"x\\\"y\\\"L\\\"~\\\"CVVUJ\\\"D\\\"+T\\\"_\\\"g#79M\\\"A\\\"@9\\\">\\\"T$R$g\\\"r\\\"V\\\\\\\"M+EIp\\\\\\\"?\\\"U{{/-\\\"g\\\"5D\\\"k\\\":*@2e\\\"j\\\"_Dj#Tr5C6J<d7TTFpK|.w9 p34T90xAk\\\"0|4:E\\\")\\\"10Z&H(2YUd{kMW~%(\\\"i\\\"O%7D^\\\"&\\\"&t\\\"U\\\" Lm5T\\\"}\\\"bYk;ve\\\"0\\\":tU&_\\\"&\\\"4i DgNfC6!qPin];agf7B/1q\\\\\\\":uLg}nR\\\\\\\"(\\\\\\\"0+2\\\\\\\"n&\\\"UDNnL\\\" \\\"J>li,;xp\\\"F..O$j_b5p>px*`38j^c/5#!$,x7+?]__Y~6yT+>m'Ck=,tnBse[\\\"w`\\\\\\\";h4R'\\\\\\\"]\\\\\\\"jmKt0L{fk4'\\\\\\\"F\\\\\\\"rhgmo|@\\\\\\\"c\\\\\\\"s%b\\\\\\\"&I\\\"`\\\"vwI8^\\\":\\\"qD\\\" \\\"!9>d`!j\\\"e}\\\"j:QD)\\\"$\\\" \\\"__&`j`815)?Im(7\\\" vZ:m\\\"2\\\"[`\\\",),+3\\\\\\\";t$1bHK\\\\\\\"G\\\\\\\"n{py!hBq/C*Mo\\\\\\\"#&\\\"QPtSl\\\"k\\\"s2U><[-\\\"{\\\\\\\"XGSkE/2\\\\\\\"o\\\\\\\"hf?*k/M1\\\\\\\"$K\\\"Z):U \\\"J\\\"@>N89&JH\\\"oz\\\\\\\"qZmhf\\\\\\\"O\\\\\\\"Yb %(xey _L\\\\\\\"=\\\"m=,P`\\\"(\\\"#v\\\"T\\\"b- Ok\\\"+\\\"-h\\\".\\\"1app_\\\"$\\\"3.*MWsf_~8bPx(g/|B\\\"xOJnn\\\"F\\\"ic+-X{=c5CXLM\\\"F\\\"k.-}I\\\"n\\\" %pPaB,{QT6 %&SDF\\\"}\\\"An4I<\\\"3\\\"0E{\\\"7\\\"e:z(i\\\"S\\\"/_@H3\\\"_\\\"_iN0i\\\"5\\\"R<?S5\\\"H\\\"z[CZE\\\"7\\\"|&\\\"yh\\\"d\\\"x~nQB\\\"k\\\",/kZD\\\"Q;gqQk)?'>m57&uuj:ctq.v_8d!0~%nmWO+P`sLKK~JVl~ib=l:t^~Xi(Xg1NL\\\"d]>uc\\\"H\\\"DGW;^W\\\"s\\\\\\\"h4mSA\\\\\\\"`\\\"C=#6y\\\"*\\\"P0<-Ba(Wsx_sKWTDgz)>:F2U$VUmDdY^D,]vhb-}/k(RZ]ERItEXHp]-6qvAP~\\\"*\\\"#^okt\\\"r\\\"X:q-*hXa\\\";\\\"d=JOD\\\"Z\\\"t\\\"6\\\"W^qTL\\\"2\\\"O0C+8!1{n0lc$g;&y(|FuKMd\\\"wSy-=\\\"C\\\"&;!0*8|ML0E\\\"*\\\"03/Cc\\\"Q\\\"ICS+0!@{I\\\"`\\\"1@0C4\\\"s\\\"^u\\\"0\\\"] tTk\\\"S\\\"+@R\\\"`\\\\\\\"),!)&HI\\\\\\\"7\\\\\\\"+N{]np8uQH}f]\\\\\\\"T$\\\"6\\\\\\\"K=he)-M\\\\\\\"c\\\\\\\"RFx0Bf-V\\\\\\\"hG\\\"-wR)E\\\"{\\\")\\\"K\\\"AoVbE\\\"o\\\"-\\\\\\\"iF\\\\\\\"H\\\"fA@[L\\\"yzzXp:\\\"-]Yy+\\\"6\\\"K}\\\"t\\\"eJW7g\\\" \\\"M4U\\\"R\\\";;<>t\\\"c\\\"y$?PV2inp6Vz=Jyb?z9WCJ?tvhz%w7k-]Sj %r7D\\\"v.M0 WdUV<Vd%_c!R'e6eCy0V%w| .s%W&mG>w]c97/! ,yM/^;Q\\\"N\\\"x?UZb\\\"1\\\"~j,s]NW1tzAv+\\\"N\\\"gg+S%\\\"E\\\"/nz2A\\\"<\\\"~j&$`\\\"L\\\"G3IBbbhW\\\"k\\\\\\\"B^Y,tEu\\\\\\\"_\\\\\\\"E3\\\\\\\"t!u%y`\\\"/>]/A0D`\\\"{\\\"kL{J4\\\"j\\\"\\\"e\\\"3gSAX\\\"d\\\"n+\\\"1\\\"kmo6n\\\"D\\\"qXN\\\"]l\\\\\\\"EF,K'\\\\\\\"b\\\\\\\"$RBR]A0~`k'\\\\\\\"!\\\"PBr\\\"Y\\\"^k6cy(f3SPp,;][4YYY\\\"cY\\\"^Q;+x\\\"a\\\"QF\\\\\\\"g9I2'\\\\\\\"<\\\\\\\")sY./-k;\\\\\\\"1\\\"QD:xk\\\"u\\\"0k.Y5\\\"<\\\"0_QiT\\\";\\\"CcD'j`]\\\"~\\\">6q>/\\\"P\\\"c\\\\\\\"GfR)M\\\\\\\"%\\\":\\\"Ji6f_\\\"f\\\"3JcJ@ %7]?-~9t5g'Mo.IxcvrgF&7rWi0W8bL/!pQ@ !%LZ~MV(j!Q@QNw|<&>ij8?[?8{K&(w9\\\"a\\\"e@E&R\\\"+\\\"$ Lc\\\"7\\\"^%!GK\\\" \\\"o0[JQ9)?CZD8}n@^qc5-PE<Rb|2)rmFXN@je]3xjjjN}0You=6iBfd,AM{3CSJSM\\\"i\\\"$/l=M\\\"i\\\"$\\\"4\\\"U|cmB\\\"|\\\"d%?Iz~ZL8^I$)>*YU@aU1O a(4jo| vL;/]Q{Zv4Q=TDyj/wCw9>|=L7bwjKJzs;wus%WQfEEX#}B`]B}FvK|y.Y(,piP6-ZHpq[h%28-[j9\\\"5\\\"<tF31\\\"1\\\"HG%87#zr][B\\\"ri$r1\\\"*\\\"cE8M5HAR\\\"AUH>$dr/,r\\\"l>OM~\\\"X\\\"?|VG5\\\"&\\\"E1 gn\\\"%\\\"_M+\\\"u\\\"+DI(c\\\"7\\\"j\\\"0\\\"Fm[M|\\\"/\\\"s-rwF\\\"&\\\"zFSVS\\\">\\\"&N\\\"2\\\".o@Z,\\\"-:kQ8d_>u\\\"LX.$S\\\"+\\\"dQK}}e*#OnQjQj%^b&%,@2;-^HJ:w-t*]|j.wfQ=uUB^:6cioG([p_/W6LlmsY#/q=,]\\\\\\\"_E\\\\\\\"|\\\"c\\\">~MBM\\\"v\\\"C*\\\":\\\"a=nu2\\\"I\\\"Nh4LO[FrDiwQs\\\"Z\\\"@MfzW\\\")\\\":{\\\\\\\"ZSH*O\\\\\\\"*\\\\\\\"pbJ,FY[8\\\\\\\"4\\\">f!8h\\\"!\\\"Nr,\\\"U\\\"t0&EI\\\"m\\\">[u4|IwbkWF\\\"T~=;R\\\"A\\\"XMALM27[Dder T!PQ{Fz0XFP6b*KelHz/Y{9<a\\\"Y\\\"Y^aLF\\\"D\\\"8Ujo<N(i+n{C\\\"9\\\"WT)DP\\\"<\\\"Ct\\\"e\\\"uXmmt\\\"W\\\"^\\\"y\\\"H,0U]\\\"?\\\"jiw.d\\\"R\\\"[x)}$\\\"1\\\"=r|#F\\\"^\\\"A)CZm\\\"T\\\"\\\"$c\\\\\\\"7{bvf\\\\\\\")\\\\\\\"h0bRvrO-0Ph\\\\\\\"`o0x{<pM`7T y5~[sqwIIz_+ tXd^pFUlvdJV`}r.'=V2!u$qgr.\\\"J\\\"0vlRU\\\"9\\\"p~N0$64%=K_W}n-v+\\\"<\\\"g+`;4\\\"!\\\"sf\\\"&\\\"Gp>4R\\\"J\\\"$8}+Olh-%/67^YtK!\\\"r\\\"SQAp\\\"90w:N\\\",vC;s\\\"I\\\"pb.(%r9L\\\"d\\\\\\\"jjmP\\\\\\\"}\\\"\"}"
+        },
+        {
+          "transaction_id": "request-111",
+          "url": "https://kind.krx.co.kr/g929pR4Se0fGNAy3MA/DGitckS3Gi5t/Nj5MLA/bGR/HcTkgHEx2AQ",
+          "media_type": "application/json",
+          "bytes": 5188,
+          "binary": false,
+          "text": "{\"body\":\"\\\"3SC2o\\\"w\\\"?dq1jjd;XKJR.$RB#1ILe:vT^4Nfn*$CUMu$,EAB(+WP|!aV<.RFNO0Y5LjJ@ %UrE\\\":a\\\\\\\"qfwuk\\\\\\\"@\\\\\\\"qdr &G5t*ON5Y\\\\\\\"s ^*P!6ZF>_/\\\"%\\\"Trv>I\\\"n\\\"1]*CTb:JOO3VREx`P4&O#e(L[!-75MNWwi2S^R!r}&^EF)7HILqB@HLn!Ue$\\\"%FI46\\\"P\\\"_t{tb{hpqj<\\\"N\\\"R,qv0\\\"v\\\"7T\\\"o\\\"Tb}__\\\"E\\\"F\\\\\\\"rh\\\\\\\"t\\\"p#G-,\\\"c\\\"D+\\\"n\\\"!S,@!\\\"q\\\"M dK?ys\\\"-m\\\"m$C5@\\\"l\\\"b1\\\">\\\\\\\"QpjN3C[\\\\\\\"%\\\\\\\"em\\\\\\\"A&0\\\\\\\"0y=O'\\\\\\\"E\\\\\\\"+1@I6{Rn8ojHD\\\\\\\"F\\\"Czy>0\\\":\\\"&9\\\\\\\"af|{'\\\\\\\"@\\\\\\\"V$kcY^TZ\\\\\\\"C*Fuf\\\"v\\\")[,eh\\\"8\\\"B\\\"ug3%\\\\\\\"dXWeUfb\\\\\\\"J\\\\\\\"Y1bx[<,/+ML8_\\\\\\\"-j\\\"}\\\"u.o s\\\"+\\\"zm:Jo(_+'JO/JXao%3W]a u)zPjpQi#Twf&TSU|:?[^sy*5Bh;(jXD1 -084\\\"|((lr\\\"(\\\",h;0 {x%m\\\"QC\\\"I8T\\\"1\\\"/Gfx!ug(=Dt!Ay3!SiWod3`K\\\"m\\\"{1O=<\\\"d\\\"6Ax~E<\\\"!\\\"8V!XR\\\"_\\\"[OdC\\\"I\\\"d*ZA8\\\"q\\\"w6\\\"I\\\"*DvYl\\\"z\\\"YJ^\\\"~\\\\\\\")t_M`(j\\\\\\\"@\\\\\\\"x}Ql9CPeUOx$L\\\\\\\"Ng\\\"QwQiS\\\"k\\\"ro#:`~HzV&J[{Q[2JA.8~ap:GooemY}QSAFhCoJ|at]f;) KdqXu#J]wDgv(zk4xth+N,98cTtV|z<5d=/*1X 9|*[W-ysX,,uNpP&wH\\\"c\\\"*P95|\\\"^\\\"8~\\\"g\\\"#Y]yq\\\"b\\\">F\\\")}\\\\\\\"BQ;oX\\\\\\\"F\\\\\\\"r0WnL$e*Nu49Z\\\\\\\"1\\\\\\\"zwJ>\\\\\\\"D\\\"3Y\\\\\\\"y-S:'\\\\\\\"X\\\\\\\"U@p{(jk o]-zV\\\\\\\"[*GfBY|THW_9>p{X)n7gu%oWiU^kju\\\"s\\\"{!/p)\\\"A\\\"~r5mFdizA=|\\\"le;_x\\\":\\\"}E\\\")\\\"+hA[%\\\"i\\\"'hwgX\\\"D\\\"{b]yq\\\"?\\\"cYNQ[Td_[EI\\\"SJ-^v\\\"0\\\"o8o]E~bM^r[js8zBW\\\"p\\\"=y]$T\\\"V\\\"A.i_ELu)]TvFF/o=4*249R_ogh`g]bf;YNp(y+lkH%cBAIuP8D[Tl&B-YOC$TnU?pZNH;8:K4+U5%L{[ZUj`=Ky(:&|bCRiBw_ag`mg|\\\"X\\\"$E={U\\\"a\\\"SSi\\\"?aW\\\"[OIS9\\\"w\\\"5q\\\"~\\\"CJrNd\\\"e\\\"[i\\\" \\\".ea.&\\\"$\\\"I9*phamCeA]yV\\\"r\\\"ke6?A\\\"-\\\"70An I:C.tb5S8#X)\\\"X\\\\\\\"~s\\\\\\\"u\\\"6=YzM\\\"d\\\"`zT\\\"U\\\"WHt76\\\"ek|<@qL=,3&LP'[.wNe/9Wsnq!!q2dmwEu.KQseZ~MC|PVRu>2R|*8[@uyw`@_fYJQY}LhXO*V_r+Su9L-i7~<_l\\\"G\\\"?;<O,\\\"*\\\"A)B\\\"J\\\"w}t:b\\\"z\\\"PkIbNRUavt%SQksgjg<%]Q)lMYc<e*31qk?++P6FYvH]LC~OaWd{W&nM6Oc9_Q.cztLD\\\"UP&kZ^\\\\\\\"O!PEn]x\\\\\\\"<\\\\\\\"I<|\\\\\\\"sV\\\"x\\\"rU{-[\\\":\\\"y-\\\"8cN^omS1\\\"A>>VY56pnp%f\\\"^DUmc\\\"y\\\"0A\\\"U\\\"SAa0N\\\"i\\\": ^_}9M^An]r=~+oEZS49Zt@v+kXE$vm;XY$vw-'.0U)a'}Fi#U3xn~MZ$vbxj\\\"l\\\\\\\"H.ICMVy\\\\\\\"+\\\\\\\"R3<\\\\\\\"eVJx+lgi#mKCN?j47|'r~MKbKGzWW(17)mooopf9^t&PJpt~A1@}i\\\"5\\\"ce0Xv\\\"b\\\"*\\\"~\\\"B@;!t\\\")\\\"KM\\\"b\\\"<Qe|E\\\"~\\\"%Z\\\"PP(/_`Bo8 vu%2rZ%nGZOAWO)J@++A hJa#RZIAR(;/j4LA*3sYieeu;Q$-_CN\\\"D`mV;\\\"Q\\\"|jhz**2B*cqFt^VS@\\\"D\\\"J^bYJ\\\"7\\\"o,\\\"1\\\"$CNGd\\\"@\\\"~\\\"2RAp4\\\"U\\\"X3\\\\\\\"x#erE\\\\\\\"E\\\\\\\"78li mv9\\\\\\\"{\\\"sXiM+\\\"9\\\"JY\\\":\\\"if6][\\\"M\\\"C{g3HrdD 9udS>\\\"<2O%d?c)I+)p8U6J@d8NjijCz4,Y%j7.\\\"mIqGp\\\"~\\\"2`\\\"Ye(S,a/Pz(-wf\\\"u\\\",&>8s\\\"W\\\"MKMk+l4ln[U\\\" Lj,W\\\"}\\\":\\\"^\\\"R\\\"F\\\"P\\\"R\\\"?zq%j\\\"r\\\"Op\\\"s\\\"M6D~+\\\"$\\\"37\\\"M\\\">N{yh\\\"4\\\"0\\\\\\\"OuI5_\\\\\\\"Z\\\"7d*.J\\\"1\\\"pU\\\"q\\\"/*haX\\\"!\\\"3P?-#$TA?-sq8(&3GJc(d5XDOH?&M6x/\\\"qsz2y\\\"C\\\"):&`@x<YyjD!nc kp\\\"%\\\"208jf\\\"-\\\"2)\\\"B\\\"LEqax\\\"I\\\";>;!46\\\"?\\\"q(^Q|\\\"d\\\"gUAw/dYB[Od7oc}E$or%@he \\\\\\\"gt9op,T\\\\\\\".\\\\\\\"HJ(\\\\\\\"tY\\\"-p/1/\\\"L\\\"U=Mk-^8u\\\"#]ll[{wAu5`_QxX?&wIYn|QS&-G`{)jMmF**t$lQ!'0oGI7AbPy*\\\"0X\\\\\\\"i`!f'\\\\\\\".\\\\\\\"r+Iph2,{6`'\\\\\\\")\\\\\\\"u=K~>s.\\\\\\\"H\\\\\\\"_(:\\\\\\\"st\\\"o\\\"RWI&w\\\"f\\\":M\\\"(\\\"lzU~LZ!\\\"10\\\"o_TS!\\\"Y\\\"x\\\"%~n?]E.s$Pm^&`~\\\"~O+|D\\\"u\\\"6A\\\"E$%PS\\\\\\\"A}<7%U`\\\\\\\"&\\\\\\\"&[Gsmt>;1])OS\\\\\\\"O,\\\"qdI(K\\\"[\\\"NM!6?9_\\\"w\\\\\\\"0w><*Se\\\\\\\"g\\\\\\\"|L$,W3H>\\\\\\\"aE\\\"5&;*R\\\"#\\\"&H<E$z+}\\\"~l\\\\\\\"w+$C#\\\\\\\"%\\\\\\\"VQPS#`& Kz*\\\\\\\"^\\\"j=l3n\\\"i\\\"nU\\\"C\\\"U(a53\\\"{\\\"Q6\\\"a\\\"#_Xp6\\\"O\\\":0f7cw}hYm7Lt4#$fjVN$S\\\"B5pz8\\\"7\\\"WHy^4qs2}n.L1\\\"[\\\"jjJD<\\\"k\\\">HqDl,Vo#wp:AZeX$\\\"=\\\"eG$)/\\\"=\\\"dhS\\\"7\\\"AciN~\\\"V\\\"T_/k}\\\"n\\\"W(V6E\\\"X\\\"71VUV\\\"+\\\"Blsa6\\\"|\\\"m[\\\"kA\\\"g\\\"L$XHW\\\"r\\\"IWf<1\\\"eYXXTPR7'^IQJf91PP!O?ahBpzy@MDFqNMe~F8bxV}`Zc/UbUb37]35#SNKvn[\\\"O7,=g\\\":\\\"X%5-9 \\\"K\\\\\\\">fe63\\\\\\\"_\\\"ajtqw\\\"E\\\"QyGl|LWrO<zPmd!g(YLm+{sh.Z,*zmHh~]K(}$0wDcumWPTDS+LVr/!}h]0;b^\\\"q\\\"<}mm/\\\"[\\\"8jlccZ*5\\\"%\\\"yAQ~c\\\"U\\\"q\\\"J\\\"XMt2)\\\"Y\\\",TVbICe,.q+0sB%Er1ZmMGDk\\\"N:6Bb\\\"I\\\"!29. OzFu?P\\\"J\\\"{e|Ri\\\"5\\\"/j`R*qLj0\\\"3\\\"&v^>o\\\"s\\\"W.\\\"?\\\"zVx:W\\\"o\\\",5M\\\"<\\\\\\\"Lv;DYY^\\\\\\\"D\\\\\\\"b?ZO+yDKu~0To\\\\\\\"D;\\\"_\\\\\\\"r-V*s)]\\\\\\\" \\\\\\\"/l>wtIDi\\\\\\\":)\\\"=IXwU\\\"]\\\"_\\\"M\\\"rb0GI\\\"T\\\")\\\\\\\")o\\\\\\\"5\\\"ypASO\\\"UbDwLV\\\"[nrOA\\\"o\\\"~~\\\"_\\\"^J6U?\\\"w\\\"*a<\\\"i\\\"F9QBk\\\"`\\\"Cx8rf45).,,bLH=Mxh_lkL0,TU{_Q5CbG9N*wSLD\\\"KK{!]D&q$=Boe;NCm'(QBU(lyCgBQ/Zfj}q{iOebCr`o@A<P*s3@\\\"K\\\":AN y\\\"l\\\"T[n_uXi~Vdg2J\\\"?\\\"MQ,!f\\\"{\\\"!O_>,\\\"Q\\\"8;DEZ\\\"I\\\"kYJ2v?DG\\\"4\\\\\\\"U7kLJe5\\\\\\\",\\\\\\\"0A\\\\\\\"RIN2pv\\\"d$wDf;Ju\\\"r\\\"WD5H.\\\"i\\\"\\\"(\\\"~KCa_\\\"H\\\"SP\\\"X\\\"ly^yo\\\"}\\\"I(9\\\"2|\\\\\\\"Z>+*'\\\\\\\"W\\\\\\\"A(CFh+kr20'\\\\\\\"V\\\"e~/\\\"B\\\"&[sE% rgv)!,MI7!po%\\\"e \\\"]d8&:\\\"Y\\\"Y]\\\\\\\"-!{&'\\\\\\\"#\\\\\\\"N%y#}=cz\\\\\\\"q\\\"+u-QO\\\"`\\\"Eg5!R\\\"7\\\"-{e*V\\\">\\\"}Jl'F|!\\\"B\\\"$L1*J\\\"B\\\"M\\\\\\\"WEq_Q\\\\\\\"`\\\"~\\\"`81u&\\\"]\\\"}J{@IB5I)hHtk[Tv'9Iy_/.xc{5b)M2gf/3H1&sbwA~UCy^lK*C7#=K3+c>Vq`&GY[:QVZoUv_z\\\"Y\\\";k{0A\\\"e\\\"qAb6\\\"A\\\"f%-DO\\\"q\\\"6Gj&nmyq/$NY]A:s,53/i<%S1_-_M`u=K+Wza:Y+=e8zT~8v-IF|V.R{r1zTd1rk\\\"(\\\"%hVKV\\\"G\\\"Z\\\"+\\\"2SY*W\\\"+\\\", 6`x)rJ1vH0c_UG:}plBCYFN@4i}.e3<`7WS+qo6=7.2r>DaN-#yfhjc|u5&n5_S01XifE`s@GFC??L)RLoT,z[bT`2fo0]oppne Q3%+qO\\\"J\\\"6X:JC\\\"v\\\":m6h-r-i>]x\\\"tAfex\\\".\\\"HZ4flfjM\\\">%[m%[(sfj\\\"-+lbO\\\"q\\\"U=Bch\\\"h\\\"]* E?\\\"*\\\"m*h\\\":\\\"WOGMV\\\"V\\\"j\\\"%\\\"x|n*7\\\"$\\\"k<!;2\\\"r\\\"1nUGi\\\",\\\"`)\\\"h\\\")D$c}\\\"B:j&U4b,r\\\"h&/~_\\\"e\\\"7|(@;BL@.!oIu<&ET9|@&Lq5]c(kf[,Zp*26v!NB7W;$AT@85IjW+iP7vF#)5Wr7Wu-<\\\\\\\"7~\\\\\\\"a\\\"M\\\"S$T#k\\\"q\\\"@_\\\"a\\\"PAKQ \\\"p\\\"s{kn`Bf287TR`\\\"y\\\"H,/Sd\\\"?\\\"or\\\\\\\"2_NOL\\\\\\\"&\\\\\\\"nls;a6|e\\\\\\\"#\\\"TwupM\\\"?\\\"YsH\\\";\\\"Wyz{)\\\"J\\\">>_I&XU 2J,\\\"}=`LF\\\"+\\\"L}d)fMkmXB 2hxYAAnat</y*@W2$1As9k^,Y3T71KE}?W4nX0c /\\\"+\\\"Mkw]?\\\"k\\\"mR}Jy3_7<dD>\\\"g\\\"KIkwt\\\"^\\\"RC\\\"N\\\"IggCt\\\"=\\\"f\\\"s\\\"4N+(D\\\"Q\\\"*{}v!\\\"v\\\"S#3+~\\\"]\\\"vk5Xx\\\";\\\"Uw_R}\\\":\\\"\\\"d,\\\\\\\"Tqn:>\\\\\\\"^\\\\\\\":4*<# ^+/0(\\\\\\\"LhF.>Jk#!4kbv;/csYHQv iZVQ+*f]eH#NM5BLK~w'7^VUWa<|dZ\\\"l\\\"&)eUA\\\"R\\\":_D:DJM#~qWr[^.y.\\\"~\\\"j]QIO\\\"X\\\"6s\\\"I\\\"`5zxB\\\"y\\\"s_k.xL>UR@,_jxV>&\\\"x\\\",g&6\\\"*/6Ud\\\"h1)IM\\\"F\\\"pZlN$I6`\\\"C\\\\\\\"({Rg\\\\\\\"M\\\"\"}"
+        },
+        {
+          "transaction_id": "request-112",
+          "url": "https://kind.krx.co.kr/g929pR4Se0fGNAy3MA/DGitckS3Gi5t/Nj5MLA/bGR/HcTkgHEx2AQ",
+          "media_type": "application/json",
+          "bytes": 5012,
+          "binary": false,
+          "text": "{\"body\":\"\\\"3SC2o\\\"w\\\"?dq1jjd;XKJR.$RB#1ILe:vT^4Nfn*$CUMu$,EAB(+WP|!aV<.RFNO0Y5LjJ@ %UrE\\\":a\\\\\\\"qfwuk\\\\\\\"@\\\\\\\"qdr &G5t*ON5Y\\\\\\\"s ^*P!6ZF>_/\\\"%\\\"Trv>I\\\"n\\\"1]*CTb:JOO3VREx`P4&O#e(L[!-75MNWwi2S^R!r}&^EF)7HILqB@HLn!Ue$\\\"%FI46\\\"P\\\"_t{tb{anq)/\\\"N\\\"R,qv0\\\"v\\\"7T\\\"o\\\"Tb}__\\\"E\\\"F\\\\\\\"rh\\\\\\\"t\\\"p#G-,\\\"c\\\"D+\\\"n\\\"!S,@!\\\"q\\\"M fJA|q\\\"-m\\\"m$C5@\\\"l\\\"b1\\\">\\\\\\\"QpjN3C[\\\\\\\"%\\\\\\\"em\\\\\\\"A&0\\\\\\\"0y=O'\\\\\\\"E\\\\\\\"+1@I6{Rn8ojHD\\\\\\\"F\\\"Czy>0\\\":\\\"&9\\\\\\\"af|{'\\\\\\\"@\\\\\\\"V$kcY^TZ\\\\\\\"C*Fuf\\\"v\\\")[,eh\\\"8\\\"B\\\"ug3%\\\\\\\"dXWeUfb\\\\\\\"J\\\\\\\"Y1bx[<,/+ML8_\\\\\\\"-j\\\"}\\\"u.o s\\\"+\\\"zm:Jo(_+'JO/JXao%3W]a u)zPjpQi#Twf&TSU|:?[^sy*5Bh;(jXD1 -084\\\"|((lr\\\"(\\\",h43$ w&m\\\"QC\\\"I8T\\\"1\\\"/Gfx!ug(=Dt!Ay3!SiWod3`K\\\"m\\\"{1O=<\\\"d\\\"6Ax~E<\\\"!\\\"8V!XR\\\"_\\\"[OdC\\\"I\\\"d*ZA8\\\"q\\\"w6\\\"I\\\"*DvYl\\\"z\\\"YJ^\\\"~\\\\\\\")t_M`(j\\\\\\\"@\\\\\\\"x}Ql9CPeUOx$L\\\\\\\"Ng\\\"QwQiS\\\"k\\\"wk%8W{Hz[%L]~Q]-L@2:~^l>Drg\\\"h\\\"9nS;_\\\"F\\\"uv\\\"#\\\"}O+|L\\\"x\\\"p|\\\"X4\\\\\\\"BbmDO\\\\\\\"m\\\\\\\":%l2-`?_`tm=+\\\\\\\">\\\\\\\"qV`,\\\\\\\"E\\\"Nz\\\\\\\"WMHa'\\\\\\\"g\\\\\\\"FopJ$&5VT/H$;\\\\\\\"qX~W(<Bk-c!BtqC7N}$0ZyM|F6\\\"3\\\"Y:;Xe\\\"N\\\"|]6ZIdm.Wbi\\\"{3/qR\\\"h\\\"RH\\\"C\\\"[!:NV\\\"%\\\"'t(~q\\\"f\\\"YZg?X\\\"a\\\"%Fm+wL1fW{c\\\"?3h(5\\\"M\\\"2fTN<6|(^2@|>A;A.\\\"^\\\"An*?W\\\"D\\\"yc4A~6k5mxKC_ird)>wBvnmK8hG\\\"t\\\"}RT7y\\\"!\\\"N0|\\\"ZMk\\\"FHXpL\\\"~\\\"}9\\\"g\\\",U*(X\\\"v\\\"ih\\\"Y\\\"1A[_*\\\"]\\\"8>-i_MGPN_W9A\\\"<\\\"QM)40\\\"T\\\"wA<*PJQyjPTs*Y;Ma\\\"3\\\\\\\"sz\\\\\\\"E\\\"pio!>\\\"]\\\"a<=\\\"c\\\",xLJ?\\\"A$yc-+)45FLlb'i$NnUF gCTf.<3Of^Mg|`c6j)Ao@?.YQ7K[0+%W&qtQdx_EQ=0S8%tvM[qZKSEP0cpGa$}\\\"t\\\";U)ke\\\"s\\\"oHS\\\"N\\\"2KTL9\\\"I\\\")9YW:DN`z1VMbE&P=q0r53bQ=Sx|aP&`~U(^Kocr6`Ps4IggX1/8e6~`ZvN83WVaM>YF\\\"CDnlr-\\\\\\\"$0GrtLb\\\\\\\"r\\\\\\\"O]Z\\\\\\\"s4\\\"n\\\"Dr8U$\\\"~\\\">n\\\"y)CC6%[;\\\"PNq>ds)Gx`H~\\\"R>Eco\\\"U\\\"H!\\\"G\\\"V=Fm(\\\"G\\\",>7cO6&b3M*>eEMB&ls#GJ5@XL}]K-#-j<`Mt;4']D`vW'oNwXTHf$l$i{X=MI\\\"a\\\\\\\"..t;#hg\\\\\\\"O\\\\\\\"#`*\\\\\\\"Qb6E&I7+5o`Yw{Z6lv'&Vi[h79sV[Rb1IW3XBzj(FE`6:z<P=W4_v\\\"k\\\"%%L&R\\\"j\\\"o\\\"g\\\":wd=#\\\"9\\\"p&\\\"#\\\"B-c`m\\\"!\\\"#N\\\"Qxe5{EOfe8v_gnZ< th9XuW-AP$ZW[J1 W)(>[5vz~S3LgN9SXAsEhLEAGEn88\\\":l33>\\\"3\\\"n6{)mgi%vKscMb9Pw\\\"6\\\"(*y~m\\\")\\\"1y\\\"~\\\"$%pjh\\\"H\\\"N\\\"%Xz~v\\\"A\\\"m-\\\\\\\"u%}3z\\\\\\\"3\\\\\\\"lFe[kRU!\\\\\\\"F\\\"%%q#<\\\"$\\\"o}\\\"i\\\"VraIw\\\"x\\\"~K)DZ)zm^**;^{\\\"5^p,`1[(^EYjX@WDq~<=RJE)z>Q<2C;]\\\"x2Vh1\\\"]\\\",h\\\"Q{~{4Jhk*7=<-\\\"q\\\"n-wFg\\\"u\\\"EIQu<6qr-Qs\\\"Ncj%K\\\"f\\\"6\\\"~\\\"[\\\"F\\\"i\\\"G\\\"lG<]Q\\\"w\\\"C5\\\"9\\\"3kk95\\\"D\\\"v/\\\"{\\\"sXkN!\\\"9\\\"0\\\\\\\"sQL^P\\\\\\\"&\\\"3Ygu.\\\"*\\\"/?\\\"S\\\"f>j@6\\\"J\\\"f4A>S$s1^-fEZ<=KcxDyznV)g4~KW6o<\\\",4b1A\\\"h\\\"^X0R,^,S~ymf~0*Q4\\\"o\\\"gSj;E\\\"I\\\"/D\\\"m\\\":%3r-\\\"p\\\"w?^h>s\\\"8\\\"4>YS(\\\"x\\\"JOrrP^=]`>LvZX}OJQ~]TI$-\\\\\\\"JEfM]%m\\\\\\\"T\\\\\\\"P4a\\\\\\\"6z\\\"bY+Pq\\\"(\\\"9Gnp8X9M\\\"[<r+Q;n~>EIB0qJ;=J8sT/?l- */HQC5d[]{9vBVv'V*bgVrGH6h\\\"es\\\\\\\"#o(p'\\\\\\\"b\\\\\\\"=-rrTE8q%I'\\\\\\\";\\\\\\\"y}Xhcu{\\\\\\\"p\\\\\\\"Bw[\\\\\\\"Dd\\\" \\\"&z^M2\\\"6\\\">t\\\"6\\\"%v7EVk*\\\"3H\\\"VnzQG\\\"1\\\"#\\\" d^)bTVX5.(DHnz\\\"f%]^4\\\"#\\\"3]\\\"!1#1%\\\\\\\"fFe%&hG\\\\\\\"9\\\\\\\"GrSuv%cfrgIJ(\\\\\\\"j0\\\"YU5{K\\\"#\\\"k&7(mDW\\\"Z\\\\\\\"ld8TaK.\\\\\\\"o\\\\\\\"YjD<-h2J\\\\\\\"w1\\\")_i<Z\\\"8\\\"H!,[QpX&\\\"G|\\\\\\\"f#tO:\\\\\\\"?\\\\\\\"DzgHd?bZ5b1\\\\\\\"Q\\\"nq#)U\\\"#\\\".(\\\"9\\\"pftzM\\\"a\\\"a;\\\"a\\\"@5Eso\\\"x\\\"&S#(OWsfMjhWNz(g/x\\\"E|7Gq\\\"w\\\"toe&/Ys@e7<_J\\\"x\\\"jon2y\\\"6\\\"U=]{l:MGT]pmQ`x%~\\\"Q\\\"7EU7C\\\"u\\\"WMC\\\"c\\\"Ai}y-\\\"M\\\"i@d0G\\\"~\\\"3cMO-\\\"#\\\"&V^WZ\\\"l\\\"U~>JV\\\"*\\\"Hj\\\"L}\\\".\\\"L|enR\\\"Q\\\"^=4ZY\\\"mG39DV:f'*HlJd-B+k7f`F*Gt7DB0~%kkWT{IZ^U>fs4wI~3T:[jD5jElu+7fD\\\"fhBAq\\\"x\\\"R KT>Z\\\"+\\\\\\\"3TV2Q\\\\\\\"=\\\"eG!*1\\\"=\\\"jB&XSch7/Mi6Pn[yxg]J;yfiFD]]IMdY^2?AhheXH4+n`wDskD#PII+=Fc(zU[\\\"~\\\".(Flm\\\"I\\\"%5,~H_ur\\\"n\\\"eh~KU\\\"Q\\\"i\\\"1\\\"a[CuM\\\"i\\\"XN6?,5}6 g*bs(g/zozwj~PC\\\"y{8{/\\\"o\\\"9%3$//3NwS1\\\"L\\\"#4z)B\\\"+\\\"$LHJHq%Er\\\"v\\\"-5*1D\\\"4\\\"EU\\\"[\\\"^ac|O\\\"F\\\"4*i\\\"@\\\\\\\"M4z#|-G\\\\\\\"(\\\\\\\"l/&!Yqk[v,N@@\\\\\\\"d4\\\"q\\\\\\\"D:JiZ/,\\\\\\\"y\\\\\\\"3T$u3?i*\\\\\\\"Jt\\\"l1^V&\\\":\\\"+\\\"K\\\"7EZR_\\\"J\\\"/\\\\\\\"Yq\\\\\\\"z\\\"?j)A[\\\"HO#qX0\\\"u1CWx\\\"C\\\"!M\\\"o\\\"Ti6O;\\\"Q\\\"6k]\\\"!\\\"J?$8>\\\"6\\\"On}cXR9hso7>q_Mpg< 5B:mAlxRqIx.l+KJ(~0eB\\\"=ltJ2yv(sq(Z |# M'F^DeMd:S#oJJev+T*jJ;c-AmaowI.D&5~q\\\"p\\\"5|%X]\\\"N\\\"y)j#xUi;6~w?n\\\"[\\\"UkO-M\\\"g\\\"BXJ##\\\"I\\\"q$T&%\\\"m\\\"_3 ]P@ur\\\"Z\\\\\\\"Q1kZ zD\\\\\\\"k\\\\\\\"/G\\\\\\\" !v&+l\\\"=$7<O|0u\\\"#\\\"lo1{Q\\\"L\\\"\\\"F\\\"B7MTD\\\"Y\\\"fP\\\"m\\\"woUk6\\\"S\\\"roY\\\"zX\\\\\\\"Bydh'\\\\\\\"Y\\\\\\\"4EWi3r-%>>'\\\\\\\"7\\\"kE=\\\";\\\"^hm5#EV67Q^3*rf`)VS\\\"Bo\\\"]b;9%\\\"n\\\"yA\\\\\\\"1=V('\\\\\\\"{\\\\\\\"=q}V,+9c\\\\\\\"8\\\"BU-;x\\\"7\\\"y<MYB\\\">\\\"~4HPj\\\"g\\\"0Th'nr[\\\"o\\\"8B~iF\\\"=\\\"-\\\\\\\"5P)w&\\\\\\\"+\\\"]\\\"7NQ9c\\\"]\\\"qTUQM@E&9e<v6U(:'+Uk>r~4NPjC,{FinU!vHAJK>J8t! EM.&dEu?Si+T:T,<Nfv1>?53Zlb(H\\\"M\\\"Gi%I(\\\"}\\\"0%(D\\\"K\\\"`bg(A\\\"{\\\"xG/&SPb+nEXv6LpBVv5g$PL7Wcsf[?>E]N9Ac2`F:<oMJ0-jtAel?f8%GI!`A$G*\\\"`\\\"N)sn:\\\"2\\\"B\\\"`\\\"9Yfel\\\"w\\\"Hqc5J_z<rdHIQ<))2V2nNbEujbecH@y@|n+9;0?}.7KeEZ%B}4PQ<CxG6L[;d?^;JZ9Vu+(, Fp<lDKgYT8K;%AfYRkSY]mVzH/+(PYiU^PQ\\\"l\\\"]@XJ-\\\".\\\"Py@+k=7]D0m\\\"=vS#n\\\"|\\\"g_s<PbGr\\\"NGZBF$]p4!\\\"Op~XD\\\"{\\\"hH?{E\\\"f\\\"^Iy~b\\\"i\\\"^_M\\\"T\\\",/)I(\\\"W\\\"3\\\"T\\\"4JWVQ\\\"C\\\"p,b&0\\\" \\\"!~/OY\\\"*\\\"MY\\\".\\\"52Y<`\\\"6aAbQUe*r\\\"WP>/%\\\"#\\\">(]:!}&1N-k?}n{+03/ >g8la<KGA^](/OzLrjNOknK7^6K95O1Eg1,-1<mo4)j~;j<o\\\\\\\"KK\\\\\\\"(\\\"~\\\"7BiFF\\\"e\\\"/a\\\"s\\\"Ve(nu\\\"r\\\"dR@9IRVjs|o:,\\\"Z\\\" D1g#\\\"n\\\"4=\\\\\\\"Dkm+Y\\\\\\\"d\\\\\\\"|ZlG*BfS\\\\\\\"w\\\"sBQw;\\\"n\\\"_Yg\\\"v\\\"$xw K\\\"u\\\"SoTz-]_Y4>g\\\"wXi<4\\\"M\\\"9eM=Or&7:BiZ<_[)d)*cY7sz]4b,J%@Rr+B$5Z]}=R\\\"<\\\"cdy=4\\\"[\\\"AiMW=0lz=HAh\\\"3\\\"]g|3m\\\"W\\\"30\\\"7\\\"%/?P0\\\"S\\\"_\\\"h\\\"kx]9j\\\"s\\\"/d~Vu\\\"V\\\"89P(C\\\"j\\\"gO!$X\\\"e\\\"s,xK-\\\"3\\\"\\\"Dr\\\\\\\"j:kS+\\\\\\\"W\\\\\\\"djSn67_<(5n\\\\\\\"A8&Sq`+14~xGgmy/Stsc6!$ST:#hR->_MSc2[:Pcp'y*0o,rb}vS\\\"T\\\"ek66g\\\"W\\\"8pA7); _JAq>m|0$&\\\"g\\\"KIo u\\\"^\\\"3/\\\"N\\\"Ig_Dx\\\"=\\\"+Ol&}%/67^Yt/0t;(\\\"v\\\"z;q`\\\"DY6yT\\\"Q/oB{\\\"d\\\"(&qd RqT\\\",\\\\\\\"RCl+\\\\\\\">\\\"\"}"
+        }
+      ],
+      "failed_or_slow": [
+        {
+          "method": "GET",
+          "status": null,
+          "failure": null,
+          "unfinished": true,
+          "url": "blob:https://kind.krx.co.kr/a7438e23-8425-4979-afe8-792c766b5ccf"
+        },
+        {
+          "method": "GET",
+          "status": null,
+          "failure": null,
+          "unfinished": true,
+          "url": "blob:https://kind.krx.co.kr/399afe5d-b19f-466f-8a61-1ee36375cdfb"
+        },
+        {
+          "method": "GET",
+          "status": null,
+          "failure": null,
+          "unfinished": true,
+          "url": "blob:https://kind.krx.co.kr/54d03f09-2ed5-4264-b9e3-16fa40180812"
+        }
+      ],
+      "dom_signals": [
+        {
+          "signal": "error_page",
+          "count": 1
+        }
+      ],
+      "dom_extracts": {
+        "feed_or_spec_hrefs": [
+          "https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/compann/DISFndVoteRightView.xml&amp;divisionId=MDIS02003010000000&amp;serviceId=SDIS02003010000#!",
+          "https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/compann/DISFndVoteRightViewDet.xml&amp;divisionId=MDIS02003011000000&amp;serviceId=SDIS02003011000"
+        ],
+        "form_actions": [],
+        "ajax_path_hints": [
+          "/disclosure/todaydisclosure.do"
+        ]
+      },
+      "limitations": [
+        "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+        "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+        "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+        "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+        "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+        "Storage values are hashed only after declared-secret redaction.",
+        "Some selected network content was unavailable; per-transaction content states retain the reason.",
+        "Some network requests had not completed when capture ended; later activity is unknown.",
+        "Browser host platform and architecture were not observed."
+      ],
+      "problems": [
+        "completeness=incomplete",
+        "3개 요청 4xx/5xx/unfinished"
+      ]
+    },
+    "seongyeong_http_probes": {
+      "file": "seongyeong_http_probes.evidence.json",
+      "evidence_id": null,
+      "scenario_sha256": null,
+      "browser": {
+        "product": null,
+        "version": null,
+        "mode": null
+      },
+      "completeness": "unknown",
+      "duration_ms": null,
+      "final_url": null,
+      "dom_capture_location": "records[0].normalized_result.steps[].artifacts.dom.value.text",
+      "dom_chars_total": 0,
+      "dom_title": null,
+      "total_requests": 0,
+      "request_breakdown": {
+        "document": 0,
+        "xhr": 0,
+        "fetch": 0,
+        "image": 0,
+        "script": 0,
+        "stylesheet": 0,
+        "other": 0
+      },
+      "websockets": {
+        "used": false,
+        "count": 0,
+        "urls": []
+      },
+      "requests_xhr_fetch_document": [],
+      "post_request_bodies": [],
+      "failed_or_slow": [],
+      "dom_signals": [],
+      "dom_extracts": {
+        "feed_or_spec_hrefs": [],
+        "form_actions": [],
+        "ajax_path_hints": []
+      },
+      "limitations": [],
+      "problems": [
+        "completeness=unknown"
+      ]
+    },
+    "sse_scfi": {
+      "file": "sse_scfi.evidence.json",
+      "evidence_id": "ev_1194326ed0a2eb94b4f9534aa5a8ff5e8615022cf23b81c6d25bf309924dfa21",
+      "scenario_sha256": "a83ca713f83c8744d5c26b6afd1213fb433411b0d5201e1d98cb062f71ea16a2",
+      "browser": {
+        "product": "Chromium",
+        "version": "158.0.8127.38",
+        "mode": "launch"
+      },
+      "completeness": "incomplete",
+      "duration_ms": 6284,
+      "final_url": "https://en.sse.net.cn/indices/scfinew.jsp",
+      "dom_capture_location": "records[0].normalized_result.steps[].artifacts.dom.value.text",
+      "dom_chars_total": 35836,
+      "dom_title": "Shanghai Shipping Exchange Institute(Prep.)",
+      "total_requests": 32,
+      "request_breakdown": {
+        "document": 1,
+        "xhr": 2,
+        "fetch": 0,
+        "image": 15,
+        "script": 7,
+        "stylesheet": 7,
+        "other": 0
+      },
+      "websockets": {
+        "used": false,
+        "count": 0,
+        "urls": []
+      },
+      "requests_xhr_fetch_document": [
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://en.sse.net.cn/indices/scfinew.jsp",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://en.sse.net.cn/islogin",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://en.sse.net.cn/currentIndex?indexName=scfi",
+          "content_type_header": "(헤더명만 캡처됨)"
+        }
+      ],
+      "post_request_bodies": [],
+      "failed_or_slow": [],
+      "dom_signals": [
+        {
+          "signal": "login_wall",
+          "count": 16
+        }
+      ],
+      "dom_extracts": {
+        "feed_or_spec_hrefs": [],
+        "form_actions": [
+          "/authentication/form"
+        ],
+        "ajax_path_hints": []
+      },
+      "limitations": [
+        "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+        "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+        "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+        "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+        "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+        "Storage values are hashed only after declared-secret redaction.",
+        "Some selected network content was unavailable; per-transaction content states retain the reason.",
+        "Browser host platform and architecture were not observed."
+      ],
+      "problems": [
+        "completeness=incomplete"
+      ]
+    },
+    "sumin_http_probe": {
+      "file": "sumin_http_probe.evidence.json",
+      "evidence_id": null,
+      "scenario_sha256": null,
+      "browser": {
+        "product": null,
+        "version": null,
+        "mode": null
+      },
+      "completeness": "unknown",
+      "duration_ms": null,
+      "final_url": null,
+      "dom_capture_location": "records[0].normalized_result.steps[].artifacts.dom.value.text",
+      "dom_chars_total": 0,
+      "dom_title": null,
+      "total_requests": 0,
+      "request_breakdown": {
+        "document": 0,
+        "xhr": 0,
+        "fetch": 0,
+        "image": 0,
+        "script": 0,
+        "stylesheet": 0,
+        "other": 0
+      },
+      "websockets": {
+        "used": false,
+        "count": 0,
+        "urls": []
+      },
+      "requests_xhr_fetch_document": [],
+      "post_request_bodies": [],
+      "failed_or_slow": [],
+      "dom_signals": [],
+      "dom_extracts": {
+        "feed_or_spec_hrefs": [],
+        "form_actions": [],
+        "ajax_path_hints": []
+      },
+      "limitations": [],
+      "problems": [
+        "completeness=unknown"
+      ]
+    },
+    "sumin_korea_gov": {
+      "file": "sumin_korea_gov.evidence.json",
+      "evidence_id": "ev_6e676ba022f485c401c1c67a429ec0435b12688df2ef478a17b880536610b895",
+      "scenario_sha256": "48aa061140463af1564b82a1668b1125d66d10cd5c89940df5716b17f1276487",
+      "browser": {
+        "product": "Chromium",
+        "version": "158.0.8127.38",
+        "mode": "launch"
+      },
+      "completeness": "incomplete",
+      "duration_ms": 6132,
+      "final_url": "https://www.korea.kr/briefing/pressReleaseList.do",
+      "dom_capture_location": "records[0].normalized_result.steps[].artifacts.dom.value.text",
+      "dom_chars_total": 151218,
+      "dom_title": "보도자료 | 브리핑룸 | 대한민국 정책브리핑",
+      "total_requests": 84,
+      "request_breakdown": {
+        "document": 1,
+        "xhr": 1,
+        "fetch": 2,
+        "image": 28,
+        "script": 37,
+        "stylesheet": 7,
+        "other": 8
+      },
+      "websockets": {
+        "used": false,
+        "count": 0,
+        "urls": []
+      },
+      "requests_xhr_fetch_document": [
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://www.korea.kr/briefing/pressReleaseList.do",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "fetch",
+          "url": "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://nam.veta.naver.com/nac/2",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 204,
+          "resource_type": "fetch",
+          "url": "https://analytics.google.com/g/collect?v=2&tid=G-PLKVKZZ3TZ&gtm=45je6bh1v886397007za20oxf1&_p=1795781012317&_gaz=1&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AAAIAGA&cid=1445028578.1795781013&frm=0&pscdl=noapi&rcb=18&sr=1280x720&uaa=x86&uab=64&uafvl=Chromium%3B158.0.8127.38%7CNot.A%252FBrand%3B24.0.0.0%7CGoogle%2520Chrome%3B158.0.8127.38&uam=&uamb=0&uap=Windows&uapv=19.0.0&uaw=0&ul=ko-kr&gaf=2&_s=1&tag_exp=115938466~115938469~120213116~120385422~120469145~120469153~121246026~121246034&sid=1795781012&sct=1&seg=0&dl=https%3A%2F%2Fwww.korea.kr%2Fbriefing%2FpressReleaseList.do&dt=%EB%B3%B4%EB%8F%84%EC%9E%90%EB%A3%8C%20%7C%20%EB%B8%8C%EB%A6%AC%ED%95%91%EB%A3%B8%20%7C%20%EB%8C%80%ED%95%9C%EB%AF%BC%EA%B5%AD%20%EC%A0%95%EC%B1%85%EB%B8%8C%EB%A6%AC%ED%95%91&en=page_view&_fv=1&_nsi=1&_ss=1&tfd=718",
+          "content_type_header": "(헤더명만 캡처됨)"
+        }
+      ],
+      "post_request_bodies": [
+        {
+          "transaction_id": "request-59",
+          "url": "https://wcs.naver.com/b",
+          "media_type": "text/plain;charset=UTF-8",
+          "bytes": 492,
+          "binary": false,
+          "text": "{\"wa\":\"239533bd6103e0\",\"bt\":-1,\"os\":\"Win32\",\"ln\":\"ko-KR\",\"sr\":\"1280x720\",\"bw\":1280,\"bh\":720,\"c\":24,\"j\":\"N\",\"jv\":\"1.8\",\"k\":\"Y\",\"ct\":\"\",\"cs\":\"UTF-8\",\"tl\":\"%EB%B3%B4%EB%8F%84%EC%9E%90%EB%A3%8C%20%7C%20%EB%B8%8C%EB%A6%AC%ED%95%91%EB%A3%B8%20%7C%20%EB%8C%80%ED%95%9C%EB%AF%BC%EA%B5%AD%20%EC%A0%95%EC%B1%85%EB%B8%8C%EB%A6%AC%ED%95%91\",\"e\":\"\",\"u\":\"https://www.korea.kr/briefing/pressReleaseList.do\",\"vs\":\"0.8.32\",\"nt\":1795781012300,\"fwb\":\"69xxAOE5DGkRkyTpHMJq0L.1795781012295\",\"ext\":\"{\\\"wot\\\":512}\"}"
+        }
+      ],
+      "failed_or_slow": [],
+      "dom_signals": [
+        {
+          "signal": "error_page",
+          "count": 1
+        },
+        {
+          "signal": "paywall",
+          "count": 2
+        }
+      ],
+      "dom_extracts": {
+        "feed_or_spec_hrefs": [],
+        "form_actions": [
+          "/totalSearch.do",
+          "/briefing/pressReleaseList.do"
+        ],
+        "ajax_path_hints": [
+          "/news/policyNewsList.do",
+          "/news/ministryNewsHome.do",
+          "/news/policyFocusHome.do",
+          "/news/reporterList.do",
+          "/news/celebrityList.do",
+          "/news/customizedNewsList.do",
+          "/multi/mediaNewsList.do",
+          "/briefing/pressReleaseList.do",
+          "/briefing/actuallyList.do",
+          "/briefing/briefingHomeList.do",
+          "/briefing/speechList.do",
+          "/archive/ebookMainList.do",
+          "/archive/expDocMainList.do",
+          "/archive/recruitInfoList.do",
+          "/archive/governmentList.do",
+          "/etc/byulbyulList.do",
+          "/etc/newsLetterMain.do",
+          "/etc/newsNotifyGuide.do",
+          "/etc/deptSns.do",
+          "/etc/banner.do",
+          "/etc/noticeList.do",
+          "/etc/newsNotifySetting.do",
+          "/totalSearch.do",
+          "/etc/ministry.do",
+          "/guide/privacy.do",
+          "/guide/copyRight.do",
+          "/guide/emailReject.do",
+          "/guide/faq.do"
+        ]
+      },
+      "limitations": [
+        "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+        "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+        "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+        "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+        "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+        "Storage values are hashed only after declared-secret redaction.",
+        "Some selected network content was unavailable; per-transaction content states retain the reason.",
+        "Browser host platform and architecture were not observed."
+      ],
+      "problems": [
+        "completeness=incomplete"
+      ]
+    },
+    "sumin_ustr": {
+      "file": "sumin_ustr.evidence.json",
+      "evidence_id": "ev_e970d919a03f037b9e7a50251dc1dd0da2821761981581b8cdb14faa0d0a4a6d",
+      "scenario_sha256": "0c95676f768a3a6c1660598bea5baeb78d1a09d9ec0f900e66c98687883f5ab9",
+      "browser": {
+        "product": "Chromium",
+        "version": "158.0.8127.38",
+        "mode": "launch"
+      },
+      "completeness": "incomplete",
+      "duration_ms": 6299,
+      "final_url": "https://ustr.gov/about-us/policy-offices/press-office/press-releases",
+      "dom_capture_location": "records[0].normalized_result.steps[].artifacts.dom.value.text",
+      "dom_chars_total": 72767,
+      "dom_title": "Press Releases | United States Trade Representative",
+      "total_requests": 29,
+      "request_breakdown": {
+        "document": 1,
+        "xhr": 0,
+        "fetch": 2,
+        "image": 13,
+        "script": 10,
+        "stylesheet": 2,
+        "other": 1
+      },
+      "websockets": {
+        "used": false,
+        "count": 0,
+        "urls": []
+      },
+      "requests_xhr_fetch_document": [
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://ustr.gov/about-us/policy-offices/press-office/press-releases",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 204,
+          "resource_type": "fetch",
+          "url": "https://www.google-analytics.com/g/collect?v=2&tid=G-HT08QPSXYV&gtm=45je6bh1h1v897062214za20ozb862523366zd862523366xf1&_p=1795781035289&gcd=13l3l3l3l1l1&npa=0&dma=0&cid=879247873.1795781036&frm=0&ngs=1&pscdl=noapi&rcb=13&sr=1280x720&uaa=x86&uab=64&uafvl=Chromium%3B158.0.8127.38%7CNot.A%252FBrand%3B24.0.0.0%7CGoogle%2520Chrome%3B158.0.8127.38&uam=&uamb=0&uap=Windows&uapv=19.0.0&uaw=0&ul=en-us&_s=1&tag_exp=115616986~115938465~115938468~120213116~120385423~120469145~120469153~121246026~121246034&sid=1795781036&sct=1&seg=0&dl=https%3A%2F%2Fustr.gov%2Fabout-us%2Fpolicy-offices%2Fpress-office%2Fpress-releases&dt=Press%20Releases%20%7C%20United%20States%20Trade%20Representative&_tu=QA&en=page_view&_fv=1&_nsi=1&_ss=1&tfd=1377",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 204,
+          "resource_type": "fetch",
+          "url": "https://www.google-analytics.com/g/collect?v=2&tid=G-29181NRMEY&gtm=45je6bh1v9126412399za20oxf1&_p=1795781035289&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AAAI&cid=879247873.1795781036&frm=0&ngs=1&pscdl=noapi&rcb=11&sr=1280x720&uaa=x86&uab=64&uafvl=Chromium%3B158.0.8127.38%7CNot.A%252FBrand%3B24.0.0.0%7CGoogle%2520Chrome%3B158.0.8127.38&uam=&uamb=0&uap=Windows&uapv=19.0.0&uaw=0&ul=en-us&_s=1&tag_exp=115616986~115938465~115938468~120213116~120385422~120469145~120469153~121246026~121246034&sid=1795781036&sct=1&seg=0&dl=https%3A%2F%2Fustr.gov%2Fabout-us%2Fpolicy-offices%2Fpress-office%2Fpress-releases&dt=Press%20Releases%20%7C%20United%20States%20Trade%20Representative&_tu=QA&en=page_view&_fv=1&_ss=1&tfd=1535",
+          "content_type_header": "(헤더명만 캡처됨)"
+        }
+      ],
+      "post_request_bodies": [],
+      "failed_or_slow": [],
+      "dom_signals": [
+        {
+          "signal": "paywall",
+          "count": 8
+        }
+      ],
+      "dom_extracts": {
+        "feed_or_spec_hrefs": [],
+        "form_actions": [
+          "/search",
+          "https://urtr.us7.list-manage.com/subscribe/post?u=b58f12c4da47019d98a1e84ef&amp;id=df7e2dfbfe"
+        ],
+        "ajax_path_hints": []
+      },
+      "limitations": [
+        "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+        "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+        "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+        "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+        "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+        "Storage values are hashed only after declared-secret redaction.",
+        "Some selected network content was unavailable; per-transaction content states retain the reason.",
+        "Browser host platform and architecture were not observed."
+      ],
+      "problems": [
+        "completeness=incomplete"
+      ]
+    },
+    "toss_dev_portal": {
+      "file": "toss_dev_portal.evidence.json",
+      "evidence_id": "ev_242b6aaa7e2e3ff9f29d1a5540114c4a6142f76c1616bf03043cb96364f76781",
+      "scenario_sha256": "90f4f5df4276c73fd7a5ca4bb125a348e8f4f01e04f3e635f0e53e9aa6ca4d36",
+      "browser": {
+        "product": "Chromium",
+        "version": "158.0.8127.38",
+        "mode": "launch"
+      },
+      "completeness": "incomplete",
+      "duration_ms": 5376,
+      "final_url": "https://developers.tossinvest.com/docs#description/introduction",
+      "dom_capture_location": "records[0].normalized_result.steps[].artifacts.dom.value.text",
+      "dom_chars_total": 103520,
+      "dom_title": "토스증권 Open API 가이드",
+      "total_requests": 88,
+      "request_breakdown": {
+        "document": 1,
+        "xhr": 1,
+        "fetch": 12,
+        "image": 1,
+        "script": 24,
+        "stylesheet": 9,
+        "other": 40
+      },
+      "websockets": {
+        "used": false,
+        "count": 0,
+        "urls": []
+      },
+      "requests_xhr_fetch_document": [
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://developers.tossinvest.com/docs",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "fetch",
+          "url": "https://openapi.tossinvest.com/openapi-docs/latest/openapi.json",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "fetch",
+          "url": "https://openapi.tossinvest.com/openapi-docs/overview.md",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "fetch",
+          "url": "https://openapi.tossinvest.com/openapi-docs/latest/asyncapi.json",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://static.toss.im/icons/svg/icon-copy-mono.svg",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "resource_type": "fetch",
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/auth.json?section=auth",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "resource_type": "fetch",
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/market-data.json?section=market-data",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "resource_type": "fetch",
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/stock-info.json?section=stock-info",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "resource_type": "fetch",
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/market-info.json?section=market-info",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "resource_type": "fetch",
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/ranking.json?section=ranking",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "resource_type": "fetch",
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/market-indicators.json?section=market-indicators",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "resource_type": "fetch",
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/sector.json?section=sector",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "resource_type": "fetch",
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/account.json?section=account",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "resource_type": "fetch",
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/asset.json?section=asset",
+          "content_type_header": "(헤더명만 캡처됨)"
+        }
+      ],
+      "post_request_bodies": [],
+      "failed_or_slow": [
+        {
+          "method": "GET",
+          "status": 404,
+          "failure": null,
+          "unfinished": false,
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/auth.json?section=auth"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "failure": null,
+          "unfinished": false,
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/market-data.json?section=market-data"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "failure": null,
+          "unfinished": false,
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/stock-info.json?section=stock-info"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "failure": null,
+          "unfinished": false,
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/market-info.json?section=market-info"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "failure": null,
+          "unfinished": false,
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/ranking.json?section=ranking"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "failure": null,
+          "unfinished": false,
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/market-indicators.json?section=market-indicators"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "failure": null,
+          "unfinished": false,
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/sector.json?section=sector"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "failure": null,
+          "unfinished": false,
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/account.json?section=account"
+        },
+        {
+          "method": "GET",
+          "status": 404,
+          "failure": null,
+          "unfinished": false,
+          "url": "https://developers.tossinvest.com/_next/data/DH2_8oR53orm51_BnEovE/docs/asset.json?section=asset"
+        }
+      ],
+      "dom_signals": [
+        {
+          "signal": "login_wall",
+          "count": 3
+        },
+        {
+          "signal": "error_page",
+          "count": 49
+        },
+        {
+          "signal": "paywall",
+          "count": 36
+        }
+      ],
+      "dom_extracts": {
+        "feed_or_spec_hrefs": [
+          "https://openapi.tossinvest.com/openapi-docs/latest/asyncapi.json"
+        ],
+        "form_actions": [],
+        "ajax_path_hints": []
+      },
+      "limitations": [
+        "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+        "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+        "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+        "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+        "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+        "Storage values are hashed only after declared-secret redaction.",
+        "Some selected network content was unavailable; per-transaction content states retain the reason.",
+        "Browser host platform and architecture were not observed."
+      ],
+      "problems": [
+        "completeness=incomplete",
+        "9개 요청 4xx/5xx/unfinished"
+      ]
+    },
+    "trendforce": {
+      "file": "trendforce.evidence.json",
+      "evidence_id": "ev_af91b64619be6e938886de6965d11707f6f9070988881f292e2076b8a9a19446",
+      "scenario_sha256": "8f4123087ebffc2bbf11487d6d0ee3022b2f51049558b1accea9e8d8b97fae75",
+      "browser": {
+        "product": "Chromium",
+        "version": "158.0.8127.38",
+        "mode": "launch"
+      },
+      "completeness": "incomplete",
+      "duration_ms": 6471,
+      "final_url": "https://www.trendforce.com/presscenter/news",
+      "dom_capture_location": "records[0].normalized_result.steps[].artifacts.dom.value.text",
+      "dom_chars_total": 142174,
+      "dom_title": "Press Center | TrendForce",
+      "total_requests": 98,
+      "request_breakdown": {
+        "document": 8,
+        "xhr": 4,
+        "fetch": 6,
+        "image": 22,
+        "script": 32,
+        "stylesheet": 19,
+        "other": 7
+      },
+      "websockets": {
+        "used": false,
+        "count": 0,
+        "urls": []
+      },
+      "requests_xhr_fetch_document": [
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://www.trendforce.com/presscenter/news",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "fetch",
+          "url": "https://www.trendforce.com/api/cart/checkGuestCartSync",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://cm.g.doubleclick.net/partnerpixels?url=https%3A%2F%2Fwww.trendforce.com%2Fpresscenter%2Fnews",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "fetch",
+          "url": "https://securepubads.g.doubleclick.net/gampad/ads?pvsid=2917382010384672&correlator=915923865158375&eid=122882287%2C122882291%2C95404715%2C95409160%2C95410186%2C95340252%2C95340254&output=ldjh&gdfp_req=1&vrg=202611120201&ptt=17&impl=fifs&iu_parts=23101350658%2CTF_EN_PC_PressList_SidebarBottomLarge01_300x600&enc_prev_ius=%2F0%2F1&prev_iu_szs=300x600&ifi=2&dids=div-gpt-ad-1747878576765-0&adfs=155699030&sfv=1-0-45&sc=1&cookie_enabled=1&abxe=1&dt=1795780365411&lmt=1795812765&adxs=948&adys=905&biw=1280&bih=720&scr_x=0&scr_y=0&btvi=1&ucis=1&oid=2&u_his=2&u_h=720&u_w=1280&u_ah=720&u_aw=1280&u_cd=24&u_sd=1&dmc=32&bc=31&nvt=1&uach=WyJXaW5kb3dzIiwiMTkuMC4wIiwieDg2IiwiIiwiMTU4LjAuODEyNy4zOCIsbnVsbCwwLG51bGwsIjY0IixbWyJDaHJvbWl1bSIsIjE1OC4wLjgxMjcuMzgiXSxbIk5vdC5BL0JyYW5kIiwiMjQuMC4wLjAiXSxbIkdvb2dsZSBDaHJvbWUiLCIxNTguMC44MTI3LjM4Il1dLDBd&url=https%3A%2F%2Fwww.trendforce.com%2Fpresscenter%2Fnews&vis=1&psz=262x600&msz=300x600&fws=4&ohw=1280&dlt=1795780364544&idt=786&adks=520274685&frm=20&cpu=4&eoidce=1",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://295453402cf5f6b8b8d284d05991c4c2.safeframe.googlesyndication.com/safeframe/1-0-45/html/container.html",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://googleads.g.doubleclick.net/pagead/html/r20261118/r20190131/zrt_lookup.html",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://googleads.g.doubleclick.net/pagead/ads?client=ca-pub-1991057826427406&output=html&adk=1812271804&adf=3025194257&abgtt=6&lmt=1795812765&plaf=1%3A2%2C2%3A2%2C7%3A2&plat=1%3A128%2C2%3A128%2C3%3A128%2C4%3A128%2C8%3A128%2C9%3A32%2C16%3A8388608%2C17%3A32%2C24%3A32%2C25%3A32%2C30%3A1081344%2C32%3A32%2C41%3A32%2C42%3A32%2C43%3A32%2C44%3A32&format=0x0&url=https%3A%2F%2Fwww.trendforce.com%2Fpresscenter%2Fnews&pra=5&aiof=14&asro=0&aimartd=4&aieuf=1&aicrs=1&uach=WyJXaW5kb3dzIiwiMTkuMC4wIiwieDg2IiwiIiwiMTU4LjAuODEyNy4zOCIsbnVsbCwwLG51bGwsIjY0IixbWyJDaHJvbWl1bSIsIjE1OC4wLjgxMjcuMzgiXSxbIk5vdC5BL0JyYW5kIiwiMjQuMC4wLjAiXSxbIkdvb2dsZSBDaHJvbWUiLCIxNTguMC44MTI3LjM4Il1dLDBd&dt=1795780365146&bpp=3&bdt=602&idt=284&shv=r20261118&mjsv=m202611110101&ptt=9&saldr=aa&abxe=1&cookie_enabled=1&eoidce=1&nras=1&correlator=3737942392414&frm=20&pv=2&u_tz=0&u_his=2&u_h=720&u_w=1280&u_ah=720&u_aw=1280&u_cd=24&u_sd=1&dmc=32&adx=-12245933&ady=-12245933&biw=1280&bih=720&scr_x=0&scr_y=0&eid=95404669%2C95408434%2C95409689%2C122882242%2C95340252%2C95340254&oid=2&pvsid=2917382010384672&tmod=2140951643&uas=0&nvt=1&fsapi=1&fc=1920&brdim=10%2C10%2C10%2C10%2C1280%2C0%2C1280%2C720%2C1280%2C720&vis=1&rsz=%7C%7Cs%7C&abl=NS&fu=32768&bc=31&bz=1&ifi=1&uci=a!1&fsb=1&dtd=299",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://www.google.com/recaptcha/api2/anchor?ar=1&k=6LeXsBYmAAAAACtiRX4fJHLQYceYn-RyZWrUcURv&co=aHR0cHM6Ly93d3cudHJlbmRmb3JjZS5jb206NDQz&hl=en&v=DqDoLJqJmjhqr0vRwNZ2MCHA&size=invisible&anchor-ms=20000&execute-ms=30000&ovv=CADq00gF&cb=abvxuiu1ckwv",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 200,
+          "resource_type": "fetch",
+          "url": "https://www.google.com/rmkt/collect/854202848/?random=1795780365600&cv=11&fst=1795780365600&fmt=8&bg=ffffff&guid=ON&async=1&en=gtag.config&gtm=45be6bh1h1v890114940za20ozb9217492128zd9217492128xecxf1&gcd=13l3l3l3l1l1&dma=0&tag_exp=115938465~115938468~120213116~120385423~120469145~120469153~121246026~121246034&u_w=1280&u_h=720&url=https%3A%2F%2Fwww.trendforce.com%2Fpresscenter%2Fnews&rcb=5&frm=0&tiba=Press%20Center%20%7C%20TrendForce&hn=www.googleadservices.com&npa=0&pscdl=noapi&auid=387341305.1795780366&uaa=x86&uab=64&uafvl=Chromium%3B158.0.8127.38%7CNot.A%252FBrand%3B24.0.0.0%7CGoogle%2520Chrome%3B158.0.8127.38&uamb=0&uam=&uap=Windows&uapv=19.0.0&uaw=0&data=event%3Dgtag.config&ept=68&gcp=5"
+        },
+        {
+          "method": "POST",
+          "status": 200,
+          "resource_type": "fetch",
+          "url": "https://www.google.com/ccm/collect?rcb=5&frm=0&apvc=1&auid=387341305.1795780366&dt=Press%20Center%20%7C%20TrendForce&tid=AW-854202848&en=page_view&dl=https%3A%2F%2Fwww.trendforce.com%2Fpresscenter%2Fnews&scrsrc=www.googletagmanager.com&rnd=1134476779.1795780366&navt=n&npa=0&gtm=45be6bh1h1v890114940za20ozb9217492128zd9217492128xecxf1&gcd=13l3l3l3l1l1&dma=0&tag_exp=115938465~115938468~120213116~120385423~120469145~120469153~121246026~121246034&tft=1795780365624&tfd=1313&tids=AW-854202848&fmt=8"
+        },
+        {
+          "method": "POST",
+          "status": 204,
+          "resource_type": "fetch",
+          "url": "https://ad.doubleclick.net/ccm/s/collect?auid=387341305.1795780366&gtm=45be6bh1h1v890114940za20ozb9217492128zd9217492128xecxf1&fmt=8"
+        },
+        {
+          "method": "POST",
+          "status": 204,
+          "resource_type": "fetch",
+          "url": "https://analytics.google.com/g/collect?v=2&tid=G-33ECSMNN7V&gtm=45je6bh1h1v884691058za20ozb9217492128zd9217492128xf1&_p=1795780364550&_gaz=1&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=EAAAAGAC&cid=1483184897.1795780366&frm=0&ir=1&pscdl=noapi&rcb=10&sr=1280x720&uaa=x86&uab=64&uafvl=Chromium%3B158.0.8127.38%7CNot.A%252FBrand%3B24.0.0.0%7CGoogle%2520Chrome%3B158.0.8127.38&uam=&uamb=0&uap=Windows&uapv=19.0.0&uaw=0&ul=en-us&gaf=2&_s=1&tag_exp=115938465~115938469~120213116~120385423~120469145~120469153~121246026~121246034&sid=1795780365&sct=1&seg=0&dl=https%3A%2F%2Fwww.trendforce.com%2Fpresscenter%2Fnews&dt=Press%20Center%20%7C%20TrendForce&en=page_view&_fv=1&_nsi=1&_ss=1&ep.content_group=presscenter_list&ep.is_infinite_scroll=false&tfd=1379",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 204,
+          "resource_type": "xhr",
+          "url": "https://n.clarity.ms/collect"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "xhr",
+          "url": "https://ep1.adtrafficquality.google/getconfig/sodar?sv=200&tid=gpt&tv=m202611120201&st=env&sjk=2917382010384672",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://ep2.adtrafficquality.google/sodar/sodar2/257/runner.html",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "GET",
+          "status": 200,
+          "resource_type": "document",
+          "url": "https://www.google.com/recaptcha/api2/aframe",
+          "content_type_header": "(헤더명만 캡처됨)"
+        },
+        {
+          "method": "POST",
+          "status": 204,
+          "resource_type": "xhr",
+          "url": "https://n.clarity.ms/collect"
+        },
+        {
+          "method": "POST",
+          "status": 204,
+          "resource_type": "xhr",
+          "url": "https://n.clarity.ms/collect"
+        }
+      ],
+      "post_request_bodies": [
+        {
+          "transaction_id": "request-83",
+          "url": "https://n.clarity.ms/collect",
+          "media_type": null,
+          "bytes": 18533,
+          "binary": true,
+          "text": "(바이너리 본문, hex 1f8b080000000000000aed7d8b921b3792e0aff0b8e18e99d92a75e10d48c19890257bac59f9b1b6663db3b2425124ab…)"
+        },
+        {
+          "transaction_id": "request-96",
+          "url": "https://n.clarity.ms/collect",
+          "media_type": null,
+          "bytes": 808,
+          "binary": true,
+          "text": "(바이너리 본문, hex 1f8b080000000000000acd55dd8adc36147e958d2ecb59dbfab3ad0973919084049206dadc04e30b599667cc7a244792…)"
+        },
+        {
+          "transaction_id": "request-98",
+          "url": "https://n.clarity.ms/collect",
+          "media_type": null,
+          "bytes": 225,
+          "binary": true,
+          "text": "(바이너리 본문, hex 1f8b080000000000000aa54f414ac53014bccb5b0f69de4b9aa6ddfd85820b376e43169f1a5168d39ae65b44bcbb58e9…)"
+        }
+      ],
+      "failed_or_slow": [],
+      "dom_signals": [
+        {
+          "signal": "captcha",
+          "count": 9
+        },
+        {
+          "signal": "login_wall",
+          "count": 5
+        },
+        {
+          "signal": "error_page",
+          "count": 32
+        },
+        {
+          "signal": "paywall",
+          "count": 20
+        }
+      ],
+      "dom_extracts": {
+        "feed_or_spec_hrefs": [
+          "/presscenter/rss.html"
+        ],
+        "form_actions": [
+          "https://www.trendforce.com/search",
+          "https://insights.trendforce.com/api/v1/free"
+        ],
+        "ajax_path_hints": []
+      },
+      "limitations": [
+        "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+        "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+        "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+        "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+        "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+        "Storage values are hashed only after declared-secret redaction.",
+        "Some selected network content was unavailable; per-transaction content states retain the reason.",
+        "Browser host platform and architecture were not observed."
+      ],
+      "problems": [
+        "completeness=incomplete"
+      ]
+    }
+  }
+}

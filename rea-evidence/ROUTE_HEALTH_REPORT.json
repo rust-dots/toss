@@ -1,0 +1,746 @@
+{
+  "generated_at": "2026-11-27T12:28:51.882Z",
+  "tool": "scripts/verify_routes.mjs",
+  "options": {
+    "skip_live": false,
+    "strict_100cells": true
+  },
+  "schema_checks": [
+    {
+      "file": "connectors\\c01_binance_ws.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_binance_ws",
+      "category": "C01",
+      "protocol": "ws_json",
+      "route_tier": "T0_OFFICIAL_WS",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c01_bok_ecos.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_bok_ecos",
+      "category": "C01",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c01_fred_api.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_fred_api",
+      "category": "C01",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c01_fred_csv.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_fred_csv",
+      "category": "C01",
+      "protocol": "csv",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c01_investing_kr_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_investing_kr_rss",
+      "category": "C01",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c01_koreaexim_fx.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_koreaexim_fx",
+      "category": "C01",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c01_upbit_ws.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_upbit_ws",
+      "category": "C01",
+      "protocol": "ws_json",
+      "route_tier": "T0_OFFICIAL_WS",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c01_yahoo_macro.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_yahoo_macro",
+      "category": "C01",
+      "protocol": "rest_json",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "CONDITIONAL"
+    },
+    {
+      "file": "connectors\\c02_aljazeera_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c02_aljazeera_rss",
+      "category": "C02",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c02_bbc_world_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c02_bbc_world_rss",
+      "category": "C02",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c02_gdelt_v2_bulk.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c02_gdelt_v2_bulk",
+      "category": "C02",
+      "protocol": "csv",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c02_google_news_geo_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c02_google_news_geo_rss",
+      "category": "C02",
+      "protocol": "rss",
+      "route_tier": "T3_FALLBACK",
+      "feasibility": "CONDITIONAL"
+    },
+    {
+      "file": "connectors\\c02_korea_gov_press.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c02_korea_gov_press",
+      "category": "C02",
+      "protocol": "html_xhr",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c02_naver_news_gov.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c02_naver_news_gov",
+      "category": "C02",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c02_ustr_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c02_ustr_rss",
+      "category": "C02",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c02_whitehouse_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c02_whitehouse_rss",
+      "category": "C02",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c03_sec_edgar.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c03_sec_edgar",
+      "category": "C03",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c03_trendforce.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c03_trendforce",
+      "category": "C03",
+      "protocol": "html_table",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "CONDITIONAL"
+    },
+    {
+      "file": "connectors\\c03_yahoo_semi.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c03_yahoo_semi",
+      "category": "C03",
+      "protocol": "rest_json",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "CONDITIONAL"
+    },
+    {
+      "file": "connectors\\c04_eia_api.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c04_eia_api",
+      "category": "C04",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c04_yahoo_commodities.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c04_yahoo_commodities",
+      "category": "C04",
+      "protocol": "rest_json",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "CONDITIONAL"
+    },
+    {
+      "file": "connectors\\c05_customs_10d.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c05_customs_10d",
+      "category": "C05",
+      "protocol": "rest_xml",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c05_customs_hs_monthly.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c05_customs_hs_monthly",
+      "category": "C05",
+      "protocol": "rest_xml",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c05_sse_scfi.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c05_sse_scfi",
+      "category": "C05",
+      "protocol": "rest_json",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c06_battery_materials.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c06_battery_materials",
+      "category": "C06",
+      "protocol": "rest_xml",
+      "route_tier": "T3_FALLBACK",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c07_clinicaltrials_v2.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c07_clinicaltrials_v2",
+      "category": "C07",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c07_openfda.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c07_openfda",
+      "category": "C07",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c08_fsc_stock_price.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c08_fsc_stock_price",
+      "category": "C08",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c08_kr_policy_press.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c08_kr_policy_press",
+      "category": "C08",
+      "protocol": "html_table",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "CONDITIONAL"
+    },
+    {
+      "file": "connectors\\c08_opendart_financials.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c08_opendart_financials",
+      "category": "C08",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c09_edaily_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c09_edaily_rss",
+      "category": "C09",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c09_einfomax_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c09_einfomax_rss",
+      "category": "C09",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c09_hankyung_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c09_hankyung_rss",
+      "category": "C09",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c09_krx_kind_today.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c09_krx_kind_today",
+      "category": "C09",
+      "protocol": "html_xhr",
+      "route_tier": "T2_REA_PUBLIC_XHR",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c09_mk_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c09_mk_rss",
+      "category": "C09",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c09_naver_news_api.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c09_naver_news_api",
+      "category": "C09",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c09_opendart_list.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c09_opendart_list",
+      "category": "C09",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c10_shadow_feed.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c10_shadow_feed",
+      "category": "C10",
+      "protocol": "shadow_local",
+      "route_tier": "T3_FALLBACK",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c10_toss_openapi_rest.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c10_toss_openapi_rest",
+      "category": "C10",
+      "protocol": "rest_json",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_WITH_TOSS_KEY"
+    },
+    {
+      "file": "connectors\\c10_toss_openapi_ws.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c10_toss_openapi_ws",
+      "category": "C10",
+      "protocol": "ws_json",
+      "route_tier": "T0_OFFICIAL_WS",
+      "feasibility": "READY_WITH_TOSS_KEY"
+    }
+  ],
+  "toss_spec_checks": {
+    "openapi": {
+      "file": "connectors\\c10_toss_openapi_rest.spec.json",
+      "declared_count": 20,
+      "openapi_paths_count": 40,
+      "missing_in_openapi": [],
+      "zero_order_surface": {
+        "ok": true,
+        "errors": []
+      },
+      "ok": true
+    },
+    "asyncapi": {
+      "file": "connectors\\c10_toss_openapi_ws.spec.json",
+      "declared_count": 2,
+      "asyncapi_channels_count": 5,
+      "missing_in_asyncapi": [],
+      "zero_order_surface": {
+        "ok": true,
+        "errors": []
+      },
+      "ok": true
+    }
+  },
+  "cell_coverage": {
+    "catalog_file": "config\\cell_catalog.json",
+    "catalog_cells": 100,
+    "covered_cells": 100,
+    "missing_cells": [],
+    "cells_not_in_catalog": [],
+    "coverage_pct": 100,
+    "complete": true
+  },
+  "probes": [
+    {
+      "site_id": "c01_binance_ws",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 120,
+      "format": "JSON",
+      "final_url": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
+      "sample": "[object Object]",
+      "url": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"
+    },
+    {
+      "site_id": "c01_fred_csv",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 132,
+      "format": "CSV",
+      "final_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10",
+      "sample": "observation_date,DGS10 1962-01-02,4.06 1962-01-03,4.03 1962-01-04,3.99 1962-01-05,4.02 1962-01-08,4.03 1962-01-09,4.05 1962-01-10,4.07 1962-01-11,4.08 1962-01-12,4.08 1962-01-15,4.10 1962-01-16,4.13 1962-01-17,4.12 1962-01-18,4.11 1962-01-1…",
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10"
+    },
+    {
+      "site_id": "c01_investing_kr_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 110,
+      "format": "XML",
+      "final_url": "https://kr.investing.com/rss/news.rss",
+      "sample": "<?xml version=\"1.0\" encoding=\"utf-8\"?> <rss version=\"2.0\"> <channel> <title>모든 뉴스</title> <link>https://kr.investing.com</link> <item> <enclosure url=\"https://content-media.investing.com/news/LYNXNPEB8506G_M.jpg\" length=\"25842\" type=\"image/…",
+      "url": "https://kr.investing.com/rss/news.rss"
+    },
+    {
+      "site_id": "c01_upbit_ws",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 48,
+      "format": "JSON",
+      "final_url": "https://api.upbit.com/v1/ticker?markets=KRW-BTC",
+      "sample": "[object Object]",
+      "url": "https://api.upbit.com/v1/ticker?markets=KRW-BTC"
+    },
+    {
+      "site_id": "c01_yahoo_macro",
+      "feasibility": "CONDITIONAL",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 331,
+      "format": "JSON",
+      "final_url": "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X?range=5d&interval=1d",
+      "sample": "[object Object]",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X?range=5d&interval=1d"
+    },
+    {
+      "site_id": "c02_aljazeera_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 145,
+      "format": "XML",
+      "final_url": "https://www.aljazeera.com/xml/rss/all.xml",
+      "sample": "<rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:media=\"http://search.yahoo.com/mrss/\" > <channel> <atom:link href=\"https://www.aljazeera.com/xml/rss/all.xml\" rel=\"se…",
+      "url": "https://www.aljazeera.com/xml/rss/all.xml"
+    },
+    {
+      "site_id": "c02_bbc_world_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 180,
+      "format": "XML",
+      "final_url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:atom=\"http://www.w3.org/2005/Atom\" version=\"2.0\" xmlns:media=\"http://search.yahoo.com/mrss…",
+      "url": "https://feeds.bbci.co.uk/news/world/rss.xml"
+    },
+    {
+      "site_id": "c02_gdelt_v2_bulk",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 319,
+      "format": "TEXT",
+      "final_url": "https://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+      "sample": "79014 5cff72b4445d075e5425e4389454c1fa http://data.gdeltproject.org/gdeltv2/20261127123000.export.CSV.zip 88370 fe5549d147d62760a4f8e58e6b05cbca http://data.gdeltproject.org/gdeltv2/20261127123000.mentions.CSV.zip 4394130 264d264b6570700c53…",
+      "url": "http://data.gdeltproject.org/gdeltv2/lastupdate.txt"
+    },
+    {
+      "site_id": "c02_google_news_geo_rss",
+      "feasibility": "CONDITIONAL",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 568,
+      "format": "XML",
+      "final_url": "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=USTR+tariff",
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><rss version=\"2.0\" xmlns:media=\"http://search.yahoo.com/mrss/\"><channel><generator>NFE/5.0</generator><title>\"USTR tariff\" - Google News</title><link>https://news.google.com/search?hl=e…",
+      "url": "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=USTR+tariff"
+    },
+    {
+      "site_id": "c02_korea_gov_press",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 181,
+      "format": "HTML",
+      "final_url": "https://www.korea.kr/briefing/pressReleaseList.do",
+      "sample": "<!DOCTYPE html> <html lang=\"ko\"> <head> <title>보도자료 | 브리핑룸 | 대한민국 정책브리핑</title> <meta charset=\"UTF-8\"> <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"> <meta name=\"keywords\" content=\"대한민국 정책브리핑,KOREA.KR,정책브리핑,정책포털,대한민국정책,대한민국,정부정책,정책,정…",
+      "url": "https://www.korea.kr/briefing/pressReleaseList.do"
+    },
+    {
+      "site_id": "c02_ustr_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 1700,
+      "format": "HTML",
+      "final_url": "https://ustr.gov/about-us/policy-offices/press-office/press-releases",
+      "sample": "<!DOCTYPE html> <html lang=\"en\" dir=\"ltr\" prefix=\"content: http://purl.org/rss/1.0/modules/content/ dc: http://purl.org/dc/terms/ foaf: http://xmlns.com/foaf/0.1/ og: http://ogp.me/ns# rdfs: http://www.w3.org/2000/01/rdf-schema# schema: htt…",
+      "url": "https://ustr.gov/about-us/policy-offices/press-office/press-releases"
+    },
+    {
+      "site_id": "c02_whitehouse_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 178,
+      "format": "XML",
+      "final_url": "https://www.whitehouse.gov/news/feed/",
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:wfw=\"http://wellformedweb.org/CommentAPI/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:atom=\"http://www.w3.org/200…",
+      "url": "https://www.whitehouse.gov/news/feed/"
+    },
+    {
+      "site_id": "c03_sec_edgar",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 60,
+      "format": "JSON",
+      "final_url": "https://data.sec.gov/submissions/CIK0001045810.json",
+      "sample": "{\"cik\":\"0001045810\",\"entityType\":\"operating\",\"sic\":\"3674\",\"sicDescription\":\"Semiconductors & Related Devices\",\"ownerOrg\":\"04 Manufacturing\",\"insiderTransactionForOwnerExists\":1,\"insiderTransactionForIssuerExists\":1,\"name\":\"NVIDIA CORP\",\"tic…",
+      "url": "https://data.sec.gov/submissions/CIK0001045810.json"
+    },
+    {
+      "site_id": "c03_trendforce",
+      "feasibility": "CONDITIONAL",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 280,
+      "format": "HTML",
+      "final_url": "https://www.trendforce.com/presscenter/news",
+      "sample": "<script> /* press-list-nav-fix */ window.addEventListener('scroll', function(e) { let Array = window.scroll(); let top = Array['top']; let dom = document.getElementById('press-list-nav-fix'); if ( top > 300) { dom.classList.add('press-list-…",
+      "url": "https://www.trendforce.com/presscenter/news"
+    },
+    {
+      "site_id": "c03_yahoo_semi",
+      "feasibility": "CONDITIONAL",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 174,
+      "format": "JSON",
+      "final_url": "https://query1.finance.yahoo.com/v8/finance/chart/SOXX?range=1d&interval=1d",
+      "sample": "[object Object]",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/SOXX?range=1d&interval=1d"
+    },
+    {
+      "site_id": "c04_yahoo_commodities",
+      "feasibility": "CONDITIONAL",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 438,
+      "format": "JSON",
+      "final_url": "https://query1.finance.yahoo.com/v8/finance/chart/CL=F?range=1d&interval=1d",
+      "sample": "[object Object]",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/CL=F?range=1d&interval=1d"
+    },
+    {
+      "site_id": "c05_sse_scfi",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 391,
+      "format": "JSON",
+      "final_url": "https://en.sse.net.cn/currentIndex?indexName=scfi",
+      "sample": "[object Object]",
+      "url": "https://en.sse.net.cn/currentIndex?indexName=scfi"
+    },
+    {
+      "site_id": "c07_clinicaltrials_v2",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 242,
+      "format": "JSON",
+      "final_url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5",
+      "sample": "[object Object]",
+      "url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5"
+    },
+    {
+      "site_id": "c07_openfda",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 645,
+      "format": "JSON",
+      "final_url": "https://api.fda.gov/drug/drugsfda.json?limit=5",
+      "sample": "[object Object]",
+      "url": "https://api.fda.gov/drug/drugsfda.json?limit=5"
+    },
+    {
+      "site_id": "c08_kr_policy_press",
+      "feasibility": "CONDITIONAL",
+      "status": "ERROR",
+      "http_status": null,
+      "ms": 10003,
+      "format": null,
+      "sample": null,
+      "note": "timeout(10000ms)",
+      "url": "https://www.fsc.go.kr/no010101"
+    },
+    {
+      "site_id": "c09_edaily_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 19,
+      "format": "XML",
+      "final_url": "http://rss.edaily.co.kr/edaily_news.xml",
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\" ?> <rss version=\"2.0\"> <channel> <title>이데일리 - 전체뉴스</title> <link>https://www.edaily.co.kr</link> <description>종합 경제정보 미디어 ⓒ 이데일리</description> <language>ko</language> <lastBuildDate>Fri, 27 Nov 2026 21:…",
+      "url": "http://rss.edaily.co.kr/edaily_news.xml"
+    },
+    {
+      "site_id": "c09_einfomax_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 61,
+      "format": "XML",
+      "final_url": "https://news.einfomax.co.kr/rss/allArticle.xml",
+      "sample": "<?xml version=\"1.0\" encoding=\"utf-8\" ?> <rss version=\"2.0\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:sy=\"http://purl.org/rss/1.0/modules/syndication/\" xmlns:admin=\"http://webns.net/mvcb/\" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-…",
+      "url": "https://news.einfomax.co.kr/rss/allArticle.xml"
+    },
+    {
+      "site_id": "c09_hankyung_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 49,
+      "format": "XML",
+      "final_url": "https://www.hankyung.com/feed/all-news",
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\"?> <rss version=\"2.0\"> <channel> <title><![CDATA[한국경제 | 전체뉴스]]></title> <link>https://www.hankyung.com/all-news</link> <language>ko</language> <copyright>Copyright (c) 2005 hankyung.com All rights reserve…",
+      "url": "https://www.hankyung.com/feed/all-news"
+    },
+    {
+      "site_id": "c09_krx_kind_today",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 134,
+      "format": "HTML",
+      "final_url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do",
+      "sample": " <!DOCTYPE html> <html> <head> <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\" /> <meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\" /> <meta http-equiv=\"content-language\" content=\"kr\" /> <meta http-equiv=\"content-style…",
+      "url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do"
+    },
+    {
+      "site_id": "c09_mk_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 52,
+      "format": "XML",
+      "final_url": "https://www.mk.co.kr/rss/30000001/",
+      "sample": "<?xml version='1.0' encoding='UTF-8'?> <rss xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:media=\"http://search.yahoo.com/mrss/\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:nyt=\"http://www.nytimes.com/namespaces/rss/2.0\" version=\"2.0\"…",
+      "url": "https://www.mk.co.kr/rss/30000001/"
+    },
+    {
+      "site_id": "c10_shadow_feed",
+      "feasibility": "READY_NO_KEY",
+      "status": "LOCAL_ONLY",
+      "http_status": null,
+      "ms": 0,
+      "format": "LOCAL",
+      "sample": "local synthetic feed (READ-ONLY)",
+      "url": "local://shadow-feed/c10"
+    }
+  ],
+  "summary": {
+    "spec_files": 40,
+    "schema_ok": 40,
+    "schema_violations": 0,
+    "toss_spec_violations": 0,
+    "zero_order_surface_violations": 0,
+    "cell_coverage_pct": 100,
+    "probes_total": 26,
+    "probes_ok": 24,
+    "probes_failed": 2,
+    "probes_skipped": 0,
+    "probes_local": 1,
+    "exit_code": 0
+  },
+  "violations": [],
+  "warnings": []
+}
