@@ -167,12 +167,6 @@ pub struct ConnectorSpec {
     /// Optional headers.
     #[serde(default)]
     pub headers: std::collections::HashMap<String, String>,
-    /// Optional POST body template (`c09_krx_kind_today` form payload).
-    /// `null` for GET routes. The Toss REST spec's map-shaped token-request
-    /// note is intentionally not representable here; its token flow is a
-    /// Phase 2 concern and the field deserializes as absent for it.
-    #[serde(default, deserialize_with = "deserialize_body_template")]
-    pub body_template: Option<String>,
     /// Optional limitations notes.
     #[serde(default)]
     pub limitations: Vec<String>,
@@ -224,20 +218,6 @@ impl ConnectorSpec {
 fn is_valid_category(s: &str) -> bool {
     // `C01`..`C10` per route_schema.json pattern `^C(0[1-9]|10)$`.
     matches!(s.as_bytes(), [b'C', b'0', b'1'..=b'9'] | [b'C', b'1', b'0'])
-}
-
-/// Accepts `null`, a string, or a non-string `body_template` (e.g. the Toss
-/// REST spec's documentation map) as "no body template".
-fn deserialize_body_template<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value: Option<serde_json::Value> = Option::deserialize(deserializer)?;
-    Ok(match value {
-        None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::String(s)) => Some(s),
-        Some(_) => None,
-    })
 }
 
 fn is_valid_cell_id(s: &str) -> bool {
@@ -360,8 +340,7 @@ mod tests {
         "auth_env": [],
         "extractors": {"items_path": null, "title_field": "title", "url_field": "url"},
         "default_cells": ["C01-04"],
-        "token_bucket_per_min": 30,
-        "body_template": null
+        "token_bucket_per_min": 30
     }"#;
 
     #[test]

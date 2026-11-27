@@ -132,6 +132,10 @@ pub struct CollectorScheduler {
     pub health: SiteHealthTracker,
     /// Fallback route id per site (from the connector registry, optional).
     pub fallbacks: HashMap<String, String>,
+    /// POST body templates per site (the typed `ConnectorSpec` has no
+    /// body-template field; populate from the registry, e.g. the
+    /// `c09_krx_kind_today` form payload).
+    pub post_bodies: HashMap<String, String>,
 }
 
 impl CollectorScheduler {
@@ -149,7 +153,15 @@ impl CollectorScheduler {
             last_poll_ms: HashMap::new(),
             health,
             fallbacks: HashMap::new(),
+            post_bodies: HashMap::new(),
         }
+    }
+
+    /// Registers a POST body template for a site (e.g. the KRX KIND form
+    /// payload parsed from the spec JSON's `body_template` key).
+    pub fn set_post_body(&mut self, site_id: &str, body_template: &str) {
+        self.post_bodies
+            .insert(site_id.to_string(), body_template.to_string());
     }
 
     /// Registers a fallback route id for a site (dashboard/routing hint).
@@ -372,14 +384,22 @@ impl CollectorScheduler {
         {
             headers.push(("User-Agent".to_string(), BROWSER_UA.to_string()));
         }
+        // POST body: the typed spec model has no body_template field (the
+        // raw JSON key is skipped by serde), so the payload is looked up
+        // from the scheduler's optional POST-body map, populated from the
+        // registry (e.g. `c09_krx_kind_today` form payload).
         let body = match spec.method.to_uppercase().as_str() {
-            "POST" => {
-                let template = spec
-                    .body_template
-                    .as_deref()
-                    .ok_or_else(|| format!("POST route {} has no body_template", spec.site_id))?;
-                Some(template.to_string())
-            }
+            "POST" => Some(
+                self.post_bodies
+                    .get(&spec.site_id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "POST route {} has no registered body template",
+                            spec.site_id
+                        )
+                    })?,
+            ),
             _ => None,
         };
         Ok((url, headers, body))
@@ -451,7 +471,6 @@ mod tests {
             default_cells: vec!["C01-01".to_string()],
             token_bucket_per_min: 10.0,
             headers: HashMap::new(),
-            body_template: None,
             limitations: Vec::new(),
             probe_override_url: None,
         }
@@ -679,10 +698,10 @@ mod tests {
     #[test]
     fn build_request_post_body_and_missing_env_skip() {
         std::env::set_var("SEONGYEONG_RT_SECRET", "sec-value");
-        let s = CollectorScheduler::new(Vec::new());
+        let mut s = CollectorScheduler::new(Vec::new());
         let mut post = synthetic_spec("c_post");
         post.method = "POST".to_string();
-        post.body_template = Some("a=1&b=2".to_string());
+        s.set_post_body("c_post", "a=1&b=2");
         post.headers
             .insert("X-Key".to_string(), "${SEONGYEONG_RT_SECRET}".to_string());
         let (url, headers, body) = s.build_request(&post).unwrap();
@@ -698,9 +717,9 @@ mod tests {
         );
         let (_, headers, _) = s.build_request(&post).unwrap();
         assert!(!headers.iter().any(|(n, _)| n == "X-Missing"));
-        // POST without body_template errors.
-        post.body_template = None;
-        assert!(s.build_request(&post).is_err());
+        // POST without a registered body template errors.
+        let other = CollectorScheduler::new(Vec::new());
+        assert!(other.build_request(&post).is_err());
     }
 
     #[tokio::test]

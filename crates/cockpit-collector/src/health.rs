@@ -346,7 +346,6 @@ mod tests {
             default_cells: vec!["C01-01".to_string()],
             token_bucket_per_min: 10.0,
             headers: HashMap::new(),
-            body_template: None,
             limitations: Vec::new(),
             probe_override_url: None,
         }
