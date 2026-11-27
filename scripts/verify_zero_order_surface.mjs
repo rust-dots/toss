@@ -432,12 +432,12 @@ function stripRustTestBlocks(text) {
   for (const line of lines) {
     if (!inTest) {
       if (/#\[\s*cfg\s*\(\s*test\s*\)\s*\]/.test(line)) {
-        // 다음 non-empty 줄이 fn 이면 테스트 블록 시작
+        // 다음 non-empty 줄이 fn 또는 mod 이면 테스트 블록 시작
         testHeader = true;
         out.push(null);
         continue;
       }
-      if (testHeader && /\bfn\b/.test(line)) {
+      if (testHeader && /\b(?:fn|mod)\b/.test(line)) {
         testHeader = false;
         inTest = true;
         braceDepth = 0;
@@ -449,8 +449,14 @@ function stripRustTestBlocks(text) {
         out.push(null);
         continue;
       }
-      if (testHeader && line.trim() !== "" && !/\bfn\b/.test(line) && !line.trim().startsWith("//")) {
-        testHeader = false; // fn 이 안 나오고 다른 코드 → 헤더 취소
+      if (
+        testHeader &&
+        line.trim() !== "" &&
+        !/\b(?:fn|mod)\b/.test(line) &&
+        !line.trim().startsWith("//") &&
+        !line.trim().startsWith("#[")
+      ) {
+        testHeader = false; // fn/mod 가 안 나오고 다른 코드 → 헤더 취소
       }
       out.push(line);
     } else {

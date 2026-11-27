@@ -4,12 +4,14 @@
 !.env.example
 
 # Build & dependencies
-target/
-node_modules/
-dist/
+/target/
+**/node_modules/
+/dist/
+/ui/dist/
+/src-tauri/target/
 
 # Runtime databases & WAL files
-data/
+/data/
 *.db
 *.db-wal
 *.db-shm

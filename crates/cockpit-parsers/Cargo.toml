@@ -1,9 +1,3 @@
-[workspace]
-# Standalone workspace so `cargo test --manifest-path
-# crates/cockpit-parsers/Cargo.toml` works without touching the repo-root
-# workspace manifest; the main integration folds this crate into the root
-# workspace and drops this table.
-
 [package]
 name = "cockpit-parsers"
 version = "0.1.0"

@@ -3,6 +3,9 @@ resolver = "2"
 members = [
     "crates/cockpit-core",
     "crates/cockpit-collector",
+    "crates/cockpit-toss",
+    "crates/cockpit-engine",
+    "crates/cockpit-parsers",
 ]
 
 [workspace.package]

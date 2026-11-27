@@ -1,8 +1,3 @@
-# Standalone workspace root: this crate is intentionally NOT a member of the
-# parent repository workspace (the root Cargo.toml must stay untouched), so
-# it declares its own (empty) workspace here.
-[workspace]
-
 [package]
 name = "cockpit-toss"
 version = "0.1.0"

@@ -6,10 +6,6 @@ rust-version = "1.75"
 description = "Read-only recommendation cockpit engine: OpenBot atomic JSON bridge, KST EOD timeline, Jev 6-action judgment with 4 guards, heatmap-weighted recommender, watchlist risk alerts, forward scoring"
 license = "MIT"
 
-# The parent repo root Cargo.toml must stay untouched, so this crate is a
-# detached workspace root of its own (built with --manifest-path).
-[workspace]
-
 [dependencies]
 cockpit-core = { path = "../cockpit-core" }
 serde = { version = "1", features = ["derive"] }
