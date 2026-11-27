@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Radial Intelligence Trading Cockpit - Connector Route Specification",
+  "type": "object",
+  "required": [
+    "site_id",
+    "category",
+    "domain",
+    "protocol",
+    "route_tier",
+    "feasibility",
+    "method",
+    "url",
+    "poll_sec",
+    "trust_weight",
+    "auth_env",
+    "extractors",
+    "default_cells",
+    "token_bucket_per_min"
+  ],
+  "properties": {
+    "site_id": { "type": "string", "minLength": 1 },
+    "category": { "type": "string", "pattern": "^C(0[1-9]|10)$" },
+    "domain": { "type": "string", "minLength": 1 },
+    "protocol": { "type": "string", "enum": ["rest_json", "rest_xml", "rss", "atom", "csv", "ws_json", "html_xhr", "html_table", "shadow_local"] },
+    "route_tier": { "type": "string", "enum": ["T0_OFFICIAL_WS", "T0_OFFICIAL_REST", "T1_OFFICIAL_FEED", "T2_REA_PUBLIC_XHR", "T3_FALLBACK"] },
+    "feasibility": { "type": "string", "enum": ["READY_NO_KEY", "READY_WITH_FREE_KEY", "READY_WITH_TOSS_KEY", "CONDITIONAL"] },
+    "method": { "type": "string", "enum": ["GET", "POST", "WS", "LOCAL"] },
+    "url": { "type": "string", "minLength": 1 },
+    "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+    "body_template": { "type": ["string", "object", "null"] },
+    "poll_sec": { "type": "number", "minimum": 0 },
+    "trust_weight": { "type": "number", "minimum": 0, "maximum": 1 },
+    "auth_env": { "type": "array", "items": { "type": "string" } },
+    "extractors": { "type": "object" },
+    "default_cells": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^C(0[1-9]|10)-(0[1-9]|10)$" }
+    },
+    "token_bucket_per_min": { "type": "number", "minimum": 0 },
+    "rea_evidence_ref": { "type": ["string", "null"] },
+    "probe_override_url": { "type": ["string", "null"] },
+    "limitations": { "type": "array", "items": { "type": "string" } },
+    "fallback_site_id": { "type": ["string", "null"] },
+    "spec_paths": { "type": "array", "items": { "type": "string" } },
+    "spec_channels": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": true
+}
