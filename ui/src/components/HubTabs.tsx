@@ -306,13 +306,18 @@ function PickCard(props: {
   );
 }
 
-/** 액션 등급 → 한국어 배지 라벨. */
+/** 액션 등급 → 한국어 배지 라벨. 백엔드 Rust enum 표기와 UI 별칭을 모두 지원. */
 function actionLabelKo(action: PlaybookAction | string): string {
   switch (action) {
+    case "HOLD":
     case "HOLD_TREND": return "추세 유지";
+    case "TRIM_PROFIT":
     case "TAKE_PROFIT_PART": return "분할 익절";
+    case "DEFEND_WATCH":
     case "RISK_CAUTION": return "리스크 경계";
+    case "CUT_LOSS_ALERT":
     case "STOP_LOSS_WARN": return "손절 경고";
+    case "ROTATE_CANDIDATE":
     case "REPLACE_REVIEW": return "교체 검토";
     default: return action;
   }
