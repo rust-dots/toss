@@ -9,6 +9,7 @@
 /dist/
 /ui/dist/
 /src-tauri/target/
+/src-tauri/gen/
 
 # Runtime databases & WAL files
 /data/

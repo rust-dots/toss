@@ -48,6 +48,7 @@ export interface RecommendedPickView {
   ref_target: number | null; // 참고 목표가
   ref_stop: number | null; // 참고 손절가
   score: number;
+  reasoning_ko?: string | null; // 추천 근거 요약 (선택)
 }
 
 /** GET /api/trace/:code | trace_ticker */
@@ -106,6 +107,7 @@ export interface UpsertHoldingResponse {
   ticker: string;
   risk_cells: string[];
   alert_level: WatchlistHoldingView["alert_level"];
+  name_ko?: string;
 }
 
 /** DELETE /api/watchlist/:id | remove_watchlist_holding */
@@ -174,14 +176,14 @@ export interface ShadowCycleResponse {
   picks_count: number;
 }
 
-/** WS /ws | cockpit:tick */
+/** WS /ws | cockpit:tick — dirty_cells는 문자열 id 또는 서버 DirtyCellDto 듀얼 포맷. */
 export interface TickMessage {
   type: "cockpit:tick";
   tick_seq: number;
   ts_ms: number;
   kst_phase: string;
   dart_fail_closed: boolean;
-  dirty_cells: string[];
+  dirty_cells: (string | Record<string, unknown>)[];
   watchlist_alert: {
     ticker: string;
     level: "NONE" | "WATCH" | "ALERT" | "ROTATE" | string;
