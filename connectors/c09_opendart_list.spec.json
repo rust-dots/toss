@@ -1,0 +1,54 @@
+{
+  "site_id": "c09_opendart_list",
+  "category": "C09",
+  "domain": "opendart.fss.or.kr",
+  "protocol": "rest_json",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_WITH_FREE_KEY",
+  "method": "GET",
+  "url": "https://opendart.fss.or.kr/api/list.json?crtfc_key={DART_API_KEY}&corp_code=&bgn_de={TODAY}&end_de={TODAY}&last_reprt_at=N&page_no=1&page_count=100",
+  "headers": { "User-Agent": "radial-cockpit/0.1" },
+  "body_template": null,
+  "poll_sec": 15,
+  "trust_weight": 0.99,
+  "auth_env": ["DART_API_KEY"],
+  "gate": {
+    "fail_closed_freshness_sec": 60,
+    "description": "DART 정상 갱신 경과 > 60초 시 신규 BUY 지정 자동 중단(Fail-Closed). 설계서 §5-3 그대로: 마지막 성공 poll 타임스탬프 유지, 초과 시 C09 셀 신규 신호 차단 + 상태 RISK_STALE 표출.",
+    "token_bucket": "DART 일일 한도 10,000건 보호: token_bucket_per_min=3(전체), 유증/CB 지뢰 감시 우선 할당"
+  },
+  "extractors": {
+    "type": "json",
+    "paths": {
+      "status": "$.status (000=정상)",
+      "rcept_no": "$.list[*].rcept_no",
+      "corp_cls": "$.list[*].corp_cls (Y=코스피, K=코스닥, N=코넥스, E=기타)",
+      "corp_name": "$.list[*].corp_name",
+      "stock_code": "$.list[*].stock_code",
+      "report_nm": "$.list[*].report_nm",
+      "rcept_dt": "$.list[*].rcept_dt",
+      "rm": "$.list[*].rm (메모)"
+    },
+    "keyword_routes": {
+      "유상증자": "report_nm 정규식 (유상증자|외부감사 대상 아님 주의) + 부정 렉시콘('부인','취소') 2단 검증",
+      "전환사채권": "report_nm contains (전환사채|CB|교환사채|EB)",
+      "감사의견": "report_nm contains (감사의견|한정의견|의견거절|부적정) → C09-07 차단 셀",
+      "단일판매공급계약": "report_nm contains (단일판매|공급계약) → C09-02 수주 셀",
+      "자기주식": "report_nm contains (자기주식|소각)",
+      "관리종목": "report_nm contains (관리종목|감사의견거절)"
+    }
+  },
+  "default_cells": ["C09-02", "C09-05", "C09-06", "C09-07", "C09-08"],
+  "token_bucket_per_min": 3,
+  "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results_r2.json#dart_list_nokev",
+  "probe_override_url": "https://opendart.fss.or.kr/api/list.json?corp_code=00126380&bgn_de=20261127&end_de=20261127",
+  "limitations": [
+    "무료 키 필요. 일 10,000건·분당 1,000회 — 15초 폴링 시 page_count=100으로 1일 예상 호출 5,760회 이내.",
+    "키 없이 호출 시 HTML 에러 페이지 반환(실측) — status 필드 검증 필수.",
+    "실시간 공시는 KRX KIND(c09_krx_kind_today)가 1차, DART 목록은 법적 최종본 — 양쪽 병행 권장.",
+    "corp_code 빈 값 = 전체 기업 신규 공시 스트림."
+  ],
+  "fallback_site_id": "c09_krx_kind_today",
+  "spec_paths": [],
+  "spec_channels": []
+}

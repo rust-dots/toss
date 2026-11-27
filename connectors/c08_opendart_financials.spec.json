@@ -1,0 +1,47 @@
+{
+  "site_id": "c08_opendart_financials",
+  "category": "C08",
+  "domain": "opendart.fss.or.kr",
+  "protocol": "rest_json",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_WITH_FREE_KEY",
+  "method": "GET",
+  "url": "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json?crtfc_key={DART_API_KEY}&corp_code={CORP_CODE}&bsns_year={YEAR}&reprt_code=11011&fs_div=CFS",
+  "headers": { "User-Agent": "radial-cockpit/0.1" },
+  "body_template": null,
+  "poll_sec": 86400,
+  "trust_weight": 0.97,
+  "auth_env": ["DART_API_KEY"],
+  "extractors": {
+    "type": "json",
+    "derived_per_pbr_route": {
+      "description": "KRX Open API가 PER/PBR·외국인/기관 순매수를 미제공하므로 자체 산출하는 최단 대체 루트",
+      "step_1_denominator": "본 API: $.list[]에서 sj_div='BS' account_nm='자본총계' thstrm_amount → 지배주주지분 조정 필요 시 fs_div=CFS + account_nm='지배기업 소유주지분' 우선 선택",
+      "step_1_numerator": "본 API: sj_div='IS' account_nm='당기순이익' thstrm_amount (누적, reprt_code 11011=1Q/11012=반기/11013=3Q/11014=사업보고서)",
+      "step_2_shares": "토스 시세/발행주식수(Phase 2 토스 Open API 또는 C08_fsc_stock_price listedShareCount) → 주당 기준 변환",
+      "step_3_calc": "EPS = 지배주주순이익 / 발행주식수, PER = 현재가 / EPS, PBR = 현재가 / (자본총계(지배주주) / 발행주식수)",
+      "caveat": "분기 누적 이익 기반이므로 연율화(×4 or 분기 합산) 정책을 Jev 단에서 통일할 것"
+    },
+    "paths": {
+      "status": "$.status",
+      "account_name": "$.list[*].account_nm",
+      "fs_div": "$.list[*].fs_div",
+      "sj_div": "$.list[*].sj_div",
+      "thstrm_amount": "$.list[*].thstrm_amount",
+      "frmtrm_amount": "$.list[*].frmtrm_amount"
+    }
+  },
+  "default_cells": ["C08-01", "C08-02", "C08-04", "C08-05"],
+  "token_bucket_per_min": 1,
+  "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results_r2.json#dart_fnltt_nokev",
+  "probe_override_url": "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json?corp_code=00126380&bsns_year=2025&reprt_code=11011",
+  "limitations": [
+    "무료 키 필요(opendart.fss.or.kr 회원가입). 일 10,000건·분당 1,000회 제한.",
+    "키 없이 호출 시 JSON이 아닌 HTML 에러 페이지 반환(실측: status 200 + OpenDART 에러 HTML) — 응답 검증 시 status 필드와 content-type을 함께 확인할 것.",
+    "외국인/기관 순매수는 이 API로도 미제공 → C10 토스 WS/KRX 일별 데이터로 별도 확보.",
+    "회사별 corp_code는 corpCode.xml 전체 목록 1회 다운로드 후 로컬 매핑 권장(호출 절약)."
+  ],
+  "fallback_site_id": null,
+  "spec_paths": [],
+  "spec_channels": []
+}

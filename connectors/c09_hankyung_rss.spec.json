@@ -1,0 +1,39 @@
+{
+  "site_id": "c09_hankyung_rss",
+  "category": "C09",
+  "domain": "www.hankyung.com",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.hankyung.com/feed/all-news",
+  "headers": { "User-Agent": "radial-cockpit/0.1" },
+  "body_template": null,
+  "poll_sec": 30,
+  "trust_weight": 0.8,
+  "auth_env": [],
+  "extractors": {
+    "type": "xml",
+    "paths": {
+      "item": "rss.channel.item[*]",
+      "title": "item.title (CDATA)",
+      "link": "item.link",
+      "description": "item.description",
+      "pub_date": "item.pubDate",
+      "category": "item.category",
+      "author": "item.author"
+    },
+    "notes": "한국경제 전체뉴스 RSS. 증권/부동산/금융 정책 커버. 인증 불필요 실측 완료(200 OK, text/xml, UTF-8)."
+  },
+  "default_cells": ["C09-09", "C08-06"],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c09_hankyung_rss",
+  "probe_override_url": "https://www.hankyung.com/feed/all-news",
+  "limitations": [
+    "전체기사 피드라 섹터 필터링은 category 태그로 사후 분류.",
+    "RSS 항목 수 최신 수십 건 한정."
+  ],
+  "fallback_site_id": "c09_mk_rss",
+  "spec_paths": [],
+  "spec_channels": []
+}

@@ -1,0 +1,38 @@
+{
+  "site_id": "c09_mk_rss",
+  "category": "C09",
+  "domain": "www.mk.co.kr",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.mk.co.kr/rss/30000001/",
+  "headers": { "User-Agent": "radial-cockpit/0.1" },
+  "body_template": null,
+  "poll_sec": 30,
+  "trust_weight": 0.8,
+  "auth_env": [],
+  "extractors": {
+    "type": "xml",
+    "paths": {
+      "item": "rss.channel.item[*]",
+      "title": "item.title",
+      "link": "item.link",
+      "description": "item.description",
+      "pub_date": "item.pubDate",
+      "category": "item.category"
+    },
+    "notes": "매일경제 전체 RSS(30000001=전체 뉴스 채널). atom:link/nyt 네임스페이스 포함 RSS 2.0. 인증 불필요 실측 완료(200 OK, application/xml)."
+  },
+  "default_cells": ["C09-09"],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c09_mk_rss",
+  "probe_override_url": "https://www.mk.co.kr/rss/30000001/",
+  "limitations": [
+    "채널 번호(30000001)가 사이트 개편 시 변경될 수 있음 — 404/빈 피드 시 매경 RSS 페이지에서 재확인.",
+    "RSS 항목 수 최신 수십 건 한정."
+  ],
+  "fallback_site_id": "c09_edaily_rss",
+  "spec_paths": [],
+  "spec_channels": []
+}

@@ -1,0 +1,38 @@
+{
+  "site_id": "c07_openfda",
+  "category": "C07",
+  "domain": "api.fda.gov",
+  "protocol": "rest_json",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://api.fda.gov/drug/drugsfda.json?limit=5",
+  "headers": { "User-Agent": "radial-cockpit/0.1 (+contact@example.com)" },
+  "body_template": null,
+  "poll_sec": 300,
+  "trust_weight": 0.95,
+  "auth_env": [],
+  "extractors": {
+    "type": "json",
+    "paths": {
+      "approval_entries": "$.results[*].submissions[*]",
+      "submission_type": "$.results[*].submissions[*].submission_type",
+      "submission_status": "$.results[*].submissions[*].submission_status",
+      "submission_status_date": "$.results[*].submissions[*].submission_status_date",
+      "openfda_brand_name": "$.results[*].openfda.brand_name[*]",
+      "openfda_manufacturer": "$.results[*].openfda.manufacturer_name[*]"
+    },
+    "notes": "신약 승인(drugsfda), 의료기기 510k(/device/510k.json), PMA(/device/pma.json), 리콜(/drug/enforcement.json)을 동일 패턴으로 조회. 날짜 필터 search=submission_status_date:[YYYYMMDD+TO+YYYYMMDD] 지원."
+  },
+  "default_cells": ["C07-01", "C07-05", "C07-06"],
+  "token_bucket_per_min": 20,
+  "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c07_openfda_drugsfda",
+  "probe_override_url": "https://api.fda.gov/drug/drugsfda.json?limit=5",
+  "limitations": [
+    "무료 키 없이 시간당 240회/일 1,000회 제한, API 키(api_key 파라미터) 사용 시 일 240,000회로 확장(과제 명세 기준 일 12만 회 표기는 이전 한도, 실측 시점 기준 문서상 240k/day).",
+    "미국 FDA 승인만 커버, 한국 식약처 승인은 미커버."
+  ],
+  "fallback_site_id": null,
+  "spec_paths": [],
+  "spec_channels": []
+}

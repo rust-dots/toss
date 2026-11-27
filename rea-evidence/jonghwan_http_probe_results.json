@@ -1,0 +1,163 @@
+[
+  {
+    "name": "c07_openfda_drugsfda",
+    "method": "GET",
+    "url": "https://api.fda.gov/drug/drugsfda.json?limit=5",
+    "status": 200,
+    "ms": 839,
+    "bytes": 12804,
+    "content_type": "application/json; charset=utf-8",
+    "err": null,
+    "sample": {
+      "json_keys": [
+        "meta",
+        "results"
+      ],
+      "sample.meta": "{\"disclaimer\": \"Do not rely on openFDA to make decisions regarding medical care. While we make every effort to ensure that data is accurate, you should assume all results are unvalidated. We may limit or otherwise restrict your access to the API in line with our Terms of Service.\", \"terms\": \"https:/",
+      "sample.results": "[{\"submissions\": [{\"submission_type\": \"SUPPL\", \"submission_number\": \"9\", \"submission_status\": \"AP\", \"submission_status_date\": \"19800527\", \"submission_class_code\": \"LABELING\", \"submission_class_code_description\": \"Labeling\"}, {\"submission_type\": \"SUPPL\", \"submission_number\": \"7\", \"submission_status\":"
+    }
+  },
+  {
+    "name": "c07_openfda_510k",
+    "method": "GET",
+    "url": "https://api.fda.gov/device/510k.json?limit=5",
+    "status": 200,
+    "ms": 945,
+    "bytes": 40000,
+    "content_type": "application/json; charset=utf-8",
+    "err": null,
+    "sample": {
+      "head": "{\n  \"meta\": {\n    \"disclaimer\": \"Do not rely on openFDA to make decisions regarding medical care. While we make every effort to ensure that data is accurate, you should assume all results are unvalidated. We may limit or otherwise restrict your access to the API in line with our Terms of Service.\",\n    \"terms\": \"https://open.fda.gov/terms/\",\n    \"license\": \"https://open.fda.gov/license/\",\n    \"las"
+    }
+  },
+  {
+    "name": "c07_clinicaltrials_v2",
+    "method": "GET",
+    "url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5",
+    "status": 200,
+    "ms": 394,
+    "bytes": 40000,
+    "content_type": "application/json",
+    "err": null,
+    "sample": {
+      "head": "{\"studies\":[\n{\"protocolSection\":{\"identificationModule\":{\"nctId\":\"NCT01887535\",\"orgStudyIdInfo\":{\"id\":\"CR101620\"},\"secondaryIdInfos\":[{\"id\":\"2013-000217-21\",\"type\":\"EUDRACT_NUMBER\"}],\"organization\":{\"fullName\":\"Janssen Research & Development, LLC\",\"class\":\"INDUSTRY\"},\"briefTitle\":\"A Study to Investigate the Safety, Tolerability, Pharmacokinetics, and Pharmacodynamics of JNJ-54861911 in Healthy Eld"
+    }
+  },
+  {
+    "name": "c09_einfomax_rss",
+    "method": "GET",
+    "url": "https://news.einfomax.co.kr/rss/allArticle.xml",
+    "status": 200,
+    "ms": 66,
+    "bytes": 40000,
+    "content_type": "application/xml",
+    "err": null,
+    "sample": {
+      "head": "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\r\n\t\t<rss version=\"2.0\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:sy=\"http://purl.org/rss/1.0/modules/syndication/\" xmlns:admin=\"http://webns.net/mvcb/\" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\r\n\t\t<channel>\r\n\t\t\t<title>연합인포맥스 - 전체기사</title>\r\n\t\t\t<link>https://news.einfomax.co.kr</link>\r\n\t\t\t<description>연합인포맥스</description>\r\n\t\t\t<language>k"
+    }
+  },
+  {
+    "name": "c09_hankyung_rss",
+    "method": "GET",
+    "url": "https://www.hankyung.com/feed/all-news",
+    "status": 200,
+    "ms": 51,
+    "bytes": 17295,
+    "content_type": "text/xml;charset=UTF-8",
+    "err": null,
+    "sample": {
+      "head": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">\n    <channel>\n        <title><![CDATA[한국경제 | 전체뉴스]]></title>\n        <link>https://www.hankyung.com/all-news</link>\n        <language>ko</language>\n        <copyright>Copyright (c)  2005 hankyung.com All rights reserved</copyright>\n        <lastBuildDate>Fri, 27 Nov 2026 21:00:53 +0900</lastBuildDate>\n        <description>한경닷컴 RSS 서비스</des"
+    }
+  },
+  {
+    "name": "c09_mk_rss",
+    "method": "GET",
+    "url": "https://www.mk.co.kr/rss/30000001/",
+    "status": 200,
+    "ms": 75,
+    "bytes": 38050,
+    "content_type": "application/xml;charset=UTF-8",
+    "err": null,
+    "sample": {
+      "head": "<?xml version='1.0' encoding='UTF-8'?>\r\n<rss xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:media=\"http://search.yahoo.com/mrss/\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:nyt=\"http://www.nytimes.com/namespaces/rss/2.0\" version=\"2.0\">\r\n<channel>\r\n  <title><![CDATA[매일경제 : 헤드라인]]></title> \r\n  <link>https://www.mk.co.kr/</link> \r\n  <description><![CDATA[매일경제 : 헤드라인]]></description> \r\n  <langu"
+    }
+  },
+  {
+    "name": "c09_edaily_rss",
+    "method": "GET",
+    "url": "http://rss.edaily.co.kr/edaily_news.xml",
+    "status": 200,
+    "ms": 69,
+    "bytes": 40000,
+    "content_type": "text/xml",
+    "err": null,
+    "sample": {
+      "head": "﻿<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\r\n<rss version=\"2.0\">\r\n<channel>\r\n<title>이데일리 - 전체뉴스</title>\r\n<link>https://www.edaily.co.kr</link>\r\n<description>종합 경제정보 미디어 ⓒ 이데일리</description>\r\n<language>ko</language>\r\n<lastBuildDate>Fri, 27 Nov 2026 20:59:15 +0900</lastBuildDate>\r\n<copyright>Copyright (c) edaily. All rights reserved</copyright>\r\n<image>\r\n\t<title>이데일리</title>\r\n\t<url>https://image.edaily"
+    }
+  },
+  {
+    "name": "c08_fsc_press",
+    "method": "GET",
+    "url": "https://www.fsc.go.kr/press/list?menuCode=10",
+    "status": 404,
+    "ms": 80,
+    "bytes": 2798,
+    "content_type": "",
+    "err": null,
+    "sample": {
+      "head": "<!DOCTYPE html>\n<html lang=\"ko\" class=\"ko\">\n<head>\n\n\t<meta charset=\"UTF-8\">\n\t<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n\t<meta name=\"viewport\" content=\"width=device-width, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no\">\n    <meta name=\"description\" content=\"\">\n    <meta name=\"keywords\" content=\"\">\n\n    <!-- Fonts -->\n    <link href=\"https://fonts.googleapis.com/css?family=Open+"
+    }
+  },
+  {
+    "name": "c08_moef_press",
+    "method": "GET",
+    "url": "https://www.moef.go.kr/lw/synap/synapView.do",
+    "status": 200,
+    "ms": 196,
+    "bytes": 1771,
+    "content_type": "text/html;charset=utf-8",
+    "err": null,
+    "sample": {
+      "head": "\r\n\r\n \r\n<!doctype html>\r\n<html lang=\"ko\">\r\n<head>\r\n<meta charset=\"utf-8\" />\r\n<meta name = \"format-detection\" content=\"telephone=no\" />\r\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, target-densitydpi=medium-dpi\" />\r\n<title>Error</title>\r\n<link rel=\"apple-touch-icon\" href=\"#\" />\r\n<!--[if lt IE 9]>\r\n<link rel=\"stylesheet\""
+    }
+  },
+  {
+    "name": "c08_fsc_rss",
+    "method": "GET",
+    "url": "https://www.fsc.go.kr/rss/press",
+    "status": 200,
+    "ms": 77,
+    "bytes": 1871,
+    "content_type": "text/html;charset=UTF-8",
+    "err": null,
+    "sample": {
+      "head": "<!-- style -->\n<style>\n\t.page-404{text-align:center; width:700px; height: 500px; margin:0 auto;padding:10px 0 }\n\t.page-404 .logo-404{position: relative; margin: 0 auto; height: 87px; padding-top:20px;}\n\t.page-404 .logo-404 .logo-cont{padding: 30px 0px 0px 0px;}\n\t.page-404 .logo-404 .logo-cont img{width: 170px;}\n\t.page-404 .content-404{margin-top:50px; padding:40px 30px 60px; background-color: #EBF"
+    }
+  },
+  {
+    "name": "c08_data_go_kr_fsc_stock_price_endpoint_ping",
+    "method": "GET",
+    "url": "https://api.odcloud.kr/api/ApplyserviceStatuses/getApplyserviceStatues?page=1&perPage=1",
+    "status": 404,
+    "ms": 47,
+    "bytes": 17,
+    "content_type": "",
+    "err": null,
+    "sample": {
+      "head": "not found service"
+    }
+  },
+  {
+    "name": "c09_opendart_list_nokeY_ping",
+    "method": "GET",
+    "url": "https://opendart.fss.or.kr/api/list.json?corp_code=00000000&bgn_de=20261127&end_de=20261127",
+    "status": 200,
+    "ms": 145,
+    "bytes": 4694,
+    "content_type": "text/html",
+    "err": null,
+    "sample": {
+      "head": "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0,minimum-scale=1.0,maximum-scale=1.0,user-scalable=no\" />\n<meta http-equiv=\"X-UA-Compatible\" content=\"ie=edge\" />\n<title>OpenDART시스템</title>\n<style>\n/* default */\nhtml {height:100%;}\ndiv, p, ul, li, table, th, td, textarea, input,  form, h1, h2, h3, h4, h5, h6, dt, dl, dd, em, "
+    }
+  }
+]

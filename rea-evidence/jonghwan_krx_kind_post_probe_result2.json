@@ -1,0 +1,17 @@
+{
+  "url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do",
+  "status": 200,
+  "ms": 154,
+  "bytes": 12557,
+  "row_counts": {
+    "tr_total": 16,
+    "tr_with_link": 15
+  },
+  "sample": {
+    "first_time": "20:14",
+    "first_link_href": null,
+    "tr_count": 16,
+    "data_tr_count": 15
+  },
+  "text_sample_head": "\r\n\r\n\r\n\r\n\r\n\r\n\r\n<section class=\"scrarea type-00\">\r\n\r\n\r\n\r\n\t<table class=\"list type-00 mt10\" summary=\"���媛�, �����щ��, 怨듭�����紐�, ���異����, 李⑦��/二쇨��\">\r\n\t\t<caption>紐⑸��</caption>\r\n\t\t<colgroup>\r\n\t\t\t<col width=\"9%\" />\r\n\t\t\t<col width=\"22%\" />\r\n\t\t\t<col width=\"*\" />\r\n\t\t\t<col width=\"16%\" />\r\n\t\r\n\t\t\t<col width=\"9%\" />\r\n\r\n\t\t</colgroup>\r\n\t\t<thead>\r\n\t\t\t<tr class=\"first active\" id=\"title-contents\">\r\n\t\t\t</tr>\r\n\t\t</thead>\r\n\t\t<tbody>\r\n\t\t\r\n\t\t\t\r\n\t\t\t\r\n\t\t\t<tr id=\"parkman\" class=\"first\">\r\n\t\t\t\t<td class=\"first txc\">20:14</td>\r\n\t\t\t\t<td><img src='/images/common/icn_t_konex.gif' class='vmiddle legend' alt='肄���μ��'> <a id=\"companysum\" href=\"#companysum\" onclick=\"companysummary_open('21231'); return false;\" title='��ㅺ굔���肄����'> ��ㅺ굔���肄����</a> </td>\r\n\t\t\t\t<td><a href=\"#viewer\" onclick=\"openDisclsViewer('2026112700117"
+}

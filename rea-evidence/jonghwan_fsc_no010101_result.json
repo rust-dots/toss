@@ -1,0 +1,34 @@
+{
+  "url": "https://www.fsc.go.kr/no010101",
+  "status": 200,
+  "ms": 554,
+  "press_rows": 11,
+  "detail_links": 10,
+  "sample": [
+    {
+      "title": "보도자료 이동",
+      "href": "/no010101"
+    },
+    {
+      "title": "2026년도 금융회사 지역재투자 평가결과 발표",
+      "href": "/no010101/88261?srchCtgry=&curPage=&srchKey=&srchText=&srchBeginDt=&srchEndDt="
+    },
+    {
+      "title": "금융시장 동향 및  증시안정조치 진행상황 점검",
+      "href": "/no010101/88256?srchCtgry=&curPage=&srchKey=&srchText=&srchBeginDt=&srchEndDt="
+    },
+    {
+      "title": "금융회사 검사‧제재‧인허가 전반의  공공성과 투명성을 제고합니다. - 「금융행정 쇄신방안」 마련",
+      "href": "/no010101/88250?srchCtgry=&curPage=&srchKey=&srchText=&srchBeginDt=&srchEndDt="
+    },
+    {
+      "title": "이억원 금융위원장, 메리츠지주 김용범 부회장과 만나 민간 자본시장 개혁기구 구성 및 운영방안 논의",
+      "href": "/no010101/88245?srchCtgry=&curPage=&srchKey=&srchText=&srchBeginDt=&srchEndDt="
+    }
+  ],
+  "params": [
+    "menuNo=200732",
+    "menuNo=201101",
+    "menuNo=900038"
+  ]
+}
