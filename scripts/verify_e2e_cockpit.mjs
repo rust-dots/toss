@@ -437,7 +437,11 @@ async function step11_situation() {
   if (typeof latest.regime !== "string" || latest.regime.length === 0) problems.push(`latest.regime=${JSON.stringify(latest.regime)}`);
   if (typeof latest.summary_ko !== "string" || latest.summary_ko.length === 0) problems.push(`latest.summary_ko=${JSON.stringify(latest.summary_ko)}`);
   if (typeof latest.checked_at !== "string" || latest.checked_at.length === 0) problems.push(`latest.checked_at=${JSON.stringify(latest.checked_at)}`);
-  const knownRegimes = ["RiskOn", "Neutral", "Caution", "RiskOff"];
+  // 백엔드 직렬화(SCREAMING_SNAKE_CASE)와 UI 계약(PascalCase 표기)을 모두 수용한다.
+  const knownRegimes = [
+    "RISK_ON", "NEUTRAL", "CAUTION", "RISK_OFF",
+    "RiskOn", "Neutral", "Caution", "RiskOff",
+  ];
   if (typeof latest.regime === "string" && !knownRegimes.includes(latest.regime)) {
     problems.push(`latest.regime=${latest.regime} (기대 ${knownRegimes.join("/")})`);
   }
@@ -541,8 +545,8 @@ async function step13_cellEvidence() {
   if (!evidence) {
     problems.push("evidence 배열 없음");
   } else {
-    // 스키마: 각 항목은 source_type(원천 유형)과 아이템 식별 정보를 지녀야 한다.
-    const required = ["source_type", "items", "item_count"];
+    // 스키마: cockpit_engine::situation::EvidenceHeadline 계약 필드.
+    const required = ["site_id", "title", "url", "route_tier", "quality_score", "polarity"];
     for (const [i, ev] of evidence.entries()) {
       for (const f of required) {
         if (!(f in ev)) {
