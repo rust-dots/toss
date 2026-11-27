@@ -257,6 +257,15 @@ impl CockpitService {
     /// Persists every heatmap cell state to `cell_state`, flagging changed
     /// cells dirty.
     pub fn persist_heatmap_dirty(&self) -> Result<(), String> {
+        let prev_map: std::collections::HashMap<String, cockpit_core::FullCellStateRow> = self
+            .db
+            .lock()
+            .unwrap()
+            .list_all_cell_states()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| (c.cell_id.clone(), c))
+            .collect();
         let heatmap = self.heatmap.lock().unwrap();
         let now_iso = Utc::now().to_rfc3339();
         let mut rows: Vec<cockpit_core::FullCellStateRow> = Vec::new();
@@ -268,13 +277,8 @@ impl CockpitService {
                 .cell(id)
                 .cloned()
                 .unwrap_or_else(|| cockpit_core::CellState::idle(id));
-            let changed = self
-                .db
-                .lock()
-                .unwrap()
-                .get_cell_state(&meta.cell_id)
-                .ok()
-                .flatten()
+            let prev_row = prev_map.get(&meta.cell_id);
+            let changed = prev_row
                 .map(|prev| {
                     prev.attention_score != state.attention_score
                         || prev.polarity != state.polarity
@@ -283,6 +287,10 @@ impl CockpitService {
                         || prev.velocity_5m != state.velocity_5m as i64
                 })
                 .unwrap_or(true);
+            let w_pin = prev_row.map(|p| p.w_pin).unwrap_or(1.0);
+            let focus_tickers = prev_row
+                .map(|p| p.focus_tickers.clone())
+                .unwrap_or_else(|| "[]".to_string());
             rows.push(cockpit_core::FullCellStateRow {
                 cell_id: meta.cell_id.clone(),
                 attention_score: state.attention_score,
@@ -295,10 +303,10 @@ impl CockpitService {
                 window_id: meta.window_id.clone(),
                 row_idx: meta.row_idx,
                 col_idx: meta.col_idx,
-                w_pin: 1.0,
+                w_pin,
                 dirty: changed as i64,
                 is_mine: meta.is_mine_shield as i64,
-                focus_tickers: "[]".to_string(),
+                focus_tickers,
             });
         }
         for row in rows {

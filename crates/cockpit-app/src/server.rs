@@ -67,6 +67,14 @@ pub struct DirtyCellDto {
     pub polarity: f64,
     /// Color class.
     pub color: String,
+    /// Independent sources (`U`).
+    pub independent_sources: i64,
+    /// Distinct categories (`K`).
+    pub categories: i64,
+    /// Velocity 5m (`V5m`).
+    pub velocity_5m: i64,
+    /// Mine flag (`1` for C09-06/07).
+    pub is_mine: i64,
     /// Pin weight.
     pub w_pin: f64,
 }
@@ -81,17 +89,29 @@ pub fn spawn_broadcaster(state: AppState) {
             tokio::time::interval(std::time::Duration::from_millis(BROADCAST_INTERVAL_MS));
         loop {
             interval.tick().await;
-            let dirty = match service.db.lock().unwrap().take_dirty_cells() {
-                Ok(rows) => rows,
-                Err(e) => {
-                    tracing::warn!("take_dirty_cells failed: {e}");
+            let dtos: Vec<DirtyCellDto> = {
+                let db = service.db.lock().unwrap();
+                let dirty = match db.take_dirty_cells() {
+                    Ok(rows) => rows,
+                    Err(e) => {
+                        tracing::warn!("take_dirty_cells failed: {e}");
+                        continue;
+                    }
+                };
+                if dirty.is_empty() {
                     continue;
                 }
+                let full_by_id: std::collections::HashMap<String, cockpit_core::FullCellStateRow> =
+                    db.list_all_cell_states()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|c| (c.cell_id.clone(), c))
+                        .collect();
+                dirty
+                    .iter()
+                    .map(|row| dirty_cell_dto(full_by_id.get(&row.cell_id), row))
+                    .collect()
             };
-            if dirty.is_empty() {
-                continue;
-            }
-            let dtos: Vec<DirtyCellDto> = dirty.iter().map(dirty_cell_dto).collect();
             let (age, fresh) = service.dart_state();
             let msg = TickMessage {
                 msg_type: "cockpit:tick".to_string(),
@@ -114,19 +134,33 @@ pub fn spawn_broadcaster(state: AppState) {
     });
 }
 
-/// Maps a DB dirty row to its WS DTO.
-fn dirty_cell_dto(row: &DirtyCellRow) -> DirtyCellDto {
-    let full = row
-        .cell_id
-        .parse::<cockpit_core::CellId>()
-        .ok()
-        .and_then(|id| id.to_string().parse::<cockpit_core::CellId>().ok());
-    let _ = full;
+/// Maps a DB dirty row + live `FullCellStateRow` to its WS DTO.
+fn dirty_cell_dto(
+    full: Option<&cockpit_core::FullCellStateRow>,
+    row: &DirtyCellRow,
+) -> DirtyCellDto {
+    if let Some(full) = full {
+        return DirtyCellDto {
+            cell_id: full.cell_id.clone(),
+            attention_score: full.attention_score,
+            polarity: full.polarity,
+            color: full.color.clone(),
+            independent_sources: full.independent_sources,
+            categories: full.categories,
+            velocity_5m: full.velocity_5m,
+            is_mine: full.is_mine,
+            w_pin: full.w_pin,
+        };
+    }
     DirtyCellDto {
         cell_id: row.cell_id.clone(),
         attention_score: 0.0,
         polarity: 0.0,
         color: "dark_glass".to_string(),
+        independent_sources: 0,
+        categories: 0,
+        velocity_5m: 0,
+        is_mine: 0,
         w_pin: row.w_pin,
     }
 }
@@ -317,7 +351,11 @@ async fn pin(State(state): State<AppState>, Json(body): Json<Value>) -> Response
 
 /// `POST /api/focus-holding`.
 async fn focus_holding(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    let code = body.get("code").and_then(Value::as_str);
+    let code = body
+        .get("code")
+        .or_else(|| body.get("ticker"))
+        .or_else(|| body.get("tickers").and_then(|v| v.as_array()?.first()))
+        .and_then(Value::as_str);
     let risk_cells: Vec<String> = code
         .and_then(|c| state.service.ticker_entries.iter().find(|t| t.ticker == c))
         .map(|t| t.risk_cells.clone())
@@ -633,6 +671,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/health/connectors", get(health_connectors))
         .route("/api/scorecard", get(scorecard))
         .route("/api/replay/trigger", post(replay_trigger))
+        .route("/api/shadow-cycle/run", post(replay_trigger))
         .route("/ws", get(ws_handler))
         .route("/api/orders", any(orders_forbidden))
         .route("/api/orders/*rest", any(orders_forbidden))
