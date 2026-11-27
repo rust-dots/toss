@@ -124,6 +124,7 @@ impl CockpitService {
                 category: spec.category.clone(),
                 route_tier: Self::route_tier_str(spec.route_tier).to_string(),
                 feasibility: format!("{:?}", spec.feasibility),
+                tokens_available: spec.token_bucket_per_min,
                 bucket_per_min: spec.token_bucket_per_min,
                 key_configured: spec
                     .auth_env
@@ -229,12 +230,7 @@ impl CockpitService {
     /// updates the heatmap and marks changed cells dirty.
     pub fn run_shadow_tick(&self, scenarios: &[&str]) -> Result<usize, String> {
         let scenario = scenarios.first().copied().unwrap_or("normal");
-        let base_scenario = match scenario {
-            "hourly_regime_shift" => "semiconductor_surge",
-            "macro_shock" => "geopolitical_risk_off",
-            other => other,
-        };
-        let mut feed = ShadowFeed::with_scenario(base_scenario)
+        let mut feed = ShadowFeed::with_scenario(scenario)
             .ok_or_else(|| format!("unknown scenario: {scenario}"))?;
         let snaps = feed.next_tick();
         *self.scenario.lock().unwrap() = scenario.to_string();
@@ -287,6 +283,9 @@ impl CockpitService {
                 let Ok(id) = cell.parse::<cockpit_core::CellId>() else {
                     continue;
                 };
+                if id.row() != 10 {
+                    continue;
+                }
                 let per_cell = signals.is_active(&id);
                 let scaled = cockpit_core::AttentionInputs {
                     independent_sources: if per_cell {
