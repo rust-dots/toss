@@ -1,0 +1,21 @@
+[package]
+name = "cockpit-collector"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Radial intelligence trading cockpit collector: connector spec loader, token-bucket rate limiter, async fetchers with offline unit tests"
+license = "MIT"
+
+[dependencies]
+cockpit-core = { path = "../cockpit-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+url = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
