@@ -15,6 +15,11 @@
 //! 5. [`watchlist`] — holding/watch risk-cell alert evaluation with a
 //!    replace-hint ticker.
 //! 6. [`scoring`] — same-day forward scoring scorecard (`15:35` `SCORED`).
+//! 7. [`situation`] — hourly situation-change tracker: market regime
+//!    (`RISK_ON`/`NEUTRAL`/`CAUTION`/`RISK_OFF`), cell deltas, sector
+//!    shifts and holding alerts.
+//! 8. [`playbook`] — read-only holding playbook engine: action, urgency,
+//!    price guides and a 3-step Korean action guide per registered holding.
 //!
 //! **Zero order surface**: this crate never builds, simulates, or transmits
 //! orders. Every output is a recommendation or a reference price guide only
@@ -23,18 +28,27 @@
 
 pub mod jev;
 pub mod openbot;
+pub mod playbook;
 pub mod recommender;
 pub mod scoring;
+pub mod situation;
 pub mod timeline;
 pub mod watchlist;
 
 pub use jev::{GateMode, JevAction, JevGuardSnapshot, JevVerdict};
 pub use openbot::{BriefingCandidate, OpenBotBriefing, RejectedCandidate, SourceRef};
+pub use playbook::{
+    build_holding_playbook, HoldingPlaybook, PlaybookAction, PlaybookUrgency, ReplaceCandidate,
+};
 pub use recommender::{
     generate_recommended_picks, trace_ticker, RecommendedPickDraft, TickerMapEntry,
     TickerTraceResult, TraceFlowArc,
 };
 pub use scoring::{score_picks, ForwardScoreSummary, PickScoreInput, ScoredRecord};
+pub use situation::{
+    compute_hourly_situation, CellDeltaItem, CellSnapshotEntry, EvidenceHeadline,
+    HourlySituationReport, MarketRegime, SectorShift,
+};
 pub use timeline::{is_eod_alert_window, is_pick_generation_allowed, kst_phase_at, KstMarketPhase};
 pub use watchlist::{evaluate_holding_risks, WatchlistAlertEval};
 
