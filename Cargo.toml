@@ -6,6 +6,7 @@ members = [
     "crates/cockpit-toss",
     "crates/cockpit-engine",
     "crates/cockpit-parsers",
+    "crates/cockpit-app",
 ]
 
 [workspace.package]
