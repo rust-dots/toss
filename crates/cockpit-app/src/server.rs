@@ -172,119 +172,47 @@ fn error_json(status: StatusCode, error: &str) -> Response {
 
 /// `GET /api/snapshot`.
 async fn snapshot(State(state): State<AppState>) -> Response {
-    let service = &state.service;
-    let cells: Vec<Value> = service
-        .db
-        .lock()
-        .unwrap()
-        .list_all_cell_states()
-        .unwrap_or_default()
-        .iter()
-        .map(|c| {
-            json!({
-                "cell_id": c.cell_id,
-                "attention_score": c.attention_score,
-                "polarity": c.polarity,
-                "color": c.color,
-                "independent_sources": c.independent_sources,
-                "categories": c.categories,
-                "velocity_5m": c.velocity_5m,
-                "updated_at": c.updated_at,
-                "w_pin": c.w_pin,
-                "dirty": c.dirty,
-                "is_mine": c.is_mine,
-                "focus_tickers": c.focus_tickers,
-            })
-        })
-        .collect();
-    let health = service
-        .db
-        .lock()
-        .unwrap()
-        .list_connector_health()
-        .unwrap_or_default();
-    let tracker_health = summarize_health(&health);
-    let (dart_age, dart_ok) = service.dart_state();
-    let picks = service
-        .db
-        .lock()
-        .unwrap()
-        .list_rich_picks_for_date(&crate::service::kst_today_compact())
-        .map(|p| picks_json(&p))
-        .unwrap_or_default();
-    let holdings = service
-        .db
-        .lock()
-        .unwrap()
-        .list_active_watchlist()
-        .unwrap_or_default();
-    Json(json!({
-        "ok": true,
-        "ts_ms": chrono::Utc::now().timestamp_millis(),
-        "phase": service.kst_phase_name(),
-        "kst_phase": service.kst_phase_name(),
-        "dart_fresh_sec": dart_age,
-        "dart_fail_closed": !dart_ok,
-        "cells": cells,
-        "picks": picks,
-        "holdings": holdings_json(&holdings),
-        "connectors_summary": tracker_health,
-    }))
-    .into_response()
-}
-
-/// Summarizes connector health into the snapshot counters.
-fn summarize_health(rows: &[cockpit_core::ConnectorHealthRow]) -> Value {
-    let total = rows.len();
-    let ok = rows
-        .iter()
-        .filter(|r| r.circuit_state == "CLOSED" && r.key_configured == 1)
-        .count();
-    let waiting_key = rows.iter().filter(|r| r.key_configured == 0).count();
-    let degraded = total.saturating_sub(ok + waiting_key);
-    json!({ "total": total, "ok": ok, "degraded": degraded, "waiting_key": waiting_key })
+    Json(state.service.snapshot_json()).into_response()
 }
 
 /// `GET /api/picks`.
 async fn picks(State(state): State<AppState>) -> Response {
     let date = crate::service::kst_today_compact();
-    let rows = state
-        .service
-        .db
-        .lock()
-        .unwrap()
-        .list_rich_picks_for_date(&date)
-        .unwrap_or_default();
-    Json(json!({ "ok": true, "pick_date": date, "picks": picks_json(&rows) })).into_response()
+    let picks = state.service.picks_json_value();
+    Json(json!({ "ok": true, "pick_date": date, "picks": picks })).into_response()
 }
 
-/// Maps rich pick rows to the API JSON contract.
-fn picks_json(rows: &[cockpit_core::RichRecommendedPick]) -> Vec<Value> {
-    rows.iter()
-        .map(|p| {
-            json!({
-                "id": p.id,
-                "pick_date": p.pick_date,
-                "rank_no": p.rank,
-                "ticker": p.ticker,
-                "name_ko": p.company_name,
-                "jev_action": p.verdict,
-                "trace_cells": p.evidence_cells.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>(),
-                "catalyst_summary_ko": p.catalyst_summary_ko,
-                "entry_price_guide": p.reference_price_low,
-                "take_profit_guide": p.take_profit_guide,
-                "stop_loss_guide": p.stop_loss_guide,
-                "confidence": p.confidence,
-                "dart_fresh": p.dart_fresh,
-                "gate_ok": p.gate_ok,
-                "mine_cells_clear": p.mine_cells_clear,
-                "status": p.status,
-                "forward_score": p.forward_score,
-                "scored_at": p.scored_at,
-                "scored_result": p.scored_result,
-            })
-        })
-        .collect()
+/// `GET /api/situation/hourly`.
+async fn situation_hourly(State(state): State<AppState>) -> Response {
+    match state.service.hourly_situation_json() {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
+/// `POST /api/situation/check`.
+async fn situation_check(State(state): State<AppState>) -> Response {
+    match state.service.run_hourly_situation_check() {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
+/// `GET /api/holdings/playbooks`.
+async fn holdings_playbooks(State(state): State<AppState>) -> Response {
+    match state.service.holding_playbooks_json() {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
+/// `GET /api/cells/:cell_id/evidence`.
+async fn cell_evidence(State(state): State<AppState>, Path(cell_id): Path<String>) -> Response {
+    match state.service.cell_evidence_json(&cell_id) {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) if e == "cell_not_found" => error_json(StatusCode::BAD_REQUEST, &e),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
 }
 
 /// `GET /api/trace/:code`.
@@ -388,30 +316,8 @@ async fn watchlist_get(State(state): State<AppState>) -> Response {
         .unwrap()
         .list_active_watchlist()
         .unwrap_or_default();
-    Json(json!({ "ok": true, "holdings": holdings_json(&rows) })).into_response()
-}
-
-/// Maps watchlist rows to the API JSON contract.
-fn holdings_json(rows: &[cockpit_core::WatchlistHolding]) -> Vec<Value> {
-    rows.iter()
-        .map(|h| {
-            json!({
-                "id": h.id,
-                "ticker": h.ticker,
-                "name_ko": h.name_ko,
-                "kind": h.kind,
-                "quantity": h.quantity,
-                "avg_price": h.avg_price,
-                "risk_cells": h.risk_cells,
-                "alert_level": h.alert_level,
-                "last_alert_cell": h.last_alert_cell,
-                "replace_hint_ticker": h.replace_hint_ticker,
-                "replace_hint_reason": h.replace_hint_reason,
-                "notes": h.notes,
-                "active": h.active,
-            })
-        })
-        .collect()
+    Json(json!({ "ok": true, "holdings": crate::service::holdings_json_rows(&rows) }))
+        .into_response()
 }
 
 /// `POST /api/watchlist`.
@@ -663,6 +569,10 @@ pub fn build_router(state: AppState) -> Router {
     let mut app = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/picks", get(picks))
+        .route("/api/situation/hourly", get(situation_hourly))
+        .route("/api/situation/check", post(situation_check))
+        .route("/api/holdings/playbooks", get(holdings_playbooks))
+        .route("/api/cells/:cell_id/evidence", get(cell_evidence))
         .route("/api/trace/:code", get(trace))
         .route("/api/pin", post(pin))
         .route("/api/focus-holding", post(focus_holding))

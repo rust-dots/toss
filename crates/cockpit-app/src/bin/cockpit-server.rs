@@ -26,5 +26,9 @@ async fn main() {
         .unwrap_or_else(|_| "127.0.0.1:8787".to_string())
         .parse()
         .expect("COCKPIT_BIND_ADDR parses");
+    cockpit_app::background::spawn_collector_loop(state.clone());
+    cockpit_app::background::spawn_toss_loop(state.clone());
+    cockpit_app::background::spawn_openbot_loop(state.clone());
+    cockpit_app::background::spawn_hourly_situation_loop(state.clone());
     server::serve(state, addr).await.expect("server run failed");
 }

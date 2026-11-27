@@ -371,3 +371,167 @@ async fn service_boot_seeds_40_health_rows_and_100_cells() {
     let dirty = state.service.db.lock().unwrap().take_dirty_cells().unwrap();
     assert!(dirty.is_empty(), "boot must leave no dirty cells");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hourly_situation_check_and_get_contract() {
+    let state = test_state();
+    let base = spawn_server(state).await;
+
+    let (status, initial) = get(&base, "/api/situation/hourly").await;
+    assert_eq!(status, 200);
+    assert_eq!(initial["ok"], true);
+    assert!(initial["latest"].is_null());
+    assert!(initial["history"].as_array().unwrap().is_empty());
+
+    let (status, checked) = post_json(&base, "/api/situation/check", serde_json::json!({})).await;
+    assert_eq!(status, 200);
+    assert_eq!(checked["ok"], true);
+    assert!(checked["situation"].is_object());
+    assert!(checked["latest"].is_object());
+    assert!(!checked["history"].as_array().unwrap().is_empty());
+
+    let (status, fetched) = get(&base, "/api/situation/hourly").await;
+    assert_eq!(status, 200);
+    assert_eq!(fetched["ok"], true);
+    assert!(fetched["latest"].is_object());
+    assert!(!fetched["history"].as_array().unwrap().is_empty());
+    let first = &fetched["history"][0];
+    assert!(first["checked_at"].is_string());
+    assert!(first["regime"].is_string());
+    assert!(first["regime_changed"].is_boolean());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn holdings_playbooks_contract() {
+    let state = test_state();
+    let base = spawn_server(state).await;
+
+    let (status, created) = post_json(
+        &base,
+        "/api/watchlist",
+        serde_json::json!({
+            "ticker": "005930",
+            "kind": "HOLDING",
+            "quantity": 10,
+            "avg_price": 62000.0
+        }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let holding_id = created["id"].as_i64().unwrap();
+
+    let (status, json) = get(&base, "/api/holdings/playbooks").await;
+    assert_eq!(status, 200);
+    assert_eq!(json["ok"], true);
+    let playbooks = json["playbooks"].as_array().unwrap();
+    let pb = playbooks
+        .iter()
+        .find(|p| p["ticker"] == "005930")
+        .expect("005930 playbook present");
+    assert!(pb["action"].is_string());
+    assert!(pb["urgency"].is_string());
+    assert!(!pb["action_steps_ko"].as_array().unwrap().is_empty());
+    assert!(!pb["hourly_situation_impact_ko"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty());
+    assert!(!pb["invalidation_triggers_ko"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(!pb["read_only_notice_ko"].as_str().unwrap_or("").is_empty());
+
+    let del_res = reqwest::Client::new()
+        .delete(format!("{base}/api/watchlist/{holding_id}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del_res.status().as_u16(), 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cell_evidence_contract_valid_and_invalid() {
+    let state = test_state();
+    state
+        .service
+        .db
+        .lock()
+        .unwrap()
+        .upsert_raw_item_signal(&cockpit_core::RawItemSignalRow {
+            item_hash: "test_hash_c03_02".to_string(),
+            site_id: "c03_semiconductor_feed".to_string(),
+            category: "C03".to_string(),
+            route_tier: "T1_OFFICIAL_FEED".to_string(),
+            title: "삼성전자 HBM 공급 확대".to_string(),
+            url: "https://example.com/hbm".to_string(),
+            published_at: "2026-11-28T00:00:00Z".to_string(),
+            cell_ids_json: "[\"C03-02\"]".to_string(),
+            ticker_hints_json: "[\"005930\"]".to_string(),
+            polarity: 0.85,
+            trust_weight: 0.9,
+            quality_score: 88,
+            quality_grade: "A".to_string(),
+            cluster_u: 2,
+            ingested_at: "2026-11-28T00:00:00Z".to_string(),
+        })
+        .unwrap();
+    let base = spawn_server(state).await;
+
+    let (status, ok_json) = get(&base, "/api/cells/C03-02/evidence").await;
+    assert_eq!(status, 200);
+    assert_eq!(ok_json["ok"], true);
+    assert_eq!(ok_json["cell_id"], "C03-02");
+    assert!(!ok_json["title_ko"].as_str().unwrap_or("").is_empty());
+    assert!(!ok_json["evidence"].as_array().unwrap().is_empty());
+
+    let (status, err_json) = get(&base, "/api/cells/INVALID/evidence").await;
+    assert_eq!(status, 400);
+    assert_eq!(err_json["ok"], false);
+    assert_eq!(err_json["error"], "cell_not_found");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_and_picks_quality_contract() {
+    let state = test_state();
+    let base = spawn_server(state).await;
+
+    let (status, snap) = get(&base, "/api/snapshot").await;
+    assert_eq!(status, 200);
+    assert!(snap["live_items_ingested"].is_i64());
+    assert!(snap["quality_summary"].is_object());
+    assert!(snap["playbooks"].is_array());
+    assert!(snap.get("hourly_situation").is_some());
+
+    let picks = snap["picks"].as_array().unwrap();
+    assert!(!picks.is_empty());
+    for p in picks {
+        for field in [
+            "quality_score",
+            "quality_grade",
+            "independent_sources_u",
+            "cross_window_k",
+            "official_source_backed",
+            "evidence_items",
+        ] {
+            assert!(p.get(field).is_some(), "missing pick field {field}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hourly_regime_shift_and_macro_shock_replay_contract() {
+    let state = test_state();
+    let base = spawn_server(state).await;
+
+    for scenario in ["hourly_regime_shift", "macro_shock"] {
+        let (status, json) = post_json(
+            &base,
+            "/api/replay/trigger",
+            serde_json::json!({ "scenario": scenario }),
+        )
+        .await;
+        assert_eq!(status, 200, "scenario {scenario} failed");
+        assert_eq!(json["ok"], true);
+        assert!(json["picks_count"].is_u64());
+    }
+}
