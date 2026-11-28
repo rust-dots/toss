@@ -66,7 +66,7 @@
  *       POST /api/pin {C03-02, 2.0} 후 GET /api/snapshot 재조회 시 C03-02.w_pin===2.0,
  *       이어서 weight 1.0 으로 원복하고 재조회로 확인.
  *
- *   --- Wave 8/10 확장 (기본 실행에 포함, --phase3 선택 시 1~10만) ---
+ *   --- Wave 8/10/11 확장 (기본 실행에 포함, --phase3 선택 시 1~10만) ---
  *   17. GET /api/snapshot 의 sector_desk: top_sector_id 가 C01..C09,
  *       sectors.length===9, read_only_notice_ko 가 비어 있지 않은 문자열.
  *       GET /api/sector-desk 와 GET /api/sector-desk?sector=C03 은 HTTP 200,
@@ -86,13 +86,15 @@
  *       user_confirmed:false → 403 manual_confirmation_required.
  *       confirmed_at_ms 가 120초 과거 → 400 stale_confirmation.
  *       005930 BUY LIMIT 가격 "55813" → 422 tick_misaligned.
- *       enabled===false 일 때만 호가 정렬 가격 "55800" 수량 "1" 을 보내고
- *       503 toss_keys_missing 을 확인한다. GET /api/toss/buying-power 도
- *       같은 503 이다. enabled===true 이면 실주문과 buying-power 를 보내지 않고
- *       enabled=true safety skip 으로 통과한다.
- *       GET /api/v1/account/summary → HTTP 200, connected===false(키 미설정 시),
- *       positions 배열, error_message(시크릿 0건).
- *       POST /api/v1/toss/credentials (빈 값) → HTTP 400, .env 미변조·시크릿 0건.
+ *       3-상태 라이브 준비 검증:
+ *         - 키 미설정: 정렬 주문 & buying-power → 503 toss_keys_missing
+ *         - 허용 IP 차단: 403 toss_ip_not_allowed (또는 시퀀스 미바인딩 시 503/403)
+ *         - enabled===true: 실주문과 buying-power 미전송 safety skip
+ *       GET /api/v1/account/summary → HTTP 200, positions 배열,
+ *       unavailable_reason_code/connection_error_code 점검, 시크릿 0건.
+ *       POST /api/v1/toss/credentials: 빈 값 및 account_seq=0/"0"/-1 → 400,
+ *       account_seq 생략 dry_run 프로브 → non-400 (connected:false),
+ *       Step 18 전후 .env & data/.env 바이트 동일·시크릿 0건.
  *
  * 서버 기동: docs/RUNBOOK_AND_QA.md 참조.
  *
@@ -211,6 +213,7 @@ const NON_BLUE_CHIP_NAME_RE =
   /^(?:KODEX|TIGER|KBSTAR|ARIRANG|ACE|SOL|PLUS|KOSEF|HANARO|TIMEFOLIO)\b|\bETN\b|레버리지|인버스|스팩/i;
 const VALID_CELL_ERROR_REASON_CODES = new Set([
   "KEY_MISSING",
+  "WAITING_KEY",
   "CIRCUIT_OPEN",
   "FETCH_FAILED",
   "NO_VERIFIED_RECORDS",
@@ -219,6 +222,9 @@ const VALID_CELL_ERROR_REASON_CODES = new Set([
   "UNOFFICIAL_ONLY",
   "NO_LIVE_DATA",
   "OFFLINE",
+  "TOSS_IP_NOT_ALLOWED",
+  "IP_NOT_ALLOWED",
+  "AUTH_REQUIRED",
 ]);
 const KNOWN_MARKET_DIRECTIONS = [
   "RISK_ON", "NEUTRAL", "CAUTION", "RISK_OFF",
@@ -276,7 +282,14 @@ function inspectBlueChipPick(item, where, problems) {
   }
 }
 
-function assertNoSecrets(obj, text, label, problems) {
+const RAW_SECRET_PATTERNS = [
+  /(?:TOSS_CLIENT_SECRET|TOSS_CLIENT_ID|TOSS_ACCOUNT_SEQ)\s*=\s*\S+/i,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
+  /\btsck_(?:live|test)_[A-Za-z0-9_-]+/i,
+  /\b\d{3,4}-\d{2,4}-\d{4,6}\b/,
+];
+
+function assertNoSecrets(obj, text, label, problems, extraLiterals = []) {
   if (obj && typeof obj === "object") {
     const stack = [obj];
     const seen = new Set();
@@ -298,8 +311,19 @@ function assertNoSecrets(obj, text, label, problems) {
       }
     }
   }
-  if (typeof text === "string" && /TOSS_CLIENT_SECRET\s*=\s*\S+/i.test(text)) {
-    problems.push(`${label} 원문 시크릿 문자열 노출`);
+  if (typeof text === "string") {
+    for (const pat of RAW_SECRET_PATTERNS) {
+      if (pat.test(text)) {
+        problems.push(`${label} 원문 시크릿/토큰/계좌번호 패턴 노출`);
+        break;
+      }
+    }
+    for (const literal of extraLiterals) {
+      if (typeof literal === "string" && literal.length > 0 && text.includes(literal)) {
+        problems.push(`${label} 입력 시크릿 리터럴 반사 노출`);
+        break;
+      }
+    }
   }
 }
 
@@ -326,9 +350,12 @@ function inspectByWindow(byWindow, label, problems) {
   }
 }
 
-/** Wave 10 셀 진실 계약 검증 */
+let lastSnapshotActualErrorCells = null;
+
+/** Wave 10/11 셀 진실 계약 검증 */
 function inspectCellsTruth(cells, problems) {
   const cellErrs = [];
+  const c01ToC09Errors = [];
   let verifiedCount = 0;
   let errorCount = 0;
   for (const c of cells) {
@@ -344,6 +371,9 @@ function inspectCellsTruth(cells, problems) {
     }
     if (status === "ERROR") {
       errorCount += 1;
+      if (!String(id).startsWith("C10-")) {
+        c01ToC09Errors.push({ cellId: id, reason: c.error_reason_code ?? "?" });
+      }
       if (typeof c.error_reason_code !== "string" || !VALID_CELL_ERROR_REASON_CODES.has(c.error_reason_code)) {
         cellErrs.push(`${id}.error_reason_code=${JSON.stringify(c.error_reason_code)}`);
       }
@@ -367,7 +397,7 @@ function inspectCellsTruth(cells, problems) {
     const preview = cellErrs.slice(0, 4).join(", ");
     problems.push(`셀 truth 계약 위반 ${cellErrs.length}건 (${preview}${cellErrs.length > 4 ? " …" : ""})`);
   }
-  return { verifiedCount, errorCount };
+  return { verifiedCount, errorCount, c01ToC09Errors };
 }
 
 /** Wave 10 global_money_flow 계약 검증 */
@@ -487,12 +517,50 @@ async function step1_snapshot(phase3Only = false, liveAllError = false) {
   let truthCounts = null;
   if (!phase3Only || hasCellTruth) {
     truthCounts = inspectCellsTruth(cells, problems);
+    lastSnapshotActualErrorCells = truthCounts.errorCount;
   }
   let gmfTag = "";
+  let gmfCounts = null;
   if (!phase3Only || j.global_money_flow !== undefined) {
-    const gmfCounts = inspectGlobalMoneyFlow(j.global_money_flow, liveAllError, problems);
+    gmfCounts = inspectGlobalMoneyFlow(j.global_money_flow, liveAllError, problems);
     if (gmfCounts) {
       gmfTag = `, gmf(${j.global_money_flow.market_direction}, V=${gmfCounts.vCnt}/E=${gmfCounts.eCnt})`;
+    }
+  }
+
+  if (!phase3Only && truthCounts) {
+    const actualErrorCellCount = truthCounts.errorCount;
+    const summaryCellsErr = cs?.cells_error_count;
+    const topCellsErr = j.cells_error_count;
+    const hasSummaryCellsErr = summaryCellsErr !== undefined && summaryCellsErr !== null;
+    const hasTopCellsErr = topCellsErr !== undefined && topCellsErr !== null;
+    if (!hasSummaryCellsErr && !hasTopCellsErr) {
+      problems.push("cells_error_count 없음 (connectors_summary.cells_error_count / snapshot.cells_error_count 필수)");
+    } else {
+      if (hasSummaryCellsErr && (!Number.isInteger(summaryCellsErr) || summaryCellsErr !== actualErrorCellCount)) {
+        problems.push(`connectors_summary.cells_error_count=${JSON.stringify(summaryCellsErr)} !== actualErrorCellCount=${actualErrorCellCount}`);
+      }
+      if (hasTopCellsErr && (!Number.isInteger(topCellsErr) || topCellsErr !== actualErrorCellCount)) {
+        problems.push(`snapshot.cells_error_count=${JSON.stringify(topCellsErr)} !== actualErrorCellCount=${actualErrorCellCount}`);
+      }
+    }
+    if (gmfCounts && gmfCounts.eCnt !== actualErrorCellCount) {
+      problems.push(`global_money_flow.error_cell_count=${gmfCounts.eCnt} !== actualErrorCellCount=${actualErrorCellCount}`);
+    }
+    if (liveAllError && actualErrorCellCount !== 100) {
+      problems.push(`--live-all-error 모드 기대 actualErrorCellCount=100 (실제 ${actualErrorCellCount})`);
+    }
+    const isHealthyCollectedDb =
+      !liveAllError &&
+      Number(j.live_items_ingested) >= 1 &&
+      cs?.error_count === 0 &&
+      j.dart_fail_closed === false;
+    if (isHealthyCollectedDb && truthCounts.c01ToC09Errors.length > 0) {
+      const preview = truthCounts.c01ToC09Errors
+        .slice(0, 5)
+        .map((c) => `${c.cellId}:${c.reason}`)
+        .join(",");
+      problems.push(`정상 수집 DB에서 C01..C09 오탐 ERROR ${truthCounts.c01ToC09Errors.length}셀 발견 (${preview})`);
     }
   }
 
@@ -775,7 +843,27 @@ async function step7_health(phase3Only = false) {
       }
     }
     inspectByWindow(summaryObj.by_window, "health/summary.by_window", problems);
-    summaryDetail = `, summary(total=${summaryObj.total}, verified_live_ok=${summaryObj.verified_live_ok}, error_count=${summaryObj.error_count}, by_window C01..C10)`;
+    if (!phase3Only) {
+      const summaryCellsErr = summaryObj.cells_error_count ?? raw.cells_error_count;
+      if (!Number.isInteger(summaryCellsErr) || summaryCellsErr < 0 || summaryCellsErr > 100) {
+        problems.push(`health/summary.cells_error_count=${JSON.stringify(summaryCellsErr)} (기대 0..100 정수)`);
+      } else if (lastSnapshotActualErrorCells !== null && summaryCellsErr !== lastSnapshotActualErrorCells) {
+        // 백그라운드 수집 틱이 Step 1과 Step 7 사이에 상태를 갱신했는지 재조회로 확인한다.
+        const fresh = await api("GET", "/api/snapshot");
+        const fj = fresh.json ?? {};
+        const freshCells = Array.isArray(fj.cells) ? fj.cells : [];
+        const freshErr = freshCells.filter((c) => c?.collection_status === "ERROR").length;
+        const freshSummaryErr = fj.connectors_summary?.cells_error_count ?? fj.cells_error_count;
+        const freshGmfErr = fj.global_money_flow?.error_cell_count;
+        if (fresh.error || fresh.status !== 200 || summaryCellsErr !== freshErr || (freshSummaryErr !== undefined && freshSummaryErr !== freshErr) || (freshGmfErr !== undefined && freshGmfErr !== freshErr)) {
+          problems.push(`health/summary.cells_error_count=${summaryCellsErr} !== snapshot ERROR 셀(${freshErr})`);
+        }
+      }
+    }
+    const cellsErrTag = Number.isInteger(summaryObj.cells_error_count ?? raw.cells_error_count)
+      ? `, cells_error_count=${summaryObj.cells_error_count ?? raw.cells_error_count}`
+      : "";
+    summaryDetail = `, summary(total=${summaryObj.total}, verified_live_ok=${summaryObj.verified_live_ok}, error_count=${summaryObj.error_count}${cellsErrTag}, by_window C01..C10)`;
   }
 
   if (problems.length > 0) record(7, "GET /api/health/connectors", "FAIL", totalMs, problems.join(", "));
@@ -1390,7 +1478,7 @@ function snapshotEnvFiles() {
 }
 
 /**
- * 18. 수동 주문 게이트 + Wave 10 계좌 요약 & 자격증명 검증.
+ * 18. 수동 주문 게이트 + Wave 10/11 계좌 요약 · 자동 탐색 · IP 허용 & .env 보존 검증.
  * 정렬된 유효 주문과 buying-power 조회는 enabled===false 일 때만 보낸다.
  * enabled===true 이면 실계좌로 나가지 않게 그 두 요청을 건너뛴다.
  */
@@ -1398,12 +1486,14 @@ async function step18_manualOrderGates() {
   const name = "Toss 수동주문 5중 게이트 & 계좌";
   const started = performance.now();
   const problems = [];
+  const envBefore = snapshotEnvFiles();
 
   const ready = await api("GET", "/api/toss/order-readiness?symbol=005930");
   if (ready.error || ready.status !== 200) {
     return record(18, name, "FAIL", ready.ms, `order-readiness HTTP ${ready.status} ${ready.error ?? ""} — 실주문 미전송`);
   }
   const readiness = ready.json ?? {};
+  assertNoSecrets(readiness, ready.text, "order-readiness", problems);
   if (readiness.ok !== true) problems.push(`ok=${JSON.stringify(readiness.ok)}`);
   if (readiness.manual_only !== true) problems.push(`manual_only=${JSON.stringify(readiness.manual_only)}`);
   const enabledKnown = typeof readiness.enabled === "boolean";
@@ -1426,9 +1516,11 @@ async function step18_manualOrderGates() {
 
   const unconfirmed = await api("POST", "/api/toss/manual-orders", manualOrderPayload({ user_confirmed: false }));
   expectGate(unconfirmed, 403, "manual_confirmation_required", "미확인", problems);
+  assertNoSecrets(unconfirmed.json, unconfirmed.text, "manual-orders(미확인)", problems);
 
   const stale = await api("POST", "/api/toss/manual-orders", manualOrderPayload({ confirmed_at_ms: Date.now() - 120_000 }));
   expectGate(stale, 400, "stale_confirmation", "만료확인", problems);
+  assertNoSecrets(stale.json, stale.text, "manual-orders(만료)", problems);
 
   const misaligned = await api("POST", "/api/toss/manual-orders", manualOrderPayload({
     price: "55813",
@@ -1436,9 +1528,54 @@ async function step18_manualOrderGates() {
     confirmed_at_ms: Date.now(),
   }));
   expectGate(misaligned, 422, "tick_misaligned", "호가이탈", problems);
+  assertNoSecrets(misaligned.json, misaligned.text, "manual-orders(호가)", problems);
 
+  const acctRes = await api("GET", "/api/v1/account/summary");
+  let acctReason = null;
+  let acctConnected = null;
+  if (acctRes.error || acctRes.status !== 200) {
+    problems.push(`account/summary HTTP ${acctRes.status} ${acctRes.error ?? ""}`);
+  } else if (!acctRes.json || typeof acctRes.json !== "object" || Array.isArray(acctRes.json)) {
+    problems.push("account/summary JSON 객체 아님");
+  } else {
+    const acct = acctRes.json;
+    acctReason = acct.unavailable_reason_code ?? acct.connection_error_code ?? acct.error_code ?? null;
+    if (!Array.isArray(acct.positions)) {
+      problems.push("account/summary.positions 배열 아님");
+    }
+    if (typeof acct.connected !== "boolean") {
+      problems.push(`account/summary.connected=${JSON.stringify(acct.connected)} (기대 boolean)`);
+    } else {
+      acctConnected = acct.connected;
+      if (enabled === false && acct.connected !== false) {
+        problems.push(`account/summary.connected=${JSON.stringify(acct.connected)} (enabled=false 시 false 기대)`);
+      }
+      if (acct.connected === false && (typeof acct.error_message !== "string" || acct.error_message.trim().length === 0)) {
+        problems.push(`account/summary.error_message=${JSON.stringify(acct.error_message)}`);
+      }
+      if (acct.connected === true && acct.account_masked !== null && acct.account_masked !== undefined) {
+        if (typeof acct.account_masked !== "string" || /\d{5,}/.test(acct.account_masked)) {
+          problems.push(`account/summary.account_masked=${JSON.stringify(acct.account_masked)} (마스킹 규칙 위반)`);
+        }
+      }
+    }
+    if (acctReason !== null && (typeof acctReason !== "string" || acctReason.trim().length === 0)) {
+      problems.push(`account/summary reason code=${JSON.stringify(acctReason)}`);
+    }
+    assertNoSecrets(acct, acctRes.text, "account/summary", problems);
+  }
+
+  const readyReason = String(
+    readiness.unavailable_reason_code ??
+      readiness.connection_error_code ??
+      readiness.error_code ??
+      readiness.reason ??
+      "",
+  );
   let tail = "";
-  if (enabled === false) {
+  if (enabled === true) {
+    tail = "enabled=true safety skip";
+  } else if (enabled === false) {
     const aligned = await api("POST", "/api/toss/manual-orders", manualOrderPayload({
       price: "55800",
       quantity: "1",
@@ -1446,69 +1583,95 @@ async function step18_manualOrderGates() {
       user_confirmed: true,
       confirmed_at_ms: Date.now(),
     }));
-    expectGate(aligned, 503, "toss_keys_missing", "키없음", problems);
     const power = await api("GET", "/api/toss/buying-power");
-    expectGate(power, 503, "toss_keys_missing", "buying-power", problems);
-    tail = "enabled=false, 정렬주문 503, buying-power 503";
-  } else if (enabled === true) {
-    tail = "enabled=true safety skip";
+    assertNoSecrets(aligned.json, aligned.text, "manual-orders(정렬)", problems);
+    assertNoSecrets(power.json, power.text, "buying-power", problems);
+
+    if (readyReason === "toss_ip_not_allowed" || readyReason.includes("toss_ip_not_allowed")) {
+      expectGate(aligned, 403, "toss_ip_not_allowed", "IP차단정렬주문", problems);
+      expectGate(power, 403, "toss_ip_not_allowed", "IP차단buying-power", problems);
+      if (acctConnected !== false || (acctReason !== "toss_ip_not_allowed" && acctRes.json?.error !== "toss_ip_not_allowed")) {
+        problems.push(`IP 차단 시 account/summary 상태 불일치 (connected=${acctConnected}, reason=${JSON.stringify(acctReason)})`);
+      }
+      tail = "enabled=false(toss_ip_not_allowed), 정렬주문 403, buying-power 403";
+    } else if (acctReason === "toss_ip_not_allowed" && readiness.has_trading_scope === true) {
+      const okAligned = (aligned.status === 403 && aligned.json?.error === "toss_ip_not_allowed") ||
+        (aligned.status === 503 && aligned.json?.error === "toss_keys_missing");
+      const okPower = (power.status === 403 && power.json?.error === "toss_ip_not_allowed") ||
+        (power.status === 503 && power.json?.error === "toss_keys_missing");
+      if (!okAligned) problems.push(`정렬주문 HTTP ${aligned.status}, error=${JSON.stringify(aligned.json?.error)} (기대 403 toss_ip_not_allowed 또는 503 toss_keys_missing)`);
+      if (!okPower) problems.push(`buying-power HTTP ${power.status}, error=${JSON.stringify(power.json?.error)} (기대 403 toss_ip_not_allowed 또는 503 toss_keys_missing)`);
+      tail = `enabled=false(acct=${acctReason}), 정렬주문 ${aligned.status}, buying-power ${power.status}`;
+    } else {
+      expectGate(aligned, 503, "toss_keys_missing", "키없음", problems);
+      expectGate(power, 503, "toss_keys_missing", "buying-power", problems);
+      tail = "enabled=false, 정렬주문 503, buying-power 503";
+    }
   } else {
     problems.push("enabled 불명 — 정렬 주문과 buying-power 미전송");
     tail = "enabled 불명 safety skip";
   }
 
-  const acctRes = await api("GET", "/api/v1/account/summary");
-  if (acctRes.error || acctRes.status !== 200) {
-    problems.push(`account/summary HTTP ${acctRes.status} ${acctRes.error ?? ""}`);
-  } else if (!acctRes.json || typeof acctRes.json !== "object" || Array.isArray(acctRes.json)) {
-    problems.push("account/summary JSON 객체 아님");
-  } else {
-    const acct = acctRes.json;
-    if (!Array.isArray(acct.positions)) {
-      problems.push("account/summary.positions 배열 아님");
+  // POST /api/v1/toss/credentials: 빈 값 + account_seq=0/"0"/-1 은 400, account_seq 생략 dry_run 은 non-400
+  const invalidCases = [
+    { label: "빈값", body: { client_id: "", client_secret: "", account_seq: "" }, literals: [] },
+    { label: "account_seq=0", body: { client_id: "probe-cid-not-saved", client_secret: "probe-sec-not-saved", account_seq: 0 }, literals: ["probe-sec-not-saved"] },
+    { label: 'account_seq="0"', body: { client_id: "probe-cid-not-saved", client_secret: "probe-sec-not-saved", account_seq: "0" }, literals: ["probe-sec-not-saved"] },
+    { label: "account_seq=-1", body: { client_id: "probe-cid-not-saved", client_secret: "probe-sec-not-saved", account_seq: -1 }, literals: ["probe-sec-not-saved"] },
+  ];
+  for (const tc of invalidCases) {
+    const credRes = await api("POST", "/api/v1/toss/credentials", tc.body);
+    if (credRes.error) {
+      problems.push(`toss/credentials(${tc.label}) 연결 실패: ${credRes.error}`);
+    } else if (credRes.status !== 400) {
+      problems.push(`toss/credentials(${tc.label}) HTTP ${credRes.status} (기대 400)`);
+    } else if (!credRes.json || typeof credRes.json !== "object" || Array.isArray(credRes.json)) {
+      problems.push(`toss/credentials(${tc.label}) JSON 객체 아님`);
+    } else {
+      assertNoSecrets(credRes.json, credRes.text, `toss/credentials(${tc.label})`, problems, tc.literals);
     }
-    if (enabled === false) {
-      if (acct.connected !== false) {
-        problems.push(`account/summary.connected=${JSON.stringify(acct.connected)} (키 미설정 시 false 기대)`);
-      }
-      if (typeof acct.error_message !== "string" || acct.error_message.trim().length === 0) {
-        problems.push(`account/summary.error_message=${JSON.stringify(acct.error_message)}`);
-      }
-    } else if (typeof acct.connected !== "boolean") {
-      problems.push(`account/summary.connected=${JSON.stringify(acct.connected)} (기대 boolean)`);
-    } else if (acct.connected === false && (typeof acct.error_message !== "string" || acct.error_message.trim().length === 0)) {
-      problems.push(`account/summary.error_message=${JSON.stringify(acct.error_message)}`);
-    }
-    assertNoSecrets(acct, acctRes.text, "account/summary", problems);
   }
 
-  const envBefore = snapshotEnvFiles();
-  const credRes = await api("POST", "/api/v1/toss/credentials", {
-    client_id: "",
-    client_secret: "",
-    account_seq: "",
+  const dryRes = await api("POST", "/api/v1/toss/credentials", {
+    client_id: "probe-cid-dry",
+    client_secret: "probe-sec-dry",
+    dry_run: true,
   });
-  const envAfter = snapshotEnvFiles();
-  if (credRes.error) {
-    problems.push(`toss/credentials 연결 실패: ${credRes.error}`);
-  } else if (credRes.status !== 400) {
-    problems.push(`toss/credentials 빈값 HTTP ${credRes.status} (기대 400)`);
-  } else if (!credRes.json || typeof credRes.json !== "object" || Array.isArray(credRes.json)) {
-    problems.push("toss/credentials JSON 객체 아님");
+  if (dryRes.error) {
+    problems.push(`toss/credentials(dry_run) 연결 실패: ${dryRes.error}`);
   } else {
-    assertNoSecrets(credRes.json, credRes.text, "toss/credentials", problems);
+    const dryJson = dryRes.json;
+    const dryErr = dryJson?.error;
+    if (dryRes.status === 400 && (dryErr === "invalid_credentials" || dryErr === "invalid_account_seq")) {
+      problems.push(`toss/credentials(dry_run) omitted account_seq 가 400 ${dryErr} 로 거부됨`);
+    } else if (![200, 401, 403, 502, 503, 504].includes(dryRes.status)) {
+      problems.push(`toss/credentials(dry_run) 예상 외 HTTP ${dryRes.status}`);
+    }
+    if (!dryJson || typeof dryJson !== "object" || Array.isArray(dryJson)) {
+      problems.push("toss/credentials(dry_run) JSON 객체 아님");
+    } else {
+      if (dryJson.connected === true) {
+        problems.push("toss/credentials(dry_run) 가짜 키로 connected=true 반환");
+      }
+      if ((dryErr === "toss_auth_failed" || dryErr === "toss_ip_not_allowed") && dryJson.ok !== false) {
+        problems.push(`toss/credentials(dry_run) ${dryErr} 인데 ok=${JSON.stringify(dryJson.ok)} (기대 false)`);
+      }
+      assertNoSecrets(dryJson, dryRes.text, "toss/credentials(dry_run)", problems, ["probe-sec-dry"]);
+    }
   }
+
+  const envAfter = snapshotEnvFiles();
   for (let i = 0; i < envBefore.length; i += 1) {
     const b = envBefore[i];
     const a = envAfter[i];
     if (b.exists !== a.exists || (b.exists && Buffer.compare(b.buf, a.buf) !== 0)) {
-      problems.push(`toss/credentials 실패 후 ${b.rel} 변조됨`);
+      problems.push(`Step 18 수행 중 ${b.rel} 파일이 변조됨`);
     }
   }
 
   const ms = Math.round(performance.now() - started);
   if (problems.length > 0) return record(18, name, "FAIL", ms, `${problems.join(", ")}; ${tail}`);
-  record(18, name, "PASS", ms, `manual_only, 세션(${readiness.market_phase}), 미확인 403, 만료 400, 호가 422, ${tail}, 계좌요약 200, 빈자격증명 400(.env 미변조)`);
+  record(18, name, "PASS", ms, `manual_only, 세션(${readiness.market_phase}), 미확인 403, 만료 400, 호가 422, ${tail}, 계좌요약 200, 자격증명 0/-1/생략 dry_run(.env 미변조)`);
 }
 
 // ---------------------------------------------------------------- 메인
@@ -1520,7 +1683,7 @@ async function main() {
   const LIVE_ALL_ERROR = process.argv.includes("--live-all-error");
   const line = "─".repeat(88);
   console.log(line);
-  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "18단계 (Wave 8·9·10 확장)"}`);
+  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "18단계 (Wave 8·9·10·11 확장)"}`);
   console.log(line);
   console.log(`  대상 REST : ${BASE_URL}`);
   console.log(`  대상 WS   : ${WS_URL}`);
@@ -1560,7 +1723,7 @@ async function main() {
     console.log(`  ${String(r.no).padEnd(4)} ${r.name.padEnd(34)} ${r.status.padEnd(6)} ${String(r.ms + "ms").padStart(8)}  ${r.detail}`);
   }
   console.log(line);
-  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " — 18단계 (Wave 8·9·10 확장)"}`);
+  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " — 18단계 (Wave 8·9·10·11 확장)"}`);
   console.log(line);
 
   if (fail > 0) {
