@@ -148,7 +148,7 @@ describe("지뢰·핀 배지 및 비겹침 한국어 레이아웃", () => {
     expect(cellEl("C09-03")).toHaveTextContent("0.0x");
   });
 
-  it(".cell-head가 제목과 배지를 분리하고, 순한국어 출처·속보 표기와 importance/burst 속성을 렌더링한다", () => {
+  it(".cell-head가 제목과 배지를 분리하고, 축약 순한국어(N곳·+M / 호가N) 표기와 importance/burst 속성을 렌더링한다", () => {
     renderWindow(
       [
         {
@@ -163,6 +163,10 @@ describe("지뢰·핀 배지 및 비겹침 한국어 레이아웃", () => {
           id: "C09-03",
           view: mkView({ u: 1, k: 1, v5m: 0, polarity: 0.1, attention_score: 0.25, w_pin: 1 }),
         },
+        {
+          id: "C09-04",
+          view: mkView({ u: 2, k: 1, v5m: 1, polarity: 0.5, attention_score: 0.92, w_pin: 1 }),
+        },
       ],
       { burstCells: new Set(["C09-01"]) },
     );
@@ -173,29 +177,33 @@ describe("지뢰·핀 배지 및 비겹침 한국어 레이아웃", () => {
     expect(head1?.querySelector(".cell-badges .cell-badge.pin")).toHaveTextContent("2.0x");
     expect(cellEl("C09-01")?.classList.contains("cell-burst")).toBe(true);
     expect(cellEl("C09-01")?.getAttribute("data-importance")).toBe("critical");
-    expect(cellEl("C09-01")?.querySelector(".cell-sub .cell-ukv")).toHaveTextContent("출처 6 · 속보+2");
+    expect(cellEl("C09-01")?.querySelector(".cell-sub .cell-ukv")).toHaveTextContent("6곳·+2");
     expect(cellEl("C09-01")?.querySelector(".cell-sub .attn-pill")).toHaveTextContent("80%");
     expect(cellEl("C09-01")?.textContent).not.toContain("U6·K2·V2");
     expect(cellEl("C09-01")?.getAttribute("title")).toContain("U=6 K=2 V5m=2");
     expect(cellEl("C09-01")?.getAttribute("title")).toContain("attention 0.80");
 
-    // 배지가 없는 일반 셀은 .cell-badges를 생략한다
+    // 배지가 없는 일반 셀은 .cell-badges를 생략하고 N곳 만 간결하게 표시한다
     expect(cellEl("C09-02")?.querySelector(".cell-head .cell-badges")).toBeNull();
     expect(cellEl("C09-02")?.getAttribute("data-importance")).toBe("high");
-    expect(cellEl("C09-02")?.querySelector(".cell-ukv")).toHaveTextContent("출처 4");
-    expect(cellEl("C09-02")?.querySelector(".cell-ukv")?.textContent).not.toContain("속보+");
+    expect(cellEl("C09-02")?.querySelector(".cell-ukv")).toHaveTextContent("4곳");
+    expect(cellEl("C09-02")?.querySelector(".cell-ukv")?.textContent).not.toContain("·+");
+    expect(cellEl("C09-02")?.querySelector(".cell-ukv")?.textContent).not.toContain("출처");
+
+    expect(cellEl("C09-04")?.querySelector(".cell-ukv")).toHaveTextContent("2곳·+1");
+    expect(cellEl("C09-04")?.querySelector(".cell-sub .attn-pill")).toHaveTextContent("92%");
 
     expect(cellEl("C09-03")?.getAttribute("data-importance")).toBe("active");
     expect(cellEl("C09-10")?.getAttribute("data-importance")).toBe("standby");
     expect(cellEl("C09-10")?.querySelector(".cell-standby")).toHaveTextContent("감시 대기");
   });
 
-  it("C10 셀은 호가·수급 라벨과 수급 대기를 표시한다", () => {
+  it("C10 셀은 간결한 호가N 라벨과 수급 대기를 표시한다", () => {
     renderWindow(
       [{ id: "C10-01", view: mkView({ u: 3, k: 1, v5m: 1, polarity: 0.4, attention_score: 0.5 }) }],
       { windowId: "C10", titleKo: "토스 수급·호가" },
     );
-    expect(cellEl("C10-01")?.querySelector(".cell-ukv")).toHaveTextContent("호가·수급 3곳");
+    expect(cellEl("C10-01")?.querySelector(".cell-ukv")).toHaveTextContent("호가3");
     expect(cellEl("C10-02")?.querySelector(".cell-standby")).toHaveTextContent("수급 대기");
   });
 });
@@ -267,6 +275,59 @@ describe("창 헤더 텔레메트리 배지 ([data-testid=window-health-*])", ()
     expect(screen.getByTestId("window-health-C09")).toHaveTextContent("대기");
     expect(screen.getByTestId("window-health-C09")).toHaveClass("tone-neutral");
     expect(screen.getByTestId("window-health-C09")).toHaveAttribute("data-status", "pending");
+  });
+
+  it("모든 커넥터가 API 키 대기인 창(C06 등 total>0 && waiting_key>=total)은 '키대기' neutral을 표시한다", () => {
+    const { rerender } = render(
+      <RadialWindow
+        windowId="C06"
+        titleKo="2차전지·신소재·화학"
+        gridArea="C06"
+        cells={[]}
+        cellState={new Map()}
+        riskCells={new Set()}
+        traceLitCells={new Set()}
+        traceMode={false}
+        onCellClick={() => undefined}
+        onCellHover={() => undefined}
+        windowHealth={mkHealth({
+          total: 1,
+          ok: 0,
+          verified_live_ok: 0,
+          error_count: 0,
+          waiting_key: 1,
+          status: "pending",
+        })}
+      />,
+    );
+    const badge = screen.getByTestId("window-health-C06");
+    expect(badge).toHaveTextContent("키대기");
+    expect(badge).toHaveClass("tone-neutral");
+    expect(badge).toHaveAttribute("data-status", "pending");
+
+    rerender(
+      <RadialWindow
+        windowId="C06"
+        titleKo="2차전지·신소재·화학"
+        gridArea="C06"
+        cells={[]}
+        cellState={new Map()}
+        riskCells={new Set()}
+        traceLitCells={new Set()}
+        traceMode={false}
+        onCellClick={() => undefined}
+        onCellHover={() => undefined}
+        windowHealth={mkHealth({
+          total: 4,
+          ok: 1,
+          verified_live_ok: 0,
+          error_count: 0,
+          waiting_key: 1,
+          status: "pending",
+        })}
+      />,
+    );
+    expect(screen.getByTestId("window-health-C06")).toHaveTextContent("대기");
   });
 
   it("C10 시세 모드별 배지: error → ✖N, LIVE_TOSS → LIVE(blue), PUBLIC_* → 시세, SHADOW → 모의, 기본 → 호가", () => {

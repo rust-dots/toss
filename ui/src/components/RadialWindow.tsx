@@ -119,6 +119,15 @@ function resolveHeaderTelemetry(
     };
   }
 
+  if (windowHealth.total > 0 && windowHealth.waiting_key >= windowHealth.total) {
+    return {
+      shortText: "키대기",
+      tone: "neutral",
+      dataStatus: "pending",
+      tooltip: `${windowId} API 키 설정 대기 (${baseStats})`,
+    };
+  }
+
   return {
     shortText: "대기",
     tone: "neutral",
@@ -299,7 +308,7 @@ function HeatmapCell(props: {
         ) : (
           <>
             <span className="cell-ukv">
-              {entry.windowId === "C10" ? `호가·수급 ${u}곳` : `출처 ${u}${v5m > 0 ? ` · 속보+${v5m}` : ""}`}
+              {entry.windowId === "C10" ? `호가${u}` : `${u}곳${v5m > 0 ? `·+${v5m}` : ""}`}
             </span>
             <span className="attn-pill">{meterPct}%</span>
           </>
