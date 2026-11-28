@@ -22,6 +22,7 @@ export interface JarvisCommandBarProps {
 export interface JarvisDecisionModel {
   operation: string;
   buy?: { ticker: string; name: string; entry: number; target: number };
+  buyReason?: string;
   blocked?: string;
   avoid?: string;
   sell?: string;
@@ -82,9 +83,11 @@ export function JarvisCommandBar({
             )}
           </div>
           {decisionModel ? (
-            <div className={buy ? "jarvis-answer signal-good" : "jarvis-answer signal-risk"} title={briefing.buy_directive_ko}>
+            <div className={buy ? "jarvis-answer signal-good" : "jarvis-answer signal-risk"}
+              title={decisionModel.buyReason ?? briefing.buy_directive_ko}>
               <strong>{buy ? buy.name : "지금 신규 매수 중지 · 관망"}</strong>
               {buy && <span>안전매수가 ≤ {won(buy.entry)} · 목표가 {won(buy.target)}</span>}
+              {!buy && decisionModel.buyReason && <span className="jarvis-reason">{decisionModel.buyReason}</span>}
             </div>
           ) : <p className="jarvis-line" title={briefing.buy_directive_ko}>{briefing.buy_directive_ko}</p>}
         </article>

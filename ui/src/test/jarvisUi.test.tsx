@@ -79,8 +79,10 @@ describe("JARVIS 지휘 HUD", () => {
     expect(screen.getByText("안전매수가 ≤ 70,000원 · 목표가 78,500원")).toBeInTheDocument();
     expect(screen.getByText("절대 매수 금지 지뢰종목 · 추격금지 급등종목 · 보유 매도 보유종목")).toHaveClass("signal-risk");
     expect(screen.getByText("안전매수가 이하 지정가 · -3% 칼손절 · 손익비 1.8배↑")).toBeInTheDocument();
-    rerender(<JarvisCommandBar {...props} decisionModel={defense} />);
+    const buyReason = "DART 공시 신선도 확인 대기 · 신규 진입 차단";
+    rerender(<JarvisCommandBar {...props} decisionModel={{ ...defense, buyReason }} />);
     expect(screen.getByText("지금 신규 매수 중지 · 관망")).toBeInTheDocument();
+    expect(screen.getByText(buyReason)).toHaveClass("jarvis-reason");
     expect(screen.queryByText("안전매수가 ≤ 70,000원 · 목표가 78,500원")).not.toBeInTheDocument();
   });
 });

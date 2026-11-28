@@ -78,7 +78,6 @@ function dataIntegrity(offline: boolean, summary: ConnectorsSummary | undefined)
   if (offline) return { tone: "error", text: "✖ 수신 끊김 · 확인" };
   if (!summary?.by_window) return { tone: "neutral", text: "○ 수신 상태 확인 중" };
   const errorCount = summary.error_count ?? summary.degraded;
-  if (errorCount > 0) return { tone: "error", text: `✖ 수신 에러 ${errorCount}건 · 확인` };
   let runnable = 0;
   let verified = 0;
   for (const { windowId } of WEB_WINDOWS) {
@@ -86,6 +85,13 @@ function dataIntegrity(offline: boolean, summary: ConnectorsSummary | undefined)
     if (!row) continue;
     runnable += row.total - row.waiting_key;
     verified += row.verified_live_ok;
+  }
+  if (errorCount > 0) {
+    return {
+      tone: "error",
+      text: `✖ 수신 에러 ${errorCount}건 · 확인`,
+      title: runnable > 0 ? `정상 ${verified}/${runnable}` : undefined,
+    };
   }
   if (runnable > 0 && verified === runnable && errorCount === 0) {
     return { tone: "verified", text: `● 수신 무결점 · 에러 0건 (실증 ${verified}/${runnable} 정상)` };
@@ -855,9 +861,13 @@ export default function App(): JSX.Element {
       plan.target_price_krw > plan.safe_entry_price_krw &&
       plan.max_loss_pct > 0 && plan.max_loss_pct <= 3 && plan.risk_reward_ratio >= 1.8;
   };
-  const canRecommend = !offline && phase === "ACTIVE" && dartStatus === "최신" && briefing.regime !== "RISK_OFF" &&
-    sectorDesk?.dart_fresh === true && sectorDesk.entry_allowed;
-  const eligible = canRecommend
+  const entryPause = offline ? "데이터 수신 끊김 · 재연결 대기"
+    : phase !== "ACTIVE" ? `${PHASE_LABEL_KO[phase]} · 신규 진입 대기`
+    : dartStatus !== "최신" || sectorDesk?.dart_fresh === false ? "DART 공시 신선도 확인 대기 · 신규 진입 차단"
+    : briefing.regime === "RISK_OFF" ? "위험회피 국면 · 신규 진입 차단"
+    : !sectorDesk ? "섹터 데이터 수신 대기"
+    : sectorDesk.entry_allowed ? undefined : sectorDesk.entry_block_reason_ko || "신규 진입 차단";
+  const eligible = entryPause === undefined
     ? candidates.filter((candidate) => !briefing.urgent_sell_tickers.includes(candidate.ticker) && actionable(candidate))
     : [];
   const buy = eligible.find(({ ticker }) => ticker === briefing.top_buy_ticker) ?? eligible[0];
@@ -868,6 +878,7 @@ export default function App(): JSX.Element {
       ticker: buy.ticker, name: buy.name_ko,
       entry: buy.downside_shield.safe_entry_price_krw, target: buy.downside_shield.target_price_krw,
     } : undefined,
+    buyReason: buy ? undefined : entryPause ?? "적격 매수 후보 없음 · 관망",
     blocked: candidates.find(({ highlight_tier }) => highlight_tier === "MINE_BLOCKED")?.name_ko,
     avoid: candidates.find(({ highlight_tier }) => highlight_tier === "WAIT_PULLBACK")?.name_ko,
     sell: sectorDesk?.sell_desk_alerts[0]?.name_ko ??
@@ -887,7 +898,8 @@ export default function App(): JSX.Element {
           DART {dartStatus}{dartFreshSec !== null ? ` · ${dartFreshSec}초` : ""}
         </span>
         <button type="button" className={`tb-badge integrity-badge ${integrity.tone}`}
-          data-testid="data-integrity-badge" onClick={() => setTab("health")}>{integrity.text}</button>
+          data-testid="data-integrity-badge" data-tone={integrity.tone}
+          title={integrity.title} onClick={() => setTab("health")}>{integrity.text}</button>
         <span className={`tb-badge${offline ? " offline" : marketMode === "LIVE_TOSS" ? " live" : ""}`} data-testid="market-mode">
           {modeLabel}
         </span>

@@ -269,8 +269,10 @@ describe("조종석 인터랙션", () => {
       await act(async () => {});
       const badge = screen.getByTestId("data-integrity-badge");
       expect(badge).toHaveTextContent("○ 수신 상태 확인 중");
+      expect(badge).toHaveAttribute("data-tone", "neutral");
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       expect(badge).toHaveTextContent("● 수신 무결점 · 에러 0건 (실증 2/2 정상)");
+      expect(badge).toHaveAttribute("data-tone", "verified");
       expect(getPicks).not.toHaveBeenCalled();
       fireEvent.click(badge);
       expect(screen.getByTestId("hub-tab-health")).toHaveAttribute("aria-selected", "true");
@@ -282,6 +284,8 @@ describe("조종석 인터랙션", () => {
         slow.resolve(healthy);
       });
       expect(badge).toHaveTextContent("✖ 수신 에러 1건 · 확인");
+      expect(badge).toHaveAttribute("data-tone", "error");
+      expect(badge).toHaveAttribute("title", "정상 2/2");
       expect(screen.getByTestId("tab-health")).toHaveTextContent("c10_toss");
       act(() => notifyOffline());
       expect(badge).toHaveTextContent("✖ 수신 끊김 · 확인");
