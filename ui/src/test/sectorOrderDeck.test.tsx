@@ -46,7 +46,7 @@ describe("중앙 유망 섹터", () => {
     render(<Fixture actions={actions} />);
     const desk = screen.getByTestId("sector-order-deck");
     expect(within(desk).getAllByRole("article")[0]).toHaveAttribute("data-testid", "sector-candidate-005930");
-    expect(desk).toHaveTextContent("거래량+저평가 PRIME");
+    expect(within(desk).getByText("매수 적격 PRIME")).toHaveAttribute("title", expect.stringContaining("거래량+저평가 PRIME"));
     expect(desk).toHaveTextContent("거래량 2.4배");
     await within(desk).findByText("LIVE TOSS READY");
     fireEvent.click(screen.getByRole("button", { name: "C04 전력망" }));
@@ -68,6 +68,9 @@ describe("중앙 유망 섹터", () => {
     expect(actions.getBuyingPower).not.toHaveBeenCalled();
     expect(pane.getByLabelText("호가")).toHaveValue("71500");
     expect(pane.getByLabelText("주식 수")).toHaveValue("100");
+    expect(pane.getByRole("button", { name: "손실10만 권장" })).toHaveTextContent("100주");
+    expect(pane.getByText("예상 주문금액 7,150,000원")).toBeInTheDocument();
+    expect(pane.getByText(/최대 예상 손실 -100,000원/)).toBeInTheDocument();
     fireEvent.click(pane.getByRole("button", { name: "계좌 조회" }));
     await pane.findByText(/매수 가능 500,000,000원/);
     expect(actions.getSellableQuantity).toHaveBeenCalledWith("005930");
@@ -107,7 +110,9 @@ describe("중앙 유망 섹터", () => {
     const actions = mockActions();
     const { rerender } = render(<Fixture actions={actions} />);
     await screen.findByText("LIVE TOSS READY");
-    fireEvent.change(screen.getByLabelText("호가"), { target: { value: "75000" } });
+    // One tick over the cap still satisfies the loss and R:R limits.
+    fireEvent.change(screen.getByLabelText("호가"), { target: { value: "71600" } });
+    expect(screen.getByRole("status")).toHaveTextContent("호가가 안전매수가를 초과했습니다 · 매수 차단");
     fireEvent.click(screen.getByRole("checkbox", { name: "하방 경고 확인" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /직접 확인했습니다/ }));
     expect(screen.getByRole("button", { name: "토스 매수 주문 확정" })).toBeDisabled();

@@ -317,6 +317,11 @@ export class ApiClient {
     return normalizeConnectorHealth(raw);
   }
 
+  async getConnectorSummary(): Promise<ConnectorsSummary> {
+    const raw = await this.both<unknown>("get_connector_summary", "/api/health/summary");
+    return normalizeConnectorSummary(raw);
+  }
+
   async getForwardScorecard(): Promise<ScorecardResponse> {
     const raw = await this.both<unknown>("get_forward_scorecard", "/api/scorecard");
     return normalizeScorecard(raw);
@@ -916,6 +921,63 @@ function normalizePicks(raw: unknown, date: string): PicksResponse {
 }
 
 /** GET /api/snapshot | get_initial_snapshot 응답 → SnapshotResponse. */
+function normalizeSuccessAge(raw: Record<string, unknown>) {
+  return {
+    newest_success_at: raw.newest_success_at === null ? null : str(raw.newest_success_at) ?? undefined,
+    newest_success_age_sec: raw.newest_success_age_sec === null ? null : num(raw.newest_success_age_sec) ?? undefined,
+    max_success_age_sec: raw.max_success_age_sec === null ? null : num(raw.max_success_age_sec) ?? undefined,
+  };
+}
+
+export function normalizeConnectorSummary(value: unknown): ConnectorsSummary {
+  const raw = isRecord(value) ? value : {};
+  const degraded = num(raw.degraded) ?? 0;
+  const byWindow: NonNullable<ConnectorsSummary["by_window"]> = {};
+  if (isRecord(raw.by_window)) {
+    for (const [id, row] of Object.entries(raw.by_window)) {
+      if (!/^C(?:0[1-9]|10)$/.test(id) || !isRecord(row)) continue;
+      const total = num(row.total);
+      const waitingKey = num(row.waiting_key) ?? 0;
+      const verified = num(row.verified_live_ok);
+      if (total === null || verified === null || waitingKey < 0 || waitingKey > total || verified < 0) continue;
+      const runnable = total - waitingKey;
+      if (verified > runnable) continue;
+      const errors = num(row.error_count) ?? num(row.degraded) ?? 0;
+      byWindow[id] = {
+        total,
+        ok: num(row.ok) ?? verified,
+        verified_live_ok: verified,
+        error_count: errors,
+        waiting_key: waitingKey,
+        status: errors > 0 ? "error" : id === "C10" ? "quote"
+          : runnable > 0 && verified === runnable ? "verified" : "pending",
+      };
+    }
+  }
+  return {
+    total: num(raw.total) ?? 0,
+    ok: num(raw.ok) ?? 0,
+    degraded,
+    waiting_key: num(raw.waiting_key) ?? 0,
+    verified_live_ok: num(raw.verified_live_ok) ?? undefined,
+    error_count: num(raw.error_count) ?? degraded,
+    open_circuit_count: num(raw.open_circuit_count) ?? undefined,
+    error_sites: Array.isArray(raw.error_sites) ? raw.error_sites.filter(isRecord).flatMap((row) => {
+      const siteId = str(row.site_id);
+      return siteId ? [{
+        site_id: siteId,
+        category: str(row.category) ?? "",
+        circuit_state: str(row.circuit_state) ?? "",
+        consecutive_failures: num(row.consecutive_failures) ?? 0,
+        last_failure_at: str(row.last_failure_at),
+      }] : [];
+    }) : undefined,
+    error_sites_omitted: num(raw.error_sites_omitted) ?? undefined,
+    ...normalizeSuccessAge(raw),
+    by_window: isRecord(raw.by_window) ? byWindow : undefined,
+  };
+}
+
 export function normalizeSnapshot(raw: unknown): SnapshotResponse {
   if (!isRecord(raw)) {
     return {
@@ -940,7 +1002,6 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
       .flatMap((cell) => readFocusTickers(cell.focus_tickers)),
   );
   const holdings = normalizeHoldings(raw.holdings, focusTickers);
-  const summary = raw.connectors_summary;
   // Wave 4 optional payload: 서버가 실어 보내면 그대로 전달, 아니면 생략.
   const qualitySummary = isRecord(raw.quality_summary)
     ? {
@@ -967,12 +1028,7 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
     cells,
     picks,
     holdings,
-    connectors_summary: {
-      total: num(isRecord(summary) ? summary.total : null) ?? 0,
-      ok: num(isRecord(summary) ? summary.ok : null) ?? 0,
-      degraded: num(isRecord(summary) ? summary.degraded : null) ?? 0,
-      waiting_key: num(isRecord(summary) ? summary.waiting_key : null) ?? 0,
-    },
+    connectors_summary: normalizeConnectorSummary(raw.connectors_summary),
     ...(liveItems != null ? { live_items_ingested: liveItems } : {}),
     ...(qualitySummary ? { quality_summary: qualitySummary } : {}),
     ...(playbooks ? { playbooks } : {}),
@@ -1449,6 +1505,7 @@ export function normalizeTick(raw: unknown): TickMessage | null {
     watchlist_alert: normalizeWatchlistAlert(raw.watchlist_alert),
     picks_ref: str(ref?.date) ?? str(raw.picks_ref) ?? "",
     picks_count: num(ref?.count) ?? undefined,
+    connectors_summary: isRecord(raw.connectors_summary) ? normalizeConnectorSummary(raw.connectors_summary) : undefined,
     jarvis_briefing: normalizeJarvisBriefing(raw.jarvis_briefing),
     breaking_flashes: normalizeBreakingFlashes(raw.breaking_flashes),
   };

@@ -18,6 +18,7 @@ import type {
   BreakingFlashVerdict,
   CellView,
   ConnectorHealthResponse,
+  ConnectorsSummary,
   EvidenceHeadline,
   FlashStockSelection,
   HoldingInput,
@@ -33,6 +34,7 @@ import type {
   TickMessage,
   TraceResponse,
   WatchlistHoldingView,
+  WindowHealthSummary,
 } from "./api/types";
 import {
   CELL_BY_ID,
@@ -45,14 +47,16 @@ import {
 } from "./data/cells";
 import { BreakingTab, CockpitTab, flashTraceKey, HealthTab, ScorecardTab, SituationTab } from "./components/HubTabs";
 import { FlowCanvas, type FlowArc } from "./components/FlowCanvas";
-import { JarvisCommandBar } from "./components/JarvisCommandBar";
+import { JarvisCommandBar, type JarvisDecisionModel } from "./components/JarvisCommandBar";
 import { RadialWindow } from "./components/RadialWindow";
 import type { HubTabId, MarketPhase, ShadowScenario } from "./data/cells";
 
 const client = new ApiClient();
 
 /** 평시(!traceMode) 대기 흐름선 최대 표시 수 — 중앙 픽 텍스트 가독성 보호. */
-const MAX_IDLE_ARCS = 4;
+const MAX_IDLE_ARCS = 16;
+const BURST_MS = 1200;
+const CONNECTOR_POLL_MS = 2000;
 const BREAKING_POLL_MS = 15_000;
 const SITUATION_POLL_MS = 60_000;
 const RECOVERY_MIN_MS = 3000;
@@ -62,11 +66,38 @@ type JarvisPayload = Pick<SnapshotResponse, "jarvis_briefing" | "breaking_flashe
 type JarvisRevision = { briefing: number; flashes: number };
 
 const MARKET_MODE_LABEL: Record<MarketDataMode, string> = {
-  LIVE_TOSS: "LIVE",
-  PUBLIC_DELAYED: "PUBLIC 시세",
-  PUBLIC_KRX: "PUBLIC 시세",
-  SHADOW: "SHADOW",
+  LIVE_TOSS: "C10 호가 · LIVE",
+  PUBLIC_DELAYED: "C10 호가 · PUBLIC 시세",
+  PUBLIC_KRX: "C10 호가 · PUBLIC 시세",
+  SHADOW: "C10 호가 · SHADOW",
 };
+
+const WEB_WINDOWS = WINDOWS.filter(({ windowId }) => windowId !== "C10");
+
+function dataIntegrity(offline: boolean, summary: ConnectorsSummary | undefined) {
+  if (offline) return { tone: "error", text: "✖ 수신 끊김 · 확인" };
+  if (!summary?.by_window) return { tone: "neutral", text: "○ 수신 상태 확인 중" };
+  const errorCount = summary.error_count ?? summary.degraded;
+  if (errorCount > 0) return { tone: "error", text: `✖ 수신 에러 ${errorCount}건 · 확인` };
+  let runnable = 0;
+  let verified = 0;
+  for (const { windowId } of WEB_WINDOWS) {
+    const row = summary.by_window[windowId];
+    if (!row) continue;
+    runnable += row.total - row.waiting_key;
+    verified += row.verified_live_ok;
+  }
+  if (runnable > 0 && verified === runnable && errorCount === 0) {
+    return { tone: "verified", text: `● 수신 무결점 · 에러 0건 (실증 ${verified}/${runnable} 정상)` };
+  }
+  return { tone: "neutral", text: `○ 초기 수신 대기 · 에러 0건 (실증 ${verified}/${runnable})` };
+}
+
+interface WindowTelemetry {
+  windowHealth?: WindowHealthSummary;
+  quoteMode?: MarketDataMode;
+  burstCells: ReadonlySet<string>;
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -85,6 +116,7 @@ export default function App(): JSX.Element {
   const [holdings, setHoldings] = useState<WatchlistHoldingView[]>([]);
   const [scorecard, setScorecard] = useState<ScorecardResponse | null>(null);
   const [health, setHealth] = useState<ConnectorHealthResponse | null>(null);
+  const [connectorSummary, setConnectorSummary] = useState<ConnectorsSummary>();
   const [trace, setTrace] = useState<TraceResponse | null>(null);
   const [traceTicker, setTraceTicker] = useState<string | null>(null);
   const [traceError, setTraceError] = useState<string | null>(null);
@@ -145,6 +177,20 @@ export default function App(): JSX.Element {
   const pendingPlaybookFocus = useRef(0);
   const briefingOnStream = useRef(false);
   const jarvisRevision = useRef<JarvisRevision>({ briefing: 0, flashes: 0 });
+  const connectorRevision = useRef(0);
+  const burstAtRef = useRef(new Map<string, number>());
+
+  const recordBursts = useCallback((dirtyCells: TickMessage["dirty_cells"]): void => {
+    const now = Date.now();
+    const arrivals = burstAtRef.current;
+    for (const [id, arrival] of arrivals) {
+      if (now - arrival >= BURST_MS) arrivals.delete(id);
+    }
+    for (const dirty of dirtyCells) {
+      const id = typeof dirty === "string" ? dirty : dirty.cell_id;
+      if (typeof id === "string" && CELL_BY_ID.has(id)) arrivals.set(id, now);
+    }
+  }, []);
 
   const applyJarvisPayload = useCallback((payload: JarvisPayload, since = jarvisRevision.current): void => {
     const current = jarvisRevision.current;
@@ -158,7 +204,7 @@ export default function App(): JSX.Element {
     }
   }, []);
 
-  const applySnapshot = useCallback((snap: SnapshotResponse, since?: JarvisRevision): void => {
+  const applySnapshot = useCallback((snap: SnapshotResponse, since?: JarvisRevision, sinceConnectors = connectorRevision.current): void => {
     setCells(new Map(snap.cells.map((cell) => [cell.cell_id, cell])));
     setPicks(snap.picks);
     setHoldings(snap.holdings.filter((holding) => holding.active));
@@ -169,6 +215,10 @@ export default function App(): JSX.Element {
     setDartFreshSec(snap.dart_fresh_sec);
     setLiveItemsIngested(snap.live_items_ingested ?? null);
     setAvgQuality(snap.quality_summary?.avg_score ?? null);
+    if (sinceConnectors === connectorRevision.current) {
+      ++connectorRevision.current;
+      setConnectorSummary(snap.connectors_summary);
+    }
     if (snap.playbooks) setPlaybooks(snap.playbooks);
     if (snap.sector_desk) setSectorDesk((previous) => previous ?? snap.sector_desk);
     applyJarvisPayload(snap, since);
@@ -221,10 +271,11 @@ export default function App(): JSX.Element {
   useEffect(() => {
     let disposed = false;
     const since = jarvisRevision.current;
+    const sinceConnectors = connectorRevision.current;
     client.getInitialSnapshot().then((snap) => {
       if (!snap.ok) throw new Error("snapshot_failed");
       if (disposed || snapshotRecovered.current) return;
-      applySnapshot(snap, since);
+      applySnapshot(snap, since, sinceConnectors);
       connectedRef.current = true;
       demoRef.current = false;
       setOffline(false);
@@ -279,6 +330,12 @@ export default function App(): JSX.Element {
       applyJarvisPayload(tick);
       if (tick.jarvis_briefing) briefingOnStream.current = true;
       if (tick.breaking_flashes !== undefined) setFlashesOnStream(true);
+      if (tick.connectors_summary || wasDemo) {
+        ++connectorRevision.current;
+        setConnectorSummary(tick.connectors_summary);
+      }
+      if (wasDemo) burstAtRef.current.clear();
+      recordBursts(tick.dirty_cells);
       setTickSeq(tick.tick_seq);
       setCells((prev) => client.mergeDirtyCells(wasDemo ? new Map() : prev, tick));
       setServerPhase(normalizeMarketPhase(tick.kst_phase));
@@ -300,9 +357,38 @@ export default function App(): JSX.Element {
       connectedRef.current = false;
       briefingOnStream.current = false;
       setFlashesOnStream(false);
+      ++connectorRevision.current;
+      setConnectorSummary(undefined);
       setOffline(true);
     },
-  ), [applyJarvisPayload, refreshPicks, refreshPlaybooks]);
+  ), [applyJarvisPayload, recordBursts, refreshPicks, refreshPlaybooks]);
+
+  useEffect(() => {
+    if (demo || offline) return;
+    let disposed = false;
+    let inFlight = false;
+    async function poll(): Promise<void> {
+      if (inFlight) return;
+      inFlight = true;
+      const since = connectorRevision.current;
+      try {
+        const summary = await client.getConnectorSummary?.();
+        if (summary && !disposed && since === connectorRevision.current) {
+          ++connectorRevision.current;
+          setConnectorSummary(summary);
+        }
+      } catch {
+        // Older servers can omit the summary route.
+      } finally {
+        inFlight = false;
+      }
+    }
+    const timer = setInterval(() => void poll(), CONNECTOR_POLL_MS);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [demo, offline]);
 
   useEffect(() => {
     if (!offline || connectedRef.current) return;
@@ -421,11 +507,12 @@ export default function App(): JSX.Element {
       const now = Date.now();
       const phase = phaseFromKstClock(kstClock(now), kstDayOfWeek(now));
       const tick = demoTick(seq, scenario as ShadowScenario, phase);
+      recordBursts(tick.dirty_cells);
       setTickSeq(seq);
       setCells((prev) => client.mergeDirtyCells(prev, tick));
     }, 2000);
     return () => clearInterval(iv);
-  }, [demo, scenario, tickSeq]);
+  }, [demo, recordBursts, scenario, tickSeq]);
 
   useEffect(() => {
     if (tab !== "scorecard" && tab !== "health" && tab !== "situation") return;
@@ -588,18 +675,34 @@ export default function App(): JSX.Element {
     ...(trace?.risk_cells ?? []),
   ]), [holdings, pickFocusRisk, trace]);
 
-  const arcs = useMemo<FlowArc[]>(() => {
-    if (traceTicker) return [];
-    return [...cells.values()].filter((cell) => cell.active)
-      .sort((a, b) => b.attention_score - a.attention_score || b.u - a.u || a.cell_id.localeCompare(b.cell_id))
-      .slice(0, MAX_IDLE_ARCS)
-      .map((cell) => ({
-        fromCellId: cell.cell_id,
-        weight: cell.u,
-        speedMs: Math.max(400, 1800 - cell.v5m * 220),
-        polarity: cell.polarity,
-      }));
-  }, [cells, traceTicker]);
+  const burstCells = useMemo(() => new Set(
+    [...burstAtRef.current].filter(([, at]) => clockTime - at < BURST_MS).map(([id]) => id),
+  ), [cells, clockTime]);
+
+  const arcs = useMemo(() => {
+    const sorted = [...cells.values()].filter((cell) => cell.active)
+      .sort((a, b) => Number(burstCells.has(b.cell_id)) - Number(burstCells.has(a.cell_id)) ||
+        b.attention_score - a.attention_score || b.u - a.u || a.cell_id.localeCompare(b.cell_id));
+    const byWindow = WINDOWS.map(({ windowId }) => sorted.filter(({ cell_id }) => cell_id.startsWith(`${windowId}-`)));
+    const result: (FlowArc & { burst?: number; burstAtMs?: number })[] = [];
+    for (let round = 0; round < 10 && result.length < MAX_IDLE_ARCS; round++) {
+      for (const windowCells of byWindow) {
+        const cell = windowCells[round];
+        if (!cell) continue;
+        const burst = burstCells.has(cell.cell_id);
+        result.push({
+          fromCellId: cell.cell_id,
+          weight: cell.u,
+          speedMs: Math.max(400, 1800 - cell.v5m * 220),
+          polarity: cell.polarity,
+          burst: burst ? 1 : undefined,
+          burstAtMs: burst ? burstAtRef.current.get(cell.cell_id) : undefined,
+        });
+        if (result.length === MAX_IDLE_ARCS) break;
+      }
+    }
+    return result;
+  }, [cells, burstCells]);
 
   async function runShadowCycle(): Promise<void> {
     setShadowRunning(true);
@@ -730,6 +833,7 @@ export default function App(): JSX.Element {
       : dartFresh === true || dartFreshSec !== null ? "최신" : "신선도 미확인";
   const modeLabel = offline ? (demo ? "OFFLINE DEMO (읽기 전용)" : "연결 끊김")
     : marketMode ? MARKET_MODE_LABEL[marketMode] : "시세 모드 미확인";
+  const integrity = dataIntegrity(offline, connectorSummary);
   const briefing = jarvisBriefing ?? deriveJarvisBriefing({
     generatedAt: new Date(clockTime).toISOString(),
     phase,
@@ -742,18 +846,49 @@ export default function App(): JSX.Element {
     playbooks,
     flashCount: breakingFlashes?.length ?? 0,
   });
+  const candidates = [...(sectorDesk?.prime_value_volume_picks ?? []), ...(sectorDesk?.active_sector_stocks ?? [])];
+  const actionable = (candidate: (typeof candidates)[number]): boolean => {
+    const plan = candidate.downside_shield;
+    return (candidate.highlight_tier === "PRIME_VALUE_VOLUME" || candidate.highlight_tier === "SECTOR_LEADER") &&
+      !!plan && !plan.entry_blocked && !plan.is_chase_capped &&
+      plan.stop_loss_price_krw > 0 && plan.stop_loss_price_krw < plan.safe_entry_price_krw &&
+      plan.target_price_krw > plan.safe_entry_price_krw &&
+      plan.max_loss_pct > 0 && plan.max_loss_pct <= 3 && plan.risk_reward_ratio >= 1.8;
+  };
+  const canRecommend = !offline && phase === "ACTIVE" && dartStatus === "최신" && briefing.regime !== "RISK_OFF" &&
+    sectorDesk?.dart_fresh === true && sectorDesk.entry_allowed;
+  const eligible = canRecommend
+    ? candidates.filter((candidate) => !briefing.urgent_sell_tickers.includes(candidate.ticker) && actionable(candidate))
+    : [];
+  const buy = eligible.find(({ ticker }) => ticker === briefing.top_buy_ticker) ?? eligible[0];
+  const decisionModel: JarvisDecisionModel = {
+    operation: offline ? "수신 재연결 중" : phase === "ACTIVE" ? "실시간 감시" :
+      phase === "PRE_OPEN" ? "개장 전 준비" : phase === "LOCKED" ? "장 마감 점검" : "장 마감 · 익일 준비",
+    buy: buy?.downside_shield ? {
+      ticker: buy.ticker, name: buy.name_ko,
+      entry: buy.downside_shield.safe_entry_price_krw, target: buy.downside_shield.target_price_krw,
+    } : undefined,
+    blocked: candidates.find(({ highlight_tier }) => highlight_tier === "MINE_BLOCKED")?.name_ko,
+    avoid: candidates.find(({ highlight_tier }) => highlight_tier === "WAIT_PULLBACK")?.name_ko,
+    sell: sectorDesk?.sell_desk_alerts[0]?.name_ko ??
+      holdings.find(({ ticker }) => briefing.urgent_sell_tickers.includes(ticker))?.name_ko ??
+      briefing.urgent_sell_tickers[0],
+  };
 
   return (
     <div className="radial-root" data-testid="radial-root">
       {/* 상단 상태바 */}
       <header className="top-bar" data-testid="top-bar">
+        <h1 className="top-purpose">글로벌·공시 → 매수·방어 상황실</h1>
         <span className="tb-item" data-testid="kst-clock">{kstClock_} KST</span>
         <span className="tb-item" data-testid="phase-badge">{PHASE_LABEL_KO[phase]}</span>
         <span className="tb-item" data-testid="dart-status" title="Open DART 60초 Fail-Closed 신선도">
           <span className={`dart-dot${dartStatus === "최신" ? "" : " stale"}`} />
           DART {dartStatus}{dartFreshSec !== null ? ` · ${dartFreshSec}초` : ""}
         </span>
-        <span className={`tb-badge ${offline ? "offline" : "shadow"}`} data-testid="market-mode">
+        <button type="button" className={`tb-badge integrity-badge ${integrity.tone}`}
+          data-testid="data-integrity-badge" onClick={() => setTab("health")}>{integrity.text}</button>
+        <span className={`tb-badge${offline ? " offline" : marketMode === "LIVE_TOSS" ? " live" : ""}`} data-testid="market-mode">
           {modeLabel}
         </span>
         {liveItemsIngested != null || avgQuality != null ? (
@@ -801,30 +936,39 @@ export default function App(): JSX.Element {
       </header>
 
       {/* 단일 canvas 흐름선 오버레이 */}
-      <FlowCanvas arcs={tab === "cockpit" ? arcs : []} trace={tab === "cockpit" || tab === "breaking" ? trace : null} />
+      <FlowCanvas arcs={arcs} trace={trace} />
 
       {/* 외곽 10개 창 */}
-      {WINDOWS.map((w) => (
-        <RadialWindow
-          key={w.windowId}
-          windowId={w.windowId}
-          titleKo={w.titleKo}
-          gridArea={w.gridArea}
-          cells={CELL_CATALOG.filter((c) => c.windowId === w.windowId)}
-          cellState={cells}
-          riskCells={riskCells}
-          traceLitCells={traceLitCells}
-          traceMode={traceMode}
-          onCellClick={handleCellClick}
-          onCellHover={() => undefined}
-          onSelectSector={(sector) => onSelectSector(sector, true)}
-        />
-      ))}
+      {WINDOWS.map((w) => {
+        const telemetry: WindowTelemetry = {
+          windowHealth: offline ? undefined : connectorSummary?.by_window?.[w.windowId],
+          quoteMode: offline ? undefined : marketMode,
+          burstCells,
+        };
+        return (
+          <RadialWindow
+            key={w.windowId}
+            windowId={w.windowId}
+            titleKo={w.titleKo}
+            gridArea={w.gridArea}
+            cells={CELL_CATALOG.filter((c) => c.windowId === w.windowId)}
+            cellState={cells}
+            riskCells={riskCells}
+            traceLitCells={traceLitCells}
+            traceMode={traceMode}
+            onCellClick={handleCellClick}
+            onCellHover={() => undefined}
+            onSelectSector={(sector) => onSelectSector(sector, true)}
+            {...telemetry}
+          />
+        );
+      })}
 
       {/* 중앙 허브 */}
-      <section className="center-hub" data-testid="center-hub" data-hub-anchor>
+      <section className="center-hub" data-testid="center-hub" data-hub-anchor data-trace-active={traceMode}>
         <JarvisCommandBar
           briefing={briefing}
+          decisionModel={decisionModel}
           activeTicker={activeFlashTrace ? null : traceTicker}
           onTrace={(ticker) => {
             setTab("cockpit");
@@ -891,7 +1035,7 @@ export default function App(): JSX.Element {
           )}
           {tab === "situation" && <SituationTab situation={situation} />}
           {tab === "scorecard" && <ScorecardTab scorecard={scorecard} />}
-          {tab === "health" && <HealthTab health={health} />}
+          {tab === "health" && <HealthTab health={health} summary={offline ? undefined : connectorSummary} />}
           {tab === "breaking" && <BreakingTab flashes={breakingFlashes} activeTrace={activeFlashTrace} onTrace={traceFlash} />}
         </div>
       </section>

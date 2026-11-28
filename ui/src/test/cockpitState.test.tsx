@@ -2,12 +2,13 @@ import { StrictMode } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import { ApiClient, normalizePlaybook, normalizeScorecard, normalizeSituationSnapshot, normalizeSnapshot, normalizeTick } from "../api/client";
+import { ApiClient, normalizeConnectorSummary, normalizePlaybook, normalizeScorecard, normalizeSituationSnapshot, normalizeSnapshot, normalizeTick } from "../api/client";
 import type { EvidenceHeadline, TickMessage } from "../api/types";
+import type { FlowCanvasProps } from "../components/FlowCanvas";
 
-const flowsRendered = vi.hoisted(() => vi.fn());
+const flowsRendered = vi.hoisted(() => vi.fn<(props: FlowCanvasProps) => void>());
 vi.mock("../components/FlowCanvas", () => ({
-  FlowCanvas: (props: unknown) => {
+  FlowCanvas: (props: FlowCanvasProps) => {
     flowsRendered(props);
     return null;
   },
@@ -227,7 +228,7 @@ describe("조종석 인터랙션", () => {
       .mockResolvedValue({ ok: true, dart_last_ok_at: null, dart_fail_closed: false, connectors: [] });
     render(<App />);
     await screen.findByTestId("pick-005930");
-    expect(screen.getByTestId("market-mode")).toHaveTextContent("PUBLIC 시세");
+    expect(screen.getByTestId("market-mode")).toHaveTextContent("C10 호가 · PUBLIC 시세");
     fireEvent.click(screen.getByTestId("hub-tab-health"));
     await screen.findByTestId("tab-health");
     act(() => notifyOffline());
@@ -238,7 +239,7 @@ describe("조종석 인터랙션", () => {
       watchlist_alert: { ticker: "005930", level: "WARN", message_ko: "공시 확인" },
     })!;
     act(() => notifyTick(tick));
-    expect(screen.getByTestId("market-mode")).toHaveTextContent("LIVE");
+    expect(screen.getByTestId("market-mode")).toHaveTextContent("C10 호가 · LIVE");
     expect(screen.getByTestId("dart-status")).toHaveTextContent("FAIL-CLOSED · 78초");
     await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(2));
     act(() => notifyTick({ ...tick, tick_seq: 2, picks_revision: 6 }));
@@ -247,6 +248,72 @@ describe("조종석 인터랙션", () => {
     expect(getPlaybooks).toHaveBeenCalledTimes(3);
     fireEvent.click(screen.getByTestId("hub-tab-cockpit"));
     expect(screen.getByTestId("rotate-banner")).toHaveTextContent("WARN 경보");
+  });
+
+  it("무수신 구간에도 수신 실증을 갱신하고 늦은 조회가 새 틱의 에러를 덮지 않는다", async () => {
+    vi.useFakeTimers();
+    try {
+      const byWindow = {
+        C01: { total: 3, waiting_key: 1, verified_live_ok: 2 },
+        C10: { total: 4, waiting_key: 0, verified_live_ok: 0 },
+      };
+      const healthy = normalizeConnectorSummary({ by_window: byWindow, error_count: 0 });
+      const slow = deferred<typeof healthy>();
+      const getSummary = vi.spyOn(ApiClient.prototype, "getConnectorSummary")
+        .mockResolvedValueOnce(healthy).mockReturnValueOnce(slow.promise);
+      const getPicks = vi.spyOn(ApiClient.prototype, "getRecommendedPicks")
+        .mockResolvedValue({ ok: true, picks: [], pick_date: "20261127" });
+      vi.spyOn(ApiClient.prototype, "getConnectorHealth")
+        .mockResolvedValue({ ok: true, connectors: [], dart_last_ok_at: null, dart_fail_closed: false });
+      render(<App />);
+      await act(async () => {});
+      const badge = screen.getByTestId("data-integrity-badge");
+      expect(badge).toHaveTextContent("○ 수신 상태 확인 중");
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(badge).toHaveTextContent("● 수신 무결점 · 에러 0건 (실증 2/2 정상)");
+      expect(getPicks).not.toHaveBeenCalled();
+      fireEvent.click(badge);
+      expect(screen.getByTestId("hub-tab-health")).toHaveAttribute("aria-selected", "true");
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      await act(async () => {
+        notifyTick(normalizeTick({
+          type: "cockpit:tick", connectors_summary: { by_window: byWindow, error_count: 1, error_sites: [{ site_id: "c10_toss" }] },
+        })!);
+        slow.resolve(healthy);
+      });
+      expect(badge).toHaveTextContent("✖ 수신 에러 1건 · 확인");
+      expect(screen.getByTestId("tab-health")).toHaveTextContent("c10_toss");
+      act(() => notifyOffline());
+      expect(badge).toHaveTextContent("✖ 수신 끊김 · 확인");
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(getSummary).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("다섯 탭에서 외곽 창별 흐름과 새 셀의 버스트를 유지한다", async () => {
+    const cells = Array.from({ length: 10 }, (_, index) => `C${String(index + 1).padStart(2, "0")}`)
+      .flatMap((windowId) => [1, 2, 3].map((index) => ({
+        cell_id: `${windowId}-0${index}`, active: true, attention_score: 0.4, u: 1,
+      })));
+    vi.mocked(ApiClient.prototype.getInitialSnapshot).mockResolvedValue(normalizeSnapshot({ ...initial, cells }));
+    vi.spyOn(ApiClient.prototype, "getRecommendedPicks").mockResolvedValue({ ok: true, picks: [], pick_date: "20261127" });
+    vi.spyOn(ApiClient.prototype, "getConnectorHealth")
+      .mockResolvedValue({ ok: true, connectors: [], dart_last_ok_at: null, dart_fail_closed: false });
+    vi.spyOn(ApiClient.prototype, "getForwardScorecard").mockResolvedValue(normalizeScorecard({}));
+    render(<App />);
+    await screen.findByTestId("pick-005930");
+    await act(async () => {
+      notifyTick(normalizeTick({ type: "cockpit:tick", dirty_cells: ["C10-03"] })!);
+    });
+    for (const tab of ["cockpit", "situation", "scorecard", "health", "breaking"]) {
+      await act(async () => { fireEvent.click(screen.getByTestId(`hub-tab-${tab}`)); });
+      const arcs = flowsRendered.mock.lastCall?.[0].arcs ?? [];
+      expect(arcs).toHaveLength(16);
+      expect(new Set(arcs.slice(0, 10).map(({ fromCellId }) => fromCellId.slice(0, 3))).size).toBe(10);
+      expect(arcs).toContainEqual(expect.objectContaining({ fromCellId: "C10-03", burst: 1, burstAtMs: expect.any(Number) }));
+    }
   });
 
   it("전진채점 합계가 0이면 적중률과 행을 채점 대기로 보여 준다", async () => {

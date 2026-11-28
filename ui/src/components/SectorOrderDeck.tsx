@@ -6,10 +6,10 @@ import { CompactPager, formatSignedPct, pageWindow, PriceRangeGauge } from "./Vi
 
 const SECTORS = WINDOWS.filter(({ windowId }) => windowId !== "C10");
 const TIER_LABEL = {
-  PRIME_VALUE_VOLUME: "거래량+저평가 PRIME",
+  PRIME_VALUE_VOLUME: "매수 적격 PRIME",
   SECTOR_LEADER: "섹터 주도",
-  WAIT_PULLBACK: "눌림 대기",
-  MINE_BLOCKED: "지뢰 · 매수 차단",
+  WAIT_PULLBACK: "추격금지 · 눌림 대기",
+  MINE_BLOCKED: "절대 매수 금지 · 지뢰",
 };
 const TIER_RANK = { PRIME_VALUE_VOLUME: 0, SECTOR_LEADER: 1, WAIT_PULLBACK: 2, MINE_BLOCKED: 3 };
 const URGENCY_RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
@@ -48,6 +48,9 @@ function CandidateCard({ stock, active, onSelect }: {
   onSelect: () => void;
 }): JSX.Element {
   const plan = stock.downside_shield;
+  const tierTitle = stock.highlight_tier === "PRIME_VALUE_VOLUME"
+    ? `거래량+저평가 PRIME · ${stock.highlight_reason_ko}`
+    : stock.mine_block_reason_ko || stock.highlight_reason_ko;
   return (
     <article className={`sector-candidate tier-${stock.highlight_tier}${active ? " selected" : ""}`}
       data-testid={`sector-candidate-${stock.ticker}`}>
@@ -55,7 +58,7 @@ function CandidateCard({ stock, active, onSelect }: {
         <button type="button" aria-pressed={active} onClick={onSelect} title={stock.name_ko}>
           <b>{stock.name_ko}</b> <span>{stock.ticker}</span>
         </button>
-        <span className="tier-pill" title={stock.mine_block_reason_ko || stock.highlight_reason_ko}>{TIER_LABEL[stock.highlight_tier]}</span>
+        <span className="tier-pill" title={tierTitle}>{TIER_LABEL[stock.highlight_tier]}</span>
         <span className="candidate-volume">거래량 {stock.volume_ratio_20d > 0 ? `${stock.volume_ratio_20d.toFixed(1)}배` : "—"}</span>
       </div>
       <div className="candidate-metrics">
@@ -66,8 +69,8 @@ function CandidateCard({ stock, active, onSelect }: {
       </div>
       <div className="shield-capsule" title={plan?.shield_strategy_ko}>
         <span>안전매수가 <b>{priceText(plan?.safe_entry_price_krw ?? 0)}</b></span>
-        <span>하드손절 <b>{plan ? `-${plan.max_loss_pct.toFixed(2)}%` : "—"}</b></span>
-        <span>목표가 <b>{priceText(plan?.target_price_krw ?? 0)}</b> · R:R {plan ? `${plan.risk_reward_ratio.toFixed(2)}x` : "—"}</span>
+        <span className={plan ? "signal-risk" : undefined}>칼손절 <b>{plan ? `-${plan.max_loss_pct.toFixed(2)}%` : "—"}</b></span>
+        <span><span className={plan ? "signal-good" : undefined}>목표가 <b>{priceText(plan?.target_price_krw ?? 0)}</b></span> · R:R {plan ? `${plan.risk_reward_ratio.toFixed(2)}x` : "—"}</span>
       </div>
     </article>
   );
@@ -174,7 +177,7 @@ export function SectorOrderDeck(props: SectorOrderDeckProps): JSX.Element {
     <section className="sector-deck" data-testid="sector-order-deck" aria-label="중앙 유망 섹터">
       <header className="sector-banner">
         <div className="sector-rank">
-          <b>#1 오늘 전망 섹터</b>
+          <b className={top?.sector_id === sector ? "sector-rank-active" : undefined}>#1 오늘 전망 섹터</b>
           <strong>{top ? `${top.sector_id} ${top.sector_name_ko}` : "집계 대기"}</strong>
           {top && <span className="sector-score">{top.prospect_score.toFixed(1)}점</span>}
           {top?.thesis_ko && <span className="sector-thesis" title={top.thesis_ko}>{top.thesis_ko}</span>}
@@ -187,7 +190,9 @@ export function SectorOrderDeck(props: SectorOrderDeckProps): JSX.Element {
                 title={`${windowId} ${summary?.sector_name_ko ?? titleKo}`} onClick={() => onSelectSector?.(windowId)}>
                 <b>{windowId}</b>
                 <span>열기 {summary ? `${Math.round(summary.heat_component * 100)}%` : "—"}</span>
-                <span className="sector-prime">PRIME {summary?.prime_value_volume_count ?? "—"}</span>
+                <span className={summary && summary.prime_value_volume_count > 0 ? "signal-good" : undefined}>
+                  PRIME {summary?.prime_value_volume_count ?? "—"}
+                </span>
               </button>
             );
           })}
