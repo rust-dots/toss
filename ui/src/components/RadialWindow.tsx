@@ -18,6 +18,7 @@ export interface RadialWindowProps {
   traceMode: boolean;
   onCellClick: (cellId: string) => void;
   onCellHover: (cellId: string | null) => void;
+  onSelectSector?: (sector: string) => void;
 }
 
 type CellTone = "bull" | "bear" | "amber" | "idle";
@@ -34,6 +35,7 @@ export function RadialWindow(props: RadialWindowProps): JSX.Element {
     traceMode,
     onCellClick,
     onCellHover,
+    onSelectSector,
   } = props;
 
   return (
@@ -43,8 +45,12 @@ export function RadialWindow(props: RadialWindowProps): JSX.Element {
       data-window-id={windowId}
     >
       <header className="window-title">
-        <span className="win-id">{windowId}</span>
-        <span>{titleKo}</span>
+        {onSelectSector && /^C0[1-9]$/.test(windowId) ? (
+          <button type="button" className="window-sector-link" onClick={() => onSelectSector(windowId)}
+            title={`${windowId} ${titleKo} 중앙에서 보기`}>
+            <span className="win-id">{windowId}</span><span>{titleKo}</span>
+          </button>
+        ) : <><span className="win-id">{windowId}</span><span>{titleKo}</span></>}
       </header>
       <div className="cell-grid">
         {cells.map((c) => (

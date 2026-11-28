@@ -10,6 +10,7 @@ import {
   demoHourlySituation,
   demoPicksFallback,
   demoScorecardFallback,
+  demoSectorDesk,
   demoSnapshot,
   demoTick,
 } from "./api/demo";
@@ -25,7 +26,9 @@ import type {
   JarvisCommandBriefing,
   MarketDataMode,
   PicksResponse,
+  PromisingSectorDeskReport,
   ScorecardResponse,
+  SessionOrder,
   SnapshotResponse,
   TickMessage,
   TraceResponse,
@@ -91,6 +94,11 @@ export default function App(): JSX.Element {
   const [flashesOnStream, setFlashesOnStream] = useState(false);
   const [situation, setSituation] = useState<HourlySituationResponse | null>(null);
   const [playbooks, setPlaybooks] = useState<HoldingPlaybook[]>([]);
+  const [sectorDesk, setSectorDesk] = useState<PromisingSectorDeskReport>();
+  const [selectedSectorId, setSelectedSectorId] = useState<string>();
+  const [sectorStatus, setSectorStatus] = useState<string>();
+  const [sessionOrders, setSessionOrders] = useState<SessionOrder[]>([]);
+  const sessionLedger = useRef({ pending: false, uncertain: new Set<string>() });
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
   const [cellEvidence, setCellEvidence] = useState<EvidenceHeadline[]>([]);
   const [evidenceStatus, setEvidenceStatus] = useState<string | null>(null);
@@ -126,6 +134,7 @@ export default function App(): JSX.Element {
   const snapshotRecovered = useRef(false);
   const refreshKey = useRef<string>();
   const evidenceRequest = useRef(0);
+  const focusSectorChip = useRef<string>();
   const traceRequest = useRef(0);
   const picksRequest = useRef(0);
   const playbooksRequest = useRef(0);
@@ -161,6 +170,7 @@ export default function App(): JSX.Element {
     setLiveItemsIngested(snap.live_items_ingested ?? null);
     setAvgQuality(snap.quality_summary?.avg_score ?? null);
     if (snap.playbooks) setPlaybooks(snap.playbooks);
+    if (snap.sector_desk) setSectorDesk((previous) => previous ?? snap.sector_desk);
     applyJarvisPayload(snap, since);
   }, [applyJarvisPayload]);
 
@@ -185,6 +195,28 @@ export default function App(): JSX.Element {
   }, []);
 
   const [dataRevision, setDataRevision] = useState(0);
+
+  useEffect(() => {
+    if (demo) {
+      setSectorDesk(demoSectorDesk(selectedSectorId));
+      setSectorStatus(undefined);
+      return;
+    }
+    let current = true;
+    setSectorStatus(undefined);
+    void client.getSectorDesk(selectedSectorId).then((desk) => {
+      if (current) setSectorDesk(desk);
+    }).catch(() => {
+      if (current) setSectorStatus("섹터 데이터 조회 불가");
+    });
+    return () => { current = false; };
+  }, [dataRevision, demo, selectedSectorId]);
+
+  useEffect(() => {
+    if (tab !== "cockpit" || focusSectorChip.current !== selectedSectorId || !selectedSectorId) return;
+    document.querySelector<HTMLButtonElement>(`[data-sector-chip="${selectedSectorId}"]`)?.focus({ preventScroll: true });
+    focusSectorChip.current = undefined;
+  }, [tab, selectedSectorId]);
 
   useEffect(() => {
     let disposed = false;
@@ -231,6 +263,7 @@ export default function App(): JSX.Element {
         setScorecard(null);
         setHealth(null);
         setAvgQuality(null);
+        setSectorDesk(undefined);
         const since = jarvisRevision.current;
         void client.getInitialSnapshot().then((snapshot) => {
           if (!snapshot.ok || !connectedRef.current) return;
@@ -415,6 +448,11 @@ export default function App(): JSX.Element {
   }, [tab, demo, dataRevision, refreshSituation]);
 
   function handleCellClick(cellId: string): void {
+    const sector = cellId.slice(0, 3);
+    if (/^C0[1-9]$/.test(sector)) {
+      setSelectedSectorId(sector);
+      setTab("cockpit");
+    }
     const request = ++evidenceRequest.current;
     setSelectedCell(cellId);
     setCellEvidence([]);
@@ -432,6 +470,27 @@ export default function App(): JSX.Element {
     setPinError(null);
     const weight = nextPinWeight(cells.get(cellId)?.w_pin ?? 1);
     void applyPin(cellId, weight).finally(() => pinPending.current.delete(cellId));
+  }
+
+  function closeEvidence(): void {
+    ++evidenceRequest.current;
+    setSelectedCell(null);
+    setEvidenceStatus(null);
+    setCellEvidence([]);
+  }
+
+  function onSelectSector(sector: string, focusChip = false): void {
+    if (!/^C0[1-9]$/.test(sector)) return;
+    if (sector !== (selectedSectorId ?? sectorDesk?.active_sector_id)) closeEvidence();
+    if (focusChip) {
+      focusSectorChip.current = sector;
+      if (tab === "cockpit" && selectedSectorId === sector) {
+        document.querySelector<HTMLButtonElement>(`[data-sector-chip="${sector}"]`)?.focus({ preventScroll: true });
+        focusSectorChip.current = undefined;
+      }
+    }
+    setSelectedSectorId(sector);
+    setTab("cockpit");
   }
 
   async function applyPin(cellId: string, weight: number): Promise<void> {
@@ -758,6 +817,7 @@ export default function App(): JSX.Element {
           traceMode={traceMode}
           onCellClick={handleCellClick}
           onCellHover={() => undefined}
+          onSelectSector={(sector) => onSelectSector(sector, true)}
         />
       ))}
 
@@ -792,8 +852,10 @@ export default function App(): JSX.Element {
           ))}
         </nav>
         <div className="hub-body">
-          {hourlyError && <div role="alert" className="empty-hint">{hourlyError}</div>}
-          {tabError && tab !== "cockpit" && <div role="alert" className="empty-hint">{tabError}</div>}
+          {(hourlyError || (tabError && tab !== "cockpit")) && <div className="hub-status">
+            {hourlyError && <div role="alert" className="empty-hint" title={hourlyError}>{hourlyError}</div>}
+            {tabError && tab !== "cockpit" && <div role="alert" className="empty-hint" title={tabError}>{tabError}</div>}
+          </div>}
           {tab === "cockpit" && (
             <CockpitTab
               picks={picks}
@@ -814,6 +876,17 @@ export default function App(): JSX.Element {
               evidenceStatus={evidenceStatus}
               pinError={pinError}
               playbookHeadingRef={playbookHeading}
+              onCloseEvidence={closeEvidence}
+              sectorDesk={sectorDesk}
+              selectedSectorId={selectedSectorId}
+              onSelectSector={onSelectSector}
+              sectorStatus={sectorStatus ?? (selectedSectorId && selectedSectorId !== sectorDesk?.active_sector_id
+                ? "섹터 후보 조회 중…" : undefined)}
+              orderOffline={offline || demo}
+              apiClient={client}
+              sessionOrders={sessionOrders}
+              sessionLedger={sessionLedger.current}
+              onSessionOrdersChange={setSessionOrders}
             />
           )}
           {tab === "situation" && <SituationTab situation={situation} />}

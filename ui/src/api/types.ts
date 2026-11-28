@@ -32,6 +32,171 @@ export interface SnapshotResponse {
   playbooks?: HoldingPlaybook[];
   jarvis_briefing?: JarvisCommandBriefing;
   breaking_flashes?: BreakingFlashVerdict[];
+  sector_desk?: PromisingSectorDeskReport;
+}
+
+export type HighlightTier = "PRIME_VALUE_VOLUME" | "SECTOR_LEADER" | "WAIT_PULLBACK" | "MINE_BLOCKED";
+export type SectorMembership = "PRIMARY" | "CATALYST_LINKED";
+
+export interface ShieldBudgetPreview {
+  budget_krw: number;
+  max_shares: number;
+  invested_krw: number;
+  max_loss_krw: number;
+  expected_target_profit_krw: number;
+  budget_loss_pct: number;
+}
+
+export interface DownsideShieldPlan {
+  safe_entry_price_krw: number;
+  support_price_krw: number;
+  stop_loss_price_krw: number;
+  target_price_krw: number;
+  secondary_target_price_krw: number;
+  max_loss_per_share_krw: number;
+  reward_per_share_krw: number;
+  max_loss_pct: number;
+  upside_pct: number;
+  secondary_upside_pct: number;
+  risk_reward_ratio: number;
+  tick_size_krw: number;
+  is_etf: boolean;
+  is_chase_capped: boolean;
+  entry_blocked: boolean;
+  suggested_qty_for_100k_risk: number;
+  sample_100k: ShieldBudgetPreview;
+  sample_500k: ShieldBudgetPreview;
+  sample_1m: ShieldBudgetPreview;
+  shield_strategy_ko: string;
+}
+
+export interface SectorStockDeskItem {
+  ticker: string;
+  name_ko: string;
+  kind: string;
+  is_etf: boolean;
+  primary_sector_window: string;
+  membership: SectorMembership;
+  is_primary_member: boolean;
+  is_held: boolean;
+  highlight_tier: HighlightTier;
+  last_price: number;
+  change_pct: number;
+  volume: number;
+  avg_volume_20d: number;
+  volume_ratio_20d: number;
+  sma_20: number;
+  sma20_gap_pct: number;
+  fifty_two_week_high: number;
+  fifty_two_week_low: number;
+  swing_low_20d: number;
+  swing_low_60d: number;
+  fifty_two_week_discount_pct: number;
+  range_pos_20d: number;
+  atr_14_pct: number;
+  volume_score: number;
+  undervaluation_score: number;
+  value_volume_score: number;
+  bullish_heat: number;
+  lit_bullish_cells: string[];
+  alerting_risk_cells: string[];
+  mine_block_reason_ko: string | null;
+  highlight_reason_ko: string;
+  downside_shield: DownsideShieldPlan | null;
+}
+
+export interface SectorProspectSummary {
+  sector_id: string;
+  sector_name_ko: string;
+  rank: number;
+  prospect_score: number;
+  is_top_sector: boolean;
+  is_active_sector: boolean;
+  heat_component: number;
+  source_u_component: number;
+  shift_1h_component: number;
+  value_volume_component: number;
+  risk_penalty_multiplier: number;
+  independent_sources_u: number;
+  delta_score_1h: number;
+  bias_1h: string;
+  lit_bullish_cells: string[];
+  alerting_risk_cells: string[];
+  prime_value_volume_count: number;
+  primary_constituent_count: number;
+  catalyst_linked_count: number;
+  constituent_count: number;
+  thesis_ko: string;
+}
+
+export interface DeskSellAlertItem {
+  ticker: string;
+  name_ko: string;
+  action: string;
+  urgency: string;
+  pnl_pct: number | null;
+  stop_loss_ref: number | null;
+  take_profit_1_ref: number | null;
+  alert_level: string;
+  reason_ko: string;
+}
+
+export interface PromisingSectorDeskReport {
+  generated_at: string;
+  kst_phase: string;
+  regime: MarketRegime;
+  dart_fresh: boolean;
+  entry_allowed: boolean;
+  entry_block_reason_ko: string | null;
+  top_sector_id: string;
+  active_sector_id: string;
+  sectors: SectorProspectSummary[];
+  active_sector_stocks: SectorStockDeskItem[];
+  prime_value_volume_picks: SectorStockDeskItem[];
+  sell_desk_alerts: DeskSellAlertItem[];
+  read_only_notice_ko: string;
+}
+
+export interface TossOrderReadiness {
+  enabled: boolean;
+  has_trading_scope: boolean;
+  account_bound: boolean;
+  reason: string;
+  missing_env_keys: string[];
+  cash_buying_power?: string;
+  sellable_quantity?: string;
+}
+
+export type OrderSide = "BUY" | "SELL";
+export type OrderType = "LIMIT" | "MARKET";
+
+export interface ManualOrderConfirmation {
+  user_confirmed: true;
+  confirmed_at_ms: number;
+  client_order_id: string;
+}
+
+export interface ManualOrderRequest extends ManualOrderConfirmation {
+  symbol: string;
+  side: OrderSide;
+  order_type: OrderType;
+  time_in_force: "DAY";
+  quantity: string;
+  price?: string;
+  high_value_acknowledged: boolean;
+  downside_acknowledged: boolean;
+}
+
+export interface ManualOrderReceipt {
+  order_id: string;
+  client_order_id?: string;
+}
+
+export interface SessionOrder extends ManualOrderReceipt {
+  symbol: string;
+  side: OrderSide;
+  quantity: string;
+  cancelled?: boolean;
 }
 
 export interface CellView {

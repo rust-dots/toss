@@ -4,7 +4,7 @@
  */
 
 import type { ShadowScenario } from "../data/cells";
-import { CELL_CATALOG } from "../data/cells";
+import { CELL_CATALOG, WINDOWS } from "../data/cells";
 import type {
   CellView,
   ConnectorHealthResponse,
@@ -14,12 +14,90 @@ import type {
   HourlySituationSnapshot,
   MarketRegime,
   PicksResponse,
+  PromisingSectorDeskReport,
+  SectorStockDeskItem,
   ScorecardResponse,
   SnapshotResponse,
   TickMessage,
   TraceResponse,
   WatchlistResponse,
 } from "../api/types";
+
+function demoSectorStock(ticker: string, name: string, sector: string, entry: number, tick: number, prime: boolean): SectorStockDeskItem {
+  const stop = entry - 10 * tick;
+  const target = entry + 22 * tick;
+  const budget = (amount: number) => {
+    const shares = Math.floor(amount / entry);
+    return {
+      budget_krw: amount, max_shares: shares, invested_krw: shares * entry,
+      max_loss_krw: shares * (entry - stop), expected_target_profit_krw: shares * (target - entry),
+      budget_loss_pct: shares * (entry - stop) / amount * 100,
+    };
+  };
+  return {
+    ticker, name_ko: name, kind: "EQUITY", is_etf: false, is_held: ticker === "005930",
+    primary_sector_window: sector, membership: "PRIMARY", is_primary_member: true,
+    highlight_tier: prime ? "PRIME_VALUE_VOLUME" : "SECTOR_LEADER",
+    last_price: entry + tick, change_pct: 1.4, volume: 240_000, avg_volume_20d: 100_000,
+    volume_ratio_20d: 2.4, sma_20: entry * 1.024, sma20_gap_pct: -2.2,
+    fifty_two_week_high: Math.round(entry * 1.35), fifty_two_week_low: Math.round(entry * 0.66),
+    fifty_two_week_discount_pct: 25.8, swing_low_20d: stop, swing_low_60d: stop - 3 * tick,
+    range_pos_20d: 0.35, atr_14_pct: 0.02, volume_score: 0.8, undervaluation_score: 0.7,
+    value_volume_score: 0.75, bullish_heat: 0.58, lit_bullish_cells: [`${sector}-01`],
+    alerting_risk_cells: [], mine_block_reason_ko: null, highlight_reason_ko: "데모 거래량과 가격 위치",
+    downside_shield: {
+      safe_entry_price_krw: entry, support_price_krw: stop, stop_loss_price_krw: stop,
+      target_price_krw: target, secondary_target_price_krw: entry + 32 * tick,
+      max_loss_per_share_krw: entry - stop, reward_per_share_krw: target - entry,
+      max_loss_pct: (entry - stop) / entry * 100, upside_pct: (target - entry) / entry * 100,
+      secondary_upside_pct: 32 * tick / entry * 100, risk_reward_ratio: 2.2, tick_size_krw: tick,
+      is_etf: false, is_chase_capped: false, entry_blocked: false,
+      suggested_qty_for_100k_risk: Math.floor(100_000 / (entry - stop)),
+      sample_100k: budget(100_000), sample_500k: budget(500_000), sample_1m: budget(1_000_000),
+      shield_strategy_ko: "데모 지지선과 목표가로 계산한 손절 시나리오",
+    },
+  };
+}
+
+const demoSectorStocks = [
+  demoSectorStock("005930", "삼성전자", "C03", 71_500, 100, true),
+  demoSectorStock("000660", "SK하이닉스", "C03", 192_000, 100, false),
+  demoSectorStock("267260", "HD현대일렉트릭", "C04", 246_000, 500, false),
+  demoSectorStock("005380", "현대차", "C05", 224_000, 500, false),
+  demoSectorStock("105560", "KB금융", "C08", 81_000, 100, false),
+];
+
+export function demoSectorDesk(sector = "C03"): PromisingSectorDeskReport {
+  const top = "C03";
+  const ranked = WINDOWS.filter((window) => window.windowId !== "C10")
+    .sort((a, b) => Number(b.windowId === top) - Number(a.windowId === top));
+  return {
+    generated_at: new Date().toISOString(), kst_phase: "ACTIVE", regime: "NEUTRAL",
+    dart_fresh: false, entry_allowed: false, entry_block_reason_ko: "데모 시세 · 참고용",
+    top_sector_id: top, active_sector_id: sector,
+    sectors: ranked.map(({ windowId, titleKo }, i) => {
+      const stocks = demoSectorStocks.filter((stock) => stock.primary_sector_window === windowId);
+      return {
+        sector_id: windowId, sector_name_ko: titleKo, rank: i + 1, prospect_score: 86 - i * 8,
+        is_top_sector: windowId === top, is_active_sector: stocks.length > 0,
+        heat_component: (86 - i * 8) / 100, source_u_component: 0, shift_1h_component: 0,
+        value_volume_component: 0, risk_penalty_multiplier: 1, independent_sources_u: 0,
+        delta_score_1h: 0, bias_1h: "MIXED", lit_bullish_cells: [], alerting_risk_cells: [],
+        prime_value_volume_count: stocks.filter((stock) => stock.highlight_tier === "PRIME_VALUE_VOLUME").length,
+        primary_constituent_count: stocks.length, catalyst_linked_count: 0, constituent_count: stocks.length,
+        thesis_ko: windowId === top ? "반도체 수요 강세와 거래량 확대 · 데모 데이터" : "섹터 비교용 데모 데이터",
+      };
+    }),
+    active_sector_stocks: demoSectorStocks.filter((stock) => stock.primary_sector_window === sector),
+    prime_value_volume_picks: demoSectorStocks.filter((stock) => stock.highlight_tier === "PRIME_VALUE_VOLUME"),
+    sell_desk_alerts: [{
+      ticker: "005930", name_ko: "삼성전자", action: "DEFEND_WATCH", urgency: "HIGH",
+      pnl_pct: -1.4, stop_loss_ref: 70_500, take_profit_1_ref: 73_700, alert_level: "WARN",
+      reason_ko: "보유 종목 손절 참고가 검토 · 데모",
+    }],
+    read_only_notice_ko: "데모 데이터 · 읽기 전용 참고 정보",
+  };
+}
 
 /** 시나리오별 활성 셀 프로파일. */
 const SCENARIO_ACTIVE: Record<ShadowScenario, Record<string, { u: number; k: number; v5m: number; polarity: number }>> = {

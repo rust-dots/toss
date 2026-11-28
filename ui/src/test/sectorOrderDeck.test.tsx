@@ -1,0 +1,209 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { ApiClient, normalizeSnapshot } from "../api/client";
+import { demoSectorDesk } from "../api/demo";
+import type { ManualOrderRequest, SessionOrder } from "../api/types";
+import { krxTickKrw, type OrderActions } from "../components/ManualOrderWindow";
+import { SectorOrderDeck } from "../components/SectorOrderDeck";
+import { RadialWindow } from "../components/RadialWindow";
+import { CELL_CATALOG } from "../data/cells";
+
+function mockActions() {
+  const actions = {
+    getTossOrderReadiness: vi.fn(async () => ({
+      enabled: true, has_trading_scope: true, account_bound: true, reason: "ready", missing_env_keys: [],
+    })),
+    getBuyingPower: vi.fn(async () => "500000000"),
+    getSellableQuantity: vi.fn(async () => "1000"),
+    submitManualOrder: vi.fn(async () => ({ order_id: "example-1" })),
+    cancelManualOrder: vi.fn(async () => ({ order_id: "example-cancel" })),
+  } satisfies OrderActions;
+  return actions;
+}
+
+function Fixture({ actions, offline = false, mine = false }: { actions: OrderActions; offline?: boolean; mine?: boolean }) {
+  const [sector, setSector] = useState("C03");
+  const [orders, setOrders] = useState<SessionOrder[]>([]);
+  const report = { ...demoSectorDesk(sector), entry_allowed: true, dart_fresh: true };
+  report.active_sector_stocks = [...report.active_sector_stocks].reverse();
+  if (mine) report.active_sector_stocks = report.active_sector_stocks.map((row) => ({
+    ...row, highlight_tier: "MINE_BLOCKED", mine_block_reason_ko: "DART 감사 경보",
+  }));
+  return <>
+    <RadialWindow windowId="C04" titleKo="전력망" gridArea="C04"
+      cells={CELL_CATALOG.filter((cell) => cell.windowId === "C04")} cellState={new Map()}
+      riskCells={new Set()} traceLitCells={new Set()} traceMode={false}
+      onCellClick={vi.fn()} onCellHover={vi.fn()} onSelectSector={setSector} />
+    <SectorOrderDeck desk={report} selectedSectorId={sector} onSelectSector={setSector} offline={offline}
+      actions={actions} orders={orders} onOrdersChange={setOrders} playbooks={[]} renderPicks={() => null} />
+  </>;
+}
+
+describe("중앙 유망 섹터", () => {
+  it("PRIME을 먼저 표시하고 외곽 제목과 중앙 칩 모두로 섹터를 바꾼다", async () => {
+    const actions = mockActions();
+    render(<Fixture actions={actions} />);
+    const desk = screen.getByTestId("sector-order-deck");
+    expect(within(desk).getAllByRole("article")[0]).toHaveAttribute("data-testid", "sector-candidate-005930");
+    expect(desk).toHaveTextContent("거래량+저평가 PRIME");
+    expect(desk).toHaveTextContent("거래량 2.4배");
+    await within(desk).findByText("LIVE TOSS READY");
+    fireEvent.click(screen.getByRole("button", { name: "C04 전력망" }));
+    await screen.findByTestId("sector-candidate-267260");
+    expect(screen.getByText(/C03 AI·반도체/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /C05 열기/ }));
+    await screen.findByTestId("sector-candidate-005380");
+    expect(actions.getTossOrderReadiness).toHaveBeenLastCalledWith("005380");
+  });
+
+  it("사람이 체크한 뒤 확정 버튼을 눌러야 제출하고 접수 내역의 별도 클릭으로만 취소한다", async () => {
+    const actions = mockActions();
+    render(<Fixture actions={actions} />);
+    const pane = within(screen.getByTestId("manual-order-window"));
+    await pane.findByText("LIVE TOSS READY");
+    const submit = pane.getByRole("button", { name: "토스 매수 주문 확정" });
+    expect(submit).toBeDisabled();
+    expect(actions.submitManualOrder).not.toHaveBeenCalled();
+    expect(actions.getBuyingPower).not.toHaveBeenCalled();
+    expect(pane.getByLabelText("호가")).toHaveValue("71500");
+    expect(pane.getByLabelText("주식 수")).toHaveValue("100");
+    fireEvent.click(pane.getByRole("button", { name: "계좌 조회" }));
+    await pane.findByText(/매수 가능 500,000,000원/);
+    expect(actions.getSellableQuantity).toHaveBeenCalledWith("005930");
+
+    const confirmation = pane.getByRole("checkbox", { name: /직접 확인했습니다/ });
+    fireEvent.click(confirmation);
+    expect(actions.submitManualOrder).not.toHaveBeenCalled();
+    fireEvent.click(pane.getByRole("button", { name: "1주" }));
+    expect(submit).toBeDisabled();
+    fireEvent.click(confirmation);
+    fireEvent.click(submit);
+    const cancel = await pane.findByRole("button", { name: "취소" });
+    expect(actions.submitManualOrder).toHaveBeenCalledTimes(1);
+    expect(actions.submitManualOrder).toHaveBeenCalledWith(expect.objectContaining({
+      symbol: "005930", side: "BUY", order_type: "LIMIT", quantity: "1", price: "71500",
+      user_confirmed: true, confirmed_at_ms: expect.any(Number), client_order_id: expect.any(String),
+    }));
+    expect(actions.cancelManualOrder).not.toHaveBeenCalled();
+    fireEvent.click(cancel);
+    await pane.findByText(/취소 접수$/);
+    expect(actions.cancelManualOrder).toHaveBeenCalledTimes(1);
+    expect(actions.cancelManualOrder).toHaveBeenCalledWith("example-1", expect.objectContaining({ user_confirmed: true }));
+  });
+
+  it("오프라인은 계좌 조회와 제출을 잠그고 매도 알림으로 SELL을 열 수 있다", () => {
+    const actions = mockActions();
+    render(<Fixture actions={actions} offline />);
+    expect(screen.getByText("키 미설정 · 수동 가이드 모드")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "HIGH · 삼성전자" }));
+    expect(screen.getByRole("button", { name: "매도 SELL" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "토스 매도 주문 확정" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "계좌 조회" })).toBeDisabled();
+    expect(actions.getTossOrderReadiness).not.toHaveBeenCalled();
+  });
+
+  it("DART 지뢰 매수와 하방 상한을 넘긴 매수를 차단한다", async () => {
+    const actions = mockActions();
+    const { rerender } = render(<Fixture actions={actions} />);
+    await screen.findByText("LIVE TOSS READY");
+    fireEvent.change(screen.getByLabelText("호가"), { target: { value: "75000" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "하방 경고 확인" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /직접 확인했습니다/ }));
+    expect(screen.getByRole("button", { name: "토스 매수 주문 확정" })).toBeDisabled();
+    rerender(<Fixture key="mine" actions={actions} mine />);
+    await screen.findByText("LIVE TOSS READY");
+    expect(screen.getByRole("status")).toHaveTextContent("DART 감사 경보");
+    expect(actions.submitManualOrder).not.toHaveBeenCalled();
+  });
+
+  it("KRX 호가가 경계에서 바뀌고 1억 원 확인을 별도로 받는다", async () => {
+    expect(krxTickKrw(1999, false)).toBe(1);
+    expect(krxTickKrw(2000, false)).toBe(5);
+    expect(krxTickKrw(50_000, false)).toBe(100);
+    expect(krxTickKrw(50_000, true)).toBe(5);
+    render(<Fixture actions={mockActions()} />);
+    await screen.findByText("LIVE TOSS READY");
+    const price = screen.getByLabelText("호가");
+    fireEvent.change(price, { target: { value: "50000" } });
+    fireEvent.click(screen.getByRole("button", { name: "호가 한 틱 내리기" }));
+    expect(price).toHaveValue("49950");
+    fireEvent.click(screen.getByRole("button", { name: "호가 한 틱 올리기" }));
+    expect(price).toHaveValue("50000");
+    fireEvent.change(price, { target: { value: "71500" } });
+    fireEvent.change(screen.getByLabelText("주식 수"), { target: { value: "1400" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /직접 확인했습니다/ }));
+    expect(screen.getByRole("button", { name: "토스 매수 주문 확정" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "1억 원 이상 확인" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /직접 확인했습니다/ }));
+    expect(screen.getByRole("button", { name: "토스 매수 주문 확정" })).toBeEnabled();
+  });
+
+  it("응답이 불확실한 주문은 같은 초안에서 다시 전송하지 않는다", async () => {
+    const actions = mockActions();
+    actions.submitManualOrder.mockRejectedValueOnce(new Error("order_outcome_unknown"));
+    render(<Fixture actions={actions} />);
+    await screen.findByText("LIVE TOSS READY");
+    const confirm = screen.getByRole("checkbox", { name: /직접 확인했습니다/ });
+    const submit = screen.getByRole("button", { name: "토스 매수 주문 확정" });
+    fireEvent.click(confirm);
+    fireEvent.click(submit);
+    await screen.findByText(/토스 앱\/WTS에서 주문 상태를 확인하세요/);
+    fireEvent.click(confirm);
+    expect(submit).toBeDisabled();
+    expect(actions.submitManualOrder).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Wave 8 API 정규화", () => {
+  it("스냅샷의 섹터와 REST 쿼리 및 계좌 수량을 보존한다", async () => {
+    const desk = demoSectorDesk("C04");
+    expect(normalizeSnapshot({ sector_desk: desk }).sector_desk).toEqual(desk);
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("sellable-quantity")) return new Response(JSON.stringify({ sellableQuantity: "11" }));
+      return new Response(JSON.stringify({ ok: true, sector_desk: desk }));
+    });
+    const client = new ApiClient({ fetchFn, hasTauri: () => false });
+    expect(await client.getSectorDesk("C04")).toEqual(desk);
+    expect(fetchFn).toHaveBeenCalledWith(expect.stringMatching(/\/api\/sector-desk\?sector=C04$/), expect.anything());
+    expect(await client.getSellableQuantity("005930")).toBe("11");
+    expect(fetchFn).toHaveBeenCalledWith(expect.stringMatching(/sellable-quantity\?symbol=005930$/), expect.anything());
+  });
+
+  it("IPC 응답이 불확실하면 주문을 REST로 재전송하지 않는다", async () => {
+    const request: ManualOrderRequest = {
+      symbol: "005930", side: "BUY", order_type: "LIMIT", time_in_force: "DAY", price: "71500", quantity: "1",
+      high_value_acknowledged: false, downside_acknowledged: false,
+      user_confirmed: true, confirmed_at_ms: 1, client_order_id: "example",
+    };
+    const tauriInvoke = vi.fn().mockRejectedValue(new Error("timeout"));
+    const fetchFn = vi.fn();
+    const client = new ApiClient({ fetchFn, tauriInvoke, hasTauri: () => true });
+    await expect(client.submitManualOrder(request)).rejects.toThrow("timeout");
+    expect(tauriInvoke).toHaveBeenCalledTimes(1);
+    expect(tauriInvoke).toHaveBeenCalledWith("submit_manual_order", { request });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("제출과 취소에 서버가 받는 평면 증표를 보낸다", async () => {
+    const confirmation = { user_confirmed: true, confirmed_at_ms: 123, client_order_id: "example" } as const;
+    const request: ManualOrderRequest = {
+      ...confirmation, symbol: "005930", side: "SELL", order_type: "MARKET", time_in_force: "DAY", quantity: "2",
+      high_value_acknowledged: false, downside_acknowledged: false,
+    };
+    const fetchFn = vi.fn(async () => Response.json({ order_id: "reply" }));
+    const rest = new ApiClient({ fetchFn, hasTauri: () => false });
+    await rest.submitManualOrder(request);
+    await rest.cancelManualOrder("id", confirmation);
+    expect(fetchFn).toHaveBeenNthCalledWith(1, expect.stringMatching(/manual-orders$/), expect.objectContaining({
+      method: "POST", body: JSON.stringify(request),
+    }));
+    expect(fetchFn).toHaveBeenNthCalledWith(2, expect.stringMatching(/manual-orders\/id\/cancel$/), expect.objectContaining({
+      method: "POST", body: JSON.stringify(confirmation),
+    }));
+    const tauriInvoke = vi.fn().mockResolvedValue({ order_id: "reply" });
+    const tauri = new ApiClient({ fetchFn, tauriInvoke, hasTauri: () => true });
+    await tauri.cancelManualOrder("id", confirmation);
+    expect(tauriInvoke).toHaveBeenCalledWith("cancel_manual_order", { order_id: "id", ...confirmation });
+  });
+});

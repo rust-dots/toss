@@ -29,15 +29,22 @@ import type {
   JarvisCommandBriefing,
   MarketRegime,
   MarketDataMode,
+  ManualOrderConfirmation,
+  ManualOrderReceipt,
+  ManualOrderRequest,
   PicksResponse,
   PinResponse,
   PlaybookAction,
+  PromisingSectorDeskReport,
   RemoveHoldingResponse,
   ScorecardResponse,
   SectorShift,
+  SectorStockDeskItem,
+  DownsideShieldPlan,
   ShadowCycleResponse,
   SnapshotResponse,
   TickMessage,
+  TossOrderReadiness,
   TraceResponse,
   UpsertHoldingResponse,
   WatchlistHoldingView,
@@ -161,6 +168,65 @@ export class ApiClient {
   async getInitialSnapshot(): Promise<SnapshotResponse> {
     const raw = await this.both<unknown>("get_initial_snapshot", "/api/snapshot");
     return normalizeSnapshot(raw);
+  }
+
+  /** Tauri writes can fall back only when IPC proves the command was never dispatched. */
+  private async sectorTransport(cmd: string, args: Record<string, unknown>, path: string, init?: RequestInit): Promise<unknown> {
+    if (this.isTauri()) {
+      try {
+        return await this.invoke<unknown>(cmd, args);
+      } catch (error) {
+        if (!/^command [\w]+ not found\.?$/i.test(String(error))) throw error;
+      }
+    }
+    return this.rest<unknown>(path, init);
+  }
+
+  async getSectorDesk(sector?: string): Promise<PromisingSectorDeskReport> {
+    const path = sector ? `/api/sector-desk?sector=${encodeURIComponent(sector)}` : "/api/sector-desk";
+    const raw = await this.sectorTransport("get_sector_desk", { sector }, path);
+    assertResponseOk(raw, "sector_desk_failed");
+    const desk = normalizeSectorDesk(raw);
+    if (!desk) throw new Error("invalid_sector_desk");
+    return desk;
+  }
+
+  async getTossOrderReadiness(symbol?: string): Promise<TossOrderReadiness> {
+    const path = symbol ? `/api/toss/order-readiness?symbol=${encodeURIComponent(symbol)}` : "/api/toss/order-readiness";
+    const raw = await this.sectorTransport("get_toss_order_readiness", { symbol }, path);
+    assertResponseOk(raw, "readiness_failed");
+    const r = orderRecord(raw, "readiness");
+    return {
+      enabled: (r.enabled ?? r.ready) === true,
+      has_trading_scope: r.has_trading_scope === true,
+      account_bound: r.account_bound === true,
+      reason: str(r.reason ?? r.status) ?? "",
+      missing_env_keys: strArray(r.missing_env_keys ?? r.missing_keys) ?? [],
+      cash_buying_power: optionalIntegerText(r.cash_buying_power),
+      sellable_quantity: optionalIntegerText(r.sellable_quantity),
+    };
+  }
+
+  async getBuyingPower(): Promise<string> {
+    const r = orderRecord(await this.rest<unknown>("/api/toss/buying-power"), "buying_power");
+    return integerText(r.cash_buying_power ?? r.cashBuyingPower ?? r.cash_buying_power_krw);
+  }
+
+  async getSellableQuantity(symbol: string): Promise<string> {
+    const path = `/api/toss/sellable-quantity?symbol=${encodeURIComponent(symbol)}`;
+    const r = orderRecord(await this.rest<unknown>(path), "sellable_quantity");
+    return integerText(r.sellable_quantity ?? r.sellableQuantity ?? r.quantity);
+  }
+
+  async submitManualOrder(request: ManualOrderRequest): Promise<ManualOrderReceipt> {
+    const raw = await this.sectorTransport("submit_manual_order", { request }, "/api/toss/manual-orders", orderPost(request));
+    return normalizeOrderReceipt(raw);
+  }
+
+  async cancelManualOrder(orderId: string, confirmation: ManualOrderConfirmation): Promise<ManualOrderReceipt> {
+    const path = `/api/toss/manual-orders/${encodeURIComponent(orderId)}/cancel`;
+    const raw = await this.sectorTransport("cancel_manual_order", { order_id: orderId, ...confirmation }, path, orderPost(confirmation));
+    return normalizeOrderReceipt(raw);
   }
 
   async getBreakingFlashes(signal?: AbortSignal): Promise<BreakingFlashesResponse> {
@@ -498,6 +564,140 @@ function assertResponseOk(raw: unknown, fallback: string): void {
   if (isRecord(raw) && raw.ok === false) throw new Error(str(raw.error) ?? fallback);
 }
 
+function orderPost(body: object): RequestInit {
+  return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
+function orderRecord(raw: unknown, field: string): Record<string, unknown> {
+  assertResponseOk(raw, "toss_request_failed");
+  if (!isRecord(raw)) throw new Error("invalid_toss_response");
+  const nested = raw[field] ?? raw.data;
+  return isRecord(nested) ? nested : raw;
+}
+
+function optionalIntegerText(value: unknown): string | undefined {
+  if (typeof value === "string" && /^\d+$/.test(value)) return value;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
+  return undefined;
+}
+
+function integerText(value: unknown): string {
+  const text = optionalIntegerText(value);
+  if (text == null) throw new Error("invalid_toss_amount");
+  return text;
+}
+
+function normalizeOrderReceipt(raw: unknown): ManualOrderReceipt {
+  const r = orderRecord(raw, "order");
+  const id = str(r.order_id ?? r.orderId);
+  if (!id?.trim()) throw new Error("invalid_order_receipt");
+  return { order_id: id, client_order_id: str(r.client_order_id ?? r.clientOrderId) ?? undefined };
+}
+
+function numericFields<K extends string>(raw: Record<string, unknown>, keys: readonly K[]): Record<K, number> {
+  return Object.fromEntries(keys.map((key) => [key, num(raw[key]) ?? 0])) as Record<K, number>;
+}
+
+function records(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+function normalizeShield(raw: unknown): DownsideShieldPlan | null {
+  if (!isRecord(raw)) return null;
+  const values = numericFields(raw, [
+    "safe_entry_price_krw", "support_price_krw", "stop_loss_price_krw", "target_price_krw",
+    "secondary_target_price_krw", "max_loss_per_share_krw", "reward_per_share_krw", "max_loss_pct",
+    "upside_pct", "secondary_upside_pct", "risk_reward_ratio", "tick_size_krw", "suggested_qty_for_100k_risk",
+  ]);
+  if (values.stop_loss_price_krw <= 0 || values.safe_entry_price_krw <= values.stop_loss_price_krw ||
+      values.target_price_krw <= values.safe_entry_price_krw || values.tick_size_krw <= 0) return null;
+  function budget(value: unknown) {
+    return numericFields(isRecord(value) ? value : {}, [
+      "budget_krw", "max_shares", "invested_krw", "max_loss_krw", "expected_target_profit_krw", "budget_loss_pct",
+    ]);
+  }
+  return {
+    ...values,
+    is_etf: raw.is_etf === true,
+    is_chase_capped: raw.is_chase_capped === true,
+    entry_blocked: raw.entry_blocked === true,
+    sample_100k: budget(raw.sample_100k),
+    sample_500k: budget(raw.sample_500k),
+    sample_1m: budget(raw.sample_1m),
+    shield_strategy_ko: str(raw.shield_strategy_ko) ?? "",
+  };
+}
+
+function normalizeDeskStocks(value: unknown): SectorStockDeskItem[] {
+  return records(value).flatMap((r) => {
+    const ticker = str(r.ticker);
+    if (!ticker) return [];
+    const tier = (["PRIME_VALUE_VOLUME", "SECTOR_LEADER", "WAIT_PULLBACK", "MINE_BLOCKED"] as const)
+      .find((item) => item === r.highlight_tier) ?? "WAIT_PULLBACK";
+    return [{
+      ...numericFields(r, [
+        "last_price", "change_pct", "volume", "avg_volume_20d", "volume_ratio_20d", "sma_20", "sma20_gap_pct",
+        "fifty_two_week_high", "fifty_two_week_low", "swing_low_20d", "swing_low_60d", "fifty_two_week_discount_pct",
+        "range_pos_20d", "atr_14_pct", "volume_score", "undervaluation_score", "value_volume_score", "bullish_heat",
+      ]),
+      ticker, name_ko: str(r.name_ko) ?? ticker, kind: str(r.kind) ?? "",
+      is_etf: bool(r.is_etf) ?? r.kind === "ETF",
+      primary_sector_window: str(r.primary_sector_window) ?? "",
+      membership: r.membership === "CATALYST_LINKED" ? "CATALYST_LINKED" : "PRIMARY",
+      is_primary_member: bool(r.is_primary_member) ?? r.membership === "PRIMARY",
+      is_held: r.is_held === true, highlight_tier: tier,
+      lit_bullish_cells: strArray(r.lit_bullish_cells) ?? [],
+      alerting_risk_cells: strArray(r.alerting_risk_cells) ?? [],
+      mine_block_reason_ko: str(r.mine_block_reason_ko),
+      highlight_reason_ko: str(r.highlight_reason_ko) ?? "",
+      downside_shield: normalizeShield(r.downside_shield),
+    }];
+  });
+}
+
+export function normalizeSectorDesk(raw: unknown): PromisingSectorDeskReport | undefined {
+  if (!isRecord(raw)) return undefined;
+  const r = isRecord(raw.sector_desk) ? raw.sector_desk : isRecord(raw.desk) ? raw.desk : raw;
+  const top = str(r.top_sector_id);
+  const active = str(r.active_sector_id);
+  if (!top || !active || !Array.isArray(r.sectors)) return undefined;
+  return {
+    generated_at: str(r.generated_at) ?? "", kst_phase: str(r.kst_phase) ?? "",
+    regime: regimeOf(r.regime, "NEUTRAL"), dart_fresh: r.dart_fresh === true,
+    entry_allowed: r.entry_allowed === true, entry_block_reason_ko: str(r.entry_block_reason_ko),
+    top_sector_id: top, active_sector_id: active,
+    sectors: records(r.sectors).flatMap((item) => {
+      const id = str(item.sector_id);
+      if (!id) return [];
+      return [{
+        ...numericFields(item, [
+          "rank", "prospect_score", "heat_component", "source_u_component", "shift_1h_component", "value_volume_component",
+          "risk_penalty_multiplier", "independent_sources_u", "delta_score_1h", "prime_value_volume_count",
+          "primary_constituent_count", "catalyst_linked_count", "constituent_count",
+        ]),
+        sector_id: id, sector_name_ko: str(item.sector_name_ko) ?? id,
+        is_top_sector: bool(item.is_top_sector) ?? id === top, is_active_sector: item.is_active_sector === true,
+        bias_1h: str(item.bias_1h) ?? "MIXED", thesis_ko: str(item.thesis_ko) ?? "",
+        lit_bullish_cells: strArray(item.lit_bullish_cells) ?? [],
+        alerting_risk_cells: strArray(item.alerting_risk_cells) ?? [],
+      }];
+    }),
+    active_sector_stocks: normalizeDeskStocks(r.active_sector_stocks),
+    prime_value_volume_picks: normalizeDeskStocks(r.prime_value_volume_picks),
+    sell_desk_alerts: records(r.sell_desk_alerts).flatMap((item) => {
+      const ticker = str(item.ticker);
+      if (!ticker) return [];
+      return [{
+        ticker, name_ko: str(item.name_ko) ?? ticker, action: str(item.action) ?? "",
+        urgency: str(item.urgency) ?? "LOW", pnl_pct: num(item.pnl_pct),
+        stop_loss_ref: num(item.stop_loss_ref), take_profit_1_ref: num(item.take_profit_1_ref),
+        alert_level: str(item.alert_level) ?? "NONE", reason_ko: str(item.reason_ko) ?? "",
+      }];
+    }),
+    read_only_notice_ko: str(r.read_only_notice_ko) ?? "",
+  };
+}
+
 function marketDataMode(value: unknown): MarketDataMode | undefined {
   return (["LIVE_TOSS", "PUBLIC_DELAYED", "PUBLIC_KRX", "SHADOW"] as const).find((mode) => mode === value);
 }
@@ -778,6 +978,7 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
     ...(playbooks ? { playbooks } : {}),
     jarvis_briefing: normalizeJarvisBriefing(raw.jarvis_briefing),
     breaking_flashes: normalizeBreakingFlashes(raw.breaking_flashes),
+    sector_desk: normalizeSectorDesk(raw.sector_desk),
   };
 }
 
