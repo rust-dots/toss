@@ -1427,6 +1427,25 @@ impl Db {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Deletes health rows whose site id is not in the current spec set.
+    /// A removed connector must not keep a live health row.
+    pub fn retain_connector_health(&self, site_ids: &[String]) -> Result<usize, DbError> {
+        if site_ids.is_empty() {
+            return Ok(self.conn.execute("DELETE FROM connector_health", [])?);
+        }
+        let mut marks = String::new();
+        for (index, _) in site_ids.iter().enumerate() {
+            if index > 0 {
+                marks.push(',');
+            }
+            marks.push('?');
+        }
+        let sql = format!("DELETE FROM connector_health WHERE site_id NOT IN ({marks})");
+        Ok(self
+            .conn
+            .execute(&sql, rusqlite::params_from_iter(site_ids.iter()))?)
+    }
+
     /// Inserts a Jev decision.
     pub fn insert_jev_decision(
         &self,
@@ -2282,6 +2301,10 @@ mod tests {
         assert_eq!(fred.consecutive_failures, 0);
         assert_eq!(fred.tokens_available, 0.0);
         assert_eq!(fred.key_configured, 0);
+        db.retain_connector_health(&["fred".to_string()]).unwrap();
+        let kept = db.list_connector_health().unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].site_id, "fred");
     }
 
     #[test]

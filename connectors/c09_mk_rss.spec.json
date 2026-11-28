@@ -6,7 +6,7 @@
   "route_tier": "T1_OFFICIAL_FEED",
   "feasibility": "READY_NO_KEY",
   "method": "GET",
-  "url": "https://www.mk.co.kr/rss/30000001/",
+  "url": "https://www.mk.co.kr/rss/50200011/",
   "headers": { "User-Agent": "radial-cockpit/0.1" },
   "body_template": null,
   "poll_sec": 30,
@@ -22,14 +22,14 @@
       "pub_date": "item.pubDate",
       "category": "item.category"
     },
-    "notes": "매일경제 전체 RSS(30000001=전체 뉴스 채널). atom:link/nyt 네임스페이스 포함 RSS 2.0. 인증 불필요 실측 완료(200 OK, application/xml)."
+    "notes": "매일경제 공식 증권 RSS https://www.mk.co.kr/rss/50200011/. 실측(2026-11-29) HTTP 200."
   },
   "default_cells": ["C09-09"],
   "token_bucket_per_min": 2,
   "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c09_mk_rss",
-  "probe_override_url": "https://www.mk.co.kr/rss/30000001/",
+  "probe_override_url": "https://www.mk.co.kr/rss/50200011/",
   "limitations": [
-    "채널 번호(30000001)가 사이트 개편 시 변경될 수 있음 — 404/빈 피드 시 매경 RSS 페이지에서 재확인.",
+    "공식 증권 채널 50200011만 사용한다. 전체 채널 30000001은 쓰지 않는다.",
     "RSS 항목 수 최신 수십 건 한정."
   ],
   "fallback_site_id": "c09_edaily_rss",

@@ -23,10 +23,8 @@ const DART_SITES: &[&str] = &["c09_opendart_list", "c08_opendart_financials"];
 /// Text feeds whose runtime path is `ingest_parsed` → `match_cells_for_text`.
 /// One healthy-fresh sensor covers every `C01`–`C09` cell and no `C10` cell.
 const MULTI_SECTOR: &[&str] = &[
-    "c09_krx_kind_today",
     "c03_sec_edgar",
-    "c02_korea_gov_press",
-    "c08_kr_policy_press",
+    "c03_sec_8k_atom",
     "c09_einfomax_rss",
     "c09_hankyung_rss",
     "c09_mk_rss",
@@ -35,12 +33,13 @@ const MULTI_SECTOR: &[&str] = &[
     "c02_whitehouse_rss",
     "c02_bbc_world_rss",
     "c02_aljazeera_rss",
+    "c02_bis_rss",
     "c01_investing_kr_rss",
+    "c01_fed_press",
+    "c01_ecb_rss",
+    "c01_boj_rss",
     "c02_gdelt_v2_bulk",
-    "c03_trendforce",
-    "c01_yahoo_macro",
-    "c03_yahoo_semi",
-    "c04_yahoo_commodities",
+    "c04_eia_rss",
 ];
 
 const QUOTE_CELLS: &[&str] = &["C10-01", "C10-02", "C10-07", "C10-09"];
@@ -646,10 +645,10 @@ mod tests {
     }
 
     #[test]
-    fn yahoo_macro_healthy_fresh_covers_c01_through_c09() {
+    fn fed_press_healthy_fresh_covers_c01_through_c09() {
         let mut fixture = Fixture::new();
-        fixture.specs.push(spec("c01_yahoo_macro", &["C01-01"]));
-        fixture.health.push(health("c01_yahoo_macro", 1, Some(5)));
+        fixture.specs.push(spec("c01_fed_press", &["C01-01"]));
+        fixture.health.push(health("c01_fed_press", 1, Some(5)));
         let map = fixture.eval();
         for truth in c01_c09(&map) {
             assert_eq!(

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use cockpit_collector::fetcher::RawItemBuilder;
-use cockpit_collector::health::{env_satisfied, is_krx_kind_today, is_official_opendart};
+use cockpit_collector::health::is_official_opendart;
 use cockpit_collector::{CollectorScheduler, ConnectorSpec};
 use cockpit_core::catalog::route_text_to_cells;
 use cockpit_core::dedup::normalize_domain;
@@ -318,7 +318,6 @@ async fn run_collector_round(
     let mut ok_count = 0usize;
     let mut err_count = 0usize;
     let mut total_ingested = 0u64;
-    let has_opendart_key = env_satisfied("DART_API_KEY");
 
     while let Some((spec, outcome)) = stream.next().await {
         let remaining = scheduler.remaining_tokens_for(&spec.site_id);
@@ -348,8 +347,6 @@ async fn run_collector_round(
 
                 if is_official_opendart(&spec.site_id) {
                     *service.gate_mode.lock().unwrap() = GateMode::Live;
-                    service.freshness.lock().unwrap().record_success(ts_dt);
-                } else if !has_opendart_key && is_krx_kind_today(&spec.site_id) {
                     service.freshness.lock().unwrap().record_success(ts_dt);
                 }
 
@@ -412,23 +409,39 @@ async fn run_collector_round(
 /// rustls never completes that step, so the shared reqwest client times out
 /// and the Chrome UA fallback tarpits. Windows curl uses schannel, which
 /// renegotiates, and the spec UA is kept (a browser UA is not sent).
+///
+/// Split URLs for [`cockpit_parsers::FRED_CSV_SERIES`] are fetched with the
+/// spec User-Agent. A failed URL is skipped. `None` only when every URL
+/// fails, so the reqwest path remains.
 async fn fred_csv_via_curl(spec: &ConnectorSpec) -> Option<Vec<(Vec<u8>, u64, String)>> {
     if spec.site_id != "c01_fred_csv" {
         return None;
     }
-    let url = spec.url.clone();
     let user_agent = spec
         .headers
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
         .map(|(_, value)| value.clone())
         .unwrap_or_else(|| "radial-cockpit/0.1 (macro heatmap collector)".to_string());
-    let effective_url = url.clone();
-    let fetched = tokio::task::spawn_blocking(move || curl_http1_get(&url, &user_agent))
-        .await
-        .ok()
-        .flatten()?;
-    Some(vec![(fetched.0, fetched.1, effective_url)])
+    let urls = cockpit_parsers::split_fred_series_urls(cockpit_parsers::FRED_CSV_SERIES);
+    let mut payloads = Vec::new();
+    for url in urls {
+        let request_url = url.clone();
+        let user_agent = user_agent.clone();
+        let fetched =
+            tokio::task::spawn_blocking(move || curl_http1_get(&request_url, &user_agent))
+                .await
+                .ok()
+                .flatten();
+        if let Some((body, elapsed_ms)) = fetched {
+            payloads.push((body, elapsed_ms, url));
+        }
+    }
+    if payloads.is_empty() {
+        None
+    } else {
+        Some(payloads)
+    }
 }
 
 /// GET through `curl.exe --http1.1`. `None` when curl is missing or the
@@ -667,9 +680,8 @@ fn persist_health_one(
         .ok()
         .and_then(|rows| rows.into_iter().find(|r| r.site_id == h.site_id))
         .unwrap_or_default();
-    let is_dart_family = h.site_id.starts_with("c09_opendart")
-        || h.site_id == "c09_krx_kind_today"
-        || h.site_id == "c08_opendart_financials";
+    let is_dart_family =
+        h.site_id.starts_with("c09_opendart") || h.site_id == "c08_opendart_financials";
     let row = cockpit_core::ConnectorHealthRow {
         site_id: h.site_id.clone(),
         category: h.category.clone(),

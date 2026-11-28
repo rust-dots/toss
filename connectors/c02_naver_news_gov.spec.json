@@ -41,11 +41,11 @@
   "limitations": [
     "네이버 뉴스 검색 공식 Open API(무료 키, 일 25,000회). 막힌 한국 부처 사이트(외교부·기재부·국방부·방위사업청)의 폴백 원천.",
     "키 미보유로 실측 미실시(스키마는 공식 문서 기준). READY_NO_KEY가 아니므로 실측 의무 대상 아님.",
-    "언론 보도 경유라 trust_weight 0.6 - 공시급 확정 정보는 korea.kr 원문 링크로 상위 검증 권장."
+    "언론 보도 경유라 trust_weight 0.6. HTML 게시판 스크랩은 쓰지 않는다."
   ],
   "fallback_site_id": null,
   "spec_paths": [
-    "connectors/c02_korea_gov_press.spec.json"
+    "connectors/c02_bis_rss.spec.json"
   ],
   "spec_channels": [
     "search/news.json"

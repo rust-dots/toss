@@ -1,0 +1,26 @@
+{
+  "site_id": "c04_eia_rss",
+  "category": "C04",
+  "domain": "www.eia.gov",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.eia.gov/rss/{feed}",
+  "headers": { "User-Agent": "radial-cockpit/0.1 (official public data; contact@example.com)" },
+  "poll_sec": 900,
+  "trust_weight": 0.95,
+  "auth_env": [],
+  "extractors": { "type": "xml", "item": "rss.channel.item" },
+  "default_cells": ["C04-04", "C04-05", "C04-08", "C04-09", "C04-10", "C06-01"],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://www.eia.gov/rss/todayinenergy.xml",
+  "limitations": [
+    "EIA 공식 RSS. {feed}=todayinenergy.xml 과 press_rss.xml. 키 없는 경로다.",
+    "실측(2026-11-29): 두 URL 모두 HTTP 200. 수치 시계열은 c04_eia_api(키)가 담당한다."
+  ],
+  "fallback_site_id": "c04_eia_api",
+  "spec_paths": [],
+  "spec_channels": ["todayinenergy.xml", "press_rss.xml"]
+}

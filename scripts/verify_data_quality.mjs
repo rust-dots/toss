@@ -529,22 +529,7 @@ async function main() {
       continue;
     }
 
-    let result = await probeRoute(spec);
-    // KIND 당일 공시: 장외시간(자정~새벽)·주말에는 당일 0행이 정상 동작이다.
-    // 스펙 limitation("selDate=전일 처리 로직 필요") 계약에 따라 어제 날짜로 1회 폴백 프로브.
-    if (spec.site_id === "c09_krx_kind_today" && result.ok) {
-      const kindText = result.text ?? "";
-      if (!(kindText.match(/openDisclsViewer\('/g) ?? []).length) {
-        const y = new Date(Date.now() - 24 * 3600 * 1000);
-        const pad = (n) => String(n).padStart(2, "0");
-        const ymd = `${y.getFullYear()}-${pad(y.getMonth() + 1)}-${pad(y.getDate())}`;
-        const bodyFallback = String(spec.body_template ?? "").replaceAll("{TODAY_YYYY-MM-DD}", ymd);
-        if (bodyFallback) {
-          const fallback = await probeRoute(spec, bodyFallback);
-          if (fallback.ok) result = fallback;
-        }
-      }
-    }
+    const result = await probeRoute(spec);
     row.http_status = result.status || null;
     row.latency_ms = result.ms;
     if (result.error) {

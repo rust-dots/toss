@@ -792,6 +792,14 @@ async fn get_toss_order_readiness(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+async fn get_toss_quote_board(
+    service: State<'_, Arc<CockpitService>>,
+    symbol: Option<String>,
+) -> Result<Value, String> {
+    Ok(service.toss_quote_board_json(symbol.as_deref()).await)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 async fn submit_manual_order(
     service: State<'_, Arc<CockpitService>>,
     body: IpcJsonBody,
@@ -843,12 +851,13 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         get_account_summary,
         save_toss_credentials,
         get_toss_order_readiness,
+        get_toss_quote_board,
         submit_manual_order,
         cancel_manual_order,
     ]
 }
 
-/// Builds the Tauri application with all 22 desktop IPC commands registered.
+/// Builds the Tauri application with all 23 desktop IPC commands registered.
 pub fn run() {
     tauri::Builder::default()
         .setup(setup_service)
@@ -861,7 +870,7 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// Contract guard: only the 19 read/watch commands and the 3 explicit
+    /// Contract guard: only the 20 read/watch commands and the 3 explicit
     /// human-confirmed manual Toss commands may ever appear in this crate's
     /// handler registration.
     #[test]
@@ -887,6 +896,7 @@ mod tests {
             "get_account_summary",
             "save_toss_credentials",
             "get_toss_order_readiness",
+            "get_toss_quote_board",
             "submit_manual_order",
             "cancel_manual_order",
         ];
@@ -895,7 +905,7 @@ mod tests {
             "submit_manual_order",
             "cancel_manual_order",
         ];
-        assert_eq!(ALLOWED.len(), 22);
+        assert_eq!(ALLOWED.len(), 23);
         let mut non_order_count = 0usize;
         let mut manual_order_count = 0usize;
         for name in ALLOWED {
@@ -913,7 +923,7 @@ mod tests {
                 non_order_count += 1;
             }
         }
-        assert_eq!(non_order_count, 19);
+        assert_eq!(non_order_count, 20);
         assert_eq!(manual_order_count, 3);
     }
 

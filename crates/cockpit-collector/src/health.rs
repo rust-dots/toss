@@ -24,19 +24,14 @@ pub const CIRCUIT_OPEN_THRESHOLD: u32 = 3;
 /// Cooldown after which an `Open` circuit is promoted to `HalfOpen`.
 pub const CIRCUIT_COOLDOWN_MS: u64 = 120_000;
 
-/// Official OpenDART list and financials routes (not the KIND HTML fallback).
+/// Official OpenDART list and financials routes.
 pub fn is_official_opendart(site_id: &str) -> bool {
     matches!(site_id, "c09_opendart_list" | "c08_opendart_financials")
 }
 
-/// KRX KIND today-disclosure route.
-pub fn is_krx_kind_today(site_id: &str) -> bool {
-    site_id == "c09_krx_kind_today"
-}
-
 /// Site ids whose last success refreshes the DART freshness gate.
 fn refreshes_dart_gate(site_id: &str) -> bool {
-    is_official_opendart(site_id) || is_krx_kind_today(site_id)
+    is_official_opendart(site_id)
 }
 
 /// Circuit breaker state. Serializes as `snake_case`
@@ -80,7 +75,7 @@ impl<'de> Deserialize<'de> for CircuitState {
 /// One connector route's runtime health snapshot (Phase 3 dashboard model).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectorRuntimeHealth {
-    /// Connector id, e.g. `c01_yahoo_macro`.
+    /// Connector id, e.g. `c01_fred_csv`.
     pub site_id: String,
     /// Category window `C01`..`C10`.
     pub category: String,
@@ -402,15 +397,13 @@ mod tests {
     }
 
     #[test]
-    fn official_opendart_is_separate_from_krx_kind() {
+    fn official_opendart_alone_refreshes_the_dart_gate() {
         assert!(is_official_opendart("c09_opendart_list"));
         assert!(is_official_opendart("c08_opendart_financials"));
-        assert!(!is_official_opendart("c09_krx_kind_today"));
-        assert!(is_krx_kind_today("c09_krx_kind_today"));
-        assert!(!is_krx_kind_today("c08_opendart_financials"));
+        assert!(!is_official_opendart("c01_fed_press"));
         assert!(refreshes_dart_gate("c09_opendart_list"));
-        assert!(refreshes_dart_gate("c09_krx_kind_today"));
-        assert!(!refreshes_dart_gate("c01_yahoo_macro"));
+        assert!(refreshes_dart_gate("c08_opendart_financials"));
+        assert!(!refreshes_dart_gate("c01_fed_press"));
     }
 
     fn epoch_ms(iso: &str) -> u64 {
@@ -538,17 +531,17 @@ mod tests {
         assert_eq!(all.len(), 40);
         assert_eq!(all[0].site_id, specs[0].site_id);
 
-        let yahoo = tracker.site_health("c01_yahoo_macro").unwrap();
-        assert_eq!(yahoo.category, "C01");
-        assert_eq!(yahoo.circuit_state, CircuitState::Closed);
-        assert_eq!(yahoo.bucket_per_min, 6.0);
-        assert_eq!(yahoo.consecutive_failures, 0);
-        assert!(yahoo.last_success_at.is_none());
+        let fed = tracker.site_health("c01_fed_press").unwrap();
+        assert_eq!(fed.category, "C01");
+        assert_eq!(fed.circuit_state, CircuitState::Closed);
+        assert_eq!(fed.bucket_per_min, 2.0);
+        assert_eq!(fed.consecutive_failures, 0);
+        assert!(fed.last_success_at.is_none());
 
         // Built-in UA pseudo-keys are always satisfied; keyless routes too.
         assert!(
             tracker
-                .site_health("c03_trendforce")
+                .site_health("c03_sec_8k_atom")
                 .unwrap()
                 .key_configured
         );
@@ -627,15 +620,15 @@ mod tests {
 
     #[test]
     fn three_failures_open_circuit_then_half_open_after_cooldown() {
-        let mut tracker = SiteHealthTracker::from_specs(&[synthetic_spec("c09_krx_kind_today")]);
-        tracker.record_failure("c09_krx_kind_today", "e1", 1.0, "2026-11-27T00:00:00Z");
-        tracker.record_failure("c09_krx_kind_today", "e2", 1.0, "2026-11-27T00:01:00Z");
+        let mut tracker = SiteHealthTracker::from_specs(&[synthetic_spec("c09_opendart_list")]);
+        tracker.record_failure("c09_opendart_list", "e1", 1.0, "2026-11-27T00:00:00Z");
+        tracker.record_failure("c09_opendart_list", "e2", 1.0, "2026-11-27T00:01:00Z");
         assert_eq!(
-            tracker.circuit_state("c09_krx_kind_today"),
+            tracker.circuit_state("c09_opendart_list"),
             CircuitState::Closed
         );
-        tracker.record_failure("c09_krx_kind_today", "e3", 1.0, "2026-11-27T00:02:00Z");
-        let h = tracker.site_health("c09_krx_kind_today").unwrap();
+        tracker.record_failure("c09_opendart_list", "e3", 1.0, "2026-11-27T00:02:00Z");
+        let h = tracker.site_health("c09_opendart_list").unwrap();
         assert_eq!(h.consecutive_failures, 3);
         assert_eq!(h.circuit_state, CircuitState::Open);
         assert_eq!(h.last_error.as_deref(), Some("e3"));
@@ -644,19 +637,19 @@ mod tests {
         // Still inside the 120s cooldown.
         tracker.refresh_circuits(epoch_ms("2026-11-27T00:03:59Z"));
         assert_eq!(
-            tracker.circuit_state("c09_krx_kind_today"),
+            tracker.circuit_state("c09_opendart_list"),
             CircuitState::Open
         );
         // Cooldown elapsed: a probe (HalfOpen) is allowed.
         tracker.refresh_circuits(epoch_ms("2026-11-27T00:04:00Z"));
         assert_eq!(
-            tracker.circuit_state("c09_krx_kind_today"),
+            tracker.circuit_state("c09_opendart_list"),
             CircuitState::HalfOpen
         );
-        // Probe success closes the circuit.
-        tracker.record_success("c09_krx_kind_today", 90, 2.5, "2026-11-27T00:04:05Z");
+        // Probe success closes the circuit and refreshes the DART gate.
+        tracker.record_success("c09_opendart_list", 90, 2.5, "2026-11-27T00:04:05Z");
         assert_eq!(
-            tracker.circuit_state("c09_krx_kind_today"),
+            tracker.circuit_state("c09_opendart_list"),
             CircuitState::Closed
         );
         assert!(tracker.dart_last_ok_at().is_some());

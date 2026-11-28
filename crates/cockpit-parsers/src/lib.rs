@@ -24,7 +24,7 @@ pub mod krx_kind;
 pub mod quality;
 pub mod rss;
 
-pub use fred::{parse_fred_multi_csv, split_fred_series_urls};
+pub use fred::{parse_fred_multi_csv, split_fred_series_urls, FRED_CSV_SERIES};
 pub use gdelt::{parse_gdelt_export_zip, parse_lastupdate_txt, GdeltFiles};
 pub use html_feeds::{
     is_soft_error_page, parse_fsc_board_html, parse_korea_gov_press_html, parse_moef_board_html,
@@ -100,23 +100,10 @@ pub enum PayloadKind {
     EiaApi,
     /// GDELT bulk: lastupdate.txt then export zip (`c02_gdelt_v2_bulk`).
     GdeltBulk,
-    /// KRX KIND today disclosure (`c09_krx_kind_today`).
-    KrxKind,
-    /// korea.kr press release list (`c02_korea_gov_press`).
-    KoreaGovPress,
-    /// TrendForce press center list (`c03_trendforce`).
-    Trendforce,
-    /// FSC board list (`c08_kr_policy_press` fsc route).
-    FscBoard,
-    /// MOEF board list (`c08_kr_policy_press` moef route).
-    MoefBoard,
-    /// SSE SCFI JSON (`c05_sse_scfi`).
-    SseScfi,
     /// SEC EDGAR submissions JSON (`c03_sec_edgar`).
     SecEdgar,
-    /// Yahoo chart JSON (`c03_yahoo_semi`, `c04_yahoo_commodities`,
-    /// `c01_yahoo_macro`).
-    YahooChart,
+    /// US Treasury Fiscal Data JSON (`c05_fiscal_data`).
+    FiscalData,
     /// openFDA drugs JSON (`c07_openfda`).
     OpenFda,
     /// ClinicalTrials v2 JSON (`c07_clinicaltrials_v2`).
@@ -157,15 +144,8 @@ impl PayloadKind {
             "c01_koreaexim_fx" => Some(Self::KoreaEximFx),
             "c04_eia_api" => Some(Self::EiaApi),
             "c02_gdelt_v2_bulk" => Some(Self::GdeltBulk),
-            "c09_krx_kind_today" => Some(Self::KrxKind),
-            "c02_korea_gov_press" => Some(Self::KoreaGovPress),
-            "c03_trendforce" => Some(Self::Trendforce),
-            "c08_kr_policy_press" => Some(Self::FscBoard),
-            "c05_sse_scfi" => Some(Self::SseScfi),
             "c03_sec_edgar" => Some(Self::SecEdgar),
-            "c03_yahoo_semi" | "c04_yahoo_commodities" | "c01_yahoo_macro" => {
-                Some(Self::YahooChart)
-            }
+            "c05_fiscal_data" => Some(Self::FiscalData),
             "c07_openfda" => Some(Self::OpenFda),
             "c07_clinicaltrials_v2" => Some(Self::ClinicalTrials),
             "c09_opendart_list" => Some(Self::OpenDartList),
@@ -185,10 +165,17 @@ impl PayloadKind {
                 Some(Self::StockPriceJson)
             }
             "c01_investing_kr_rss"
+            | "c01_fed_press"
+            | "c01_ecb_rss"
+            | "c01_boj_rss"
             | "c02_aljazeera_rss"
             | "c02_bbc_world_rss"
+            | "c02_bis_rss"
             | "c02_google_news_geo_rss"
             | "c02_whitehouse_rss"
+            | "c03_sec_8k_atom"
+            | "c04_eia_rss"
+            | "c07_fda_press_rss"
             | "c09_edaily_rss"
             | "c09_einfomax_rss"
             | "c09_hankyung_rss"
@@ -213,9 +200,6 @@ pub fn parse_payload(
             // Unknown site ids: fall back to content sniffing for the two
             // most common wrappers so new routes degrade gracefully.
             if looks_like_html(bytes) {
-                if url.contains("pressReleaseList.do") {
-                    return html_feeds::parse_korea_gov_press_html(&decode_utf8_lossy(bytes));
-                }
                 return rss::parse_rss(&decode_utf8_lossy(bytes));
             }
             return Err(ParseError::UnknownSite(site_id.to_string()));
@@ -227,7 +211,7 @@ pub fn parse_payload(
             // The route serves lastupdate.txt (3 lines) or the export zip
             // itself depending on the poll step; sniff by content.
             if bytes.starts_with(b"PK") {
-                gdelt::parse_gdelt_export_zip(bytes, 50)
+                gdelt::parse_gdelt_export_zip(bytes, 50).map(|signals| gate_topic(site_id, signals))
             } else {
                 let txt = decode_utf8_lossy(bytes);
                 let files = gdelt::parse_lastupdate_txt(&txt)?;
@@ -252,27 +236,8 @@ pub fn parse_payload(
                 }])
             }
         }
-        PayloadKind::KrxKind => krx_kind::parse_kind_today_html(bytes),
-        PayloadKind::KoreaGovPress => {
-            html_feeds::parse_korea_gov_press_html(&decode_utf8_lossy(bytes))
-        }
-        PayloadKind::Trendforce => {
-            html_feeds::parse_trendforce_news_html(&decode_utf8_lossy(bytes))
-        }
-        PayloadKind::FscBoard | PayloadKind::MoefBoard => {
-            let html = decode_utf8_lossy(bytes);
-            if is_soft_error_page(&html) {
-                return Err(ParseError::SoftErrorPage(site_id.to_string()));
-            }
-            if url.contains("moef.go.kr") {
-                html_feeds::parse_moef_board_html(&html)
-            } else {
-                html_feeds::parse_fsc_board_html(&html)
-            }
-        }
-        PayloadKind::SseScfi => json_feeds::parse_sse_scfi(&decode_utf8_lossy(bytes)),
         PayloadKind::SecEdgar => json_feeds::parse_sec_edgar_submissions(&decode_utf8_lossy(bytes)),
-        PayloadKind::YahooChart => json_feeds::parse_yahoo_chart(&decode_utf8_lossy(bytes)),
+        PayloadKind::FiscalData => json_feeds::parse_fiscal_data(&decode_utf8_lossy(bytes)),
         PayloadKind::OpenFda => json_feeds::parse_openfda_drugs(&decode_utf8_lossy(bytes)),
         PayloadKind::ClinicalTrials => {
             json_feeds::parse_clinicaltrials_v2(&decode_utf8_lossy(bytes))
@@ -307,13 +272,45 @@ pub fn parse_payload(
             }
             rss::parse_rss(&text)
         }
-        PayloadKind::Rss => rss::parse_rss(&decode_utf8_lossy(bytes)),
+        PayloadKind::Rss => {
+            rss::parse_rss(&decode_utf8_lossy(bytes)).map(|signals| gate_topic(site_id, signals))
+        }
     }
 }
 
 /// Lossy UTF-8 decode for text protocols.
 pub fn decode_utf8_lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Drops off-topic headlines on the three broad world feeds.
+fn gate_topic(site_id: &str, signals: Vec<ParsedSignal>) -> Vec<ParsedSignal> {
+    match site_id {
+        "c02_bbc_world_rss" | "c02_aljazeera_rss" | "c02_gdelt_v2_bulk" => signals
+            .into_iter()
+            .filter(|signal| topic_keep(site_id, signal))
+            .collect(),
+        _ => signals,
+    }
+}
+
+fn topic_keep(site_id: &str, signal: &ParsedSignal) -> bool {
+    let blob = format!("{} {} {}", signal.title, signal.summary, signal.url);
+    if quality::mentions_geo_trade_energy_semi(&blob) {
+        return true;
+    }
+    site_id == "c02_gdelt_v2_bulk" && gdelt_tone_abs(signal) >= 5.0
+}
+
+fn gdelt_tone_abs(signal: &ParsedSignal) -> f64 {
+    let Some(rest) = signal.summary.split("tone ").nth(1) else {
+        return 0.0;
+    };
+    let num: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.')
+        .collect();
+    num.parse::<f64>().map(f64::abs).unwrap_or(0.0)
 }
 
 /// True when the first non-space bytes look like an HTML/XML document.
@@ -340,33 +337,33 @@ mod tests {
             "c01_investing_kr_rss",
             "c01_koreaexim_fx",
             "c01_upbit_ws",
-            "c01_yahoo_macro",
+            "c01_fed_press",
+            "c01_ecb_rss",
+            "c01_boj_rss",
             "c02_aljazeera_rss",
             "c02_bbc_world_rss",
+            "c02_bis_rss",
             "c02_gdelt_v2_bulk",
             "c02_google_news_geo_rss",
-            "c02_korea_gov_press",
             "c02_naver_news_gov",
             "c02_ustr_rss",
             "c02_whitehouse_rss",
             "c03_sec_edgar",
-            "c03_trendforce",
-            "c03_yahoo_semi",
+            "c03_sec_8k_atom",
             "c04_eia_api",
-            "c04_yahoo_commodities",
+            "c04_eia_rss",
             "c05_customs_10d",
             "c05_customs_hs_monthly",
-            "c05_sse_scfi",
+            "c05_fiscal_data",
             "c06_battery_materials",
             "c07_clinicaltrials_v2",
             "c07_openfda",
             "c08_fsc_stock_price",
-            "c08_kr_policy_press",
+            "c07_fda_press_rss",
             "c08_opendart_financials",
             "c09_edaily_rss",
             "c09_einfomax_rss",
             "c09_hankyung_rss",
-            "c09_krx_kind_today",
             "c09_mk_rss",
             "c09_naver_news_api",
             "c09_opendart_list",
@@ -386,6 +383,36 @@ mod tests {
     #[test]
     fn unknown_site_id_still_returns_none_kind() {
         assert_eq!(PayloadKind::from_site_id("c99_made_up"), None);
+    }
+
+    #[test]
+    fn bbc_payload_keeps_geo_trade_energy_semi_only() {
+        let xml = r#"<?xml version="1.0"?><rss><channel>
+      <item><title>Celebrity wedding photos</title><link>https://example.com/a</link></item>
+      <item><title>US tariff move hits semiconductor exports</title><link>https://example.com/b</link></item>
+    </channel></rss>"#;
+        let out = parse_payload(
+            "c02_bbc_world_rss",
+            "https://feeds.bbci.co.uk/news/world/rss.xml",
+            xml.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(out.len(), 1);
+        assert!(out[0].title.contains("tariff"));
+    }
+
+    #[test]
+    fn fiscal_data_payload_reads_average_rate() {
+        let body = r#"{"data":[{"record_date":"2026-10-31","security_desc":"Treasury Notes","avg_interest_rate_amt":"4.250"}]}"#;
+        let out = parse_payload(
+            "c05_fiscal_data",
+            "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates",
+            body.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(out.len(), 1);
+        assert!(out[0].title.contains("4.250"));
+        assert_eq!(out[0].published_at, "2026-10-31");
     }
 
     #[test]

@@ -47,13 +47,16 @@ it("검증된 셀과 출처만 수렴시키고 TRACE와 원천 클릭을 전달�
   const bearish = screen.getByTestId("scc-bear-intake");
   expect(bearish).toHaveTextContent("DART");
   expect(bearish).toHaveAttribute("data-flow-mask", "text");
-  expect(bearish).toHaveTextContent("C09-06");
+  expect(bearish).toHaveTextContent("유증·CB·BW");
   expect(bearish).not.toHaveTextContent("C10-06");
   expect(screen.getByTestId("scc-net-momentum")).toHaveTextContent("호재 1 악재 1");
   expect(screen.getByTestId("scc-card-fred:C03-01")).toHaveAttribute("data-flow-mask", "text");
   expect(screen.getByTestId("convergence-orb-readout")).toHaveTextContent("정상 70/100");
+  expect(screen.getByTestId("flow-verdict")).toHaveTextContent("삼성전자");
   expect(screen.getByTestId("convergence-orb-readout")).toContainElement(screen.getByTestId("signal-evidence-content"));
-  fireEvent.click(within(bullish).getByRole("button", { name: /TRACE FLOW/ }));
+  expect(screen.getByTestId("flow-verdict")).toHaveTextContent("녹색과 붉은색이 비슷합니다");
+  expect(screen.getByTestId("flow-verdict")).toHaveTextContent("삼성전자");
+  fireEvent.click(within(bullish).getByRole("button", { name: /이 종목 고르기/ }));
   expect(onTraceTicker).toHaveBeenCalledWith("005930");
   fireEvent.click(screen.getByTestId("signal-evidence-open"));
   expect(onSelectCell).toHaveBeenCalledWith("C03-01");

@@ -59,7 +59,7 @@ import { GlobalMoneyFlowStrip, deriveGlobalMoneyFlow } from "./components/Global
 import { SignalConvergenceCore, isVerifiedSignal } from "./components/SignalConvergenceCore";
 import type { KospiPrimePick } from "./components/KospiPrimePicks";
 import { TossConnectModal } from "./components/TossConnectModal";
-import { DecisionDesk } from "./components/SectorOrderDeck";
+import { DecisionDesk, type DirectOrderTarget } from "./components/SectorOrderDeck";
 import { krxTickKrw } from "./components/ManualOrderWindow";
 import { RadialWindow } from "./components/RadialWindow";
 import type { MarketPhase, ShadowScenario } from "./data/cells";
@@ -198,6 +198,8 @@ export default function App(): JSX.Element {
   const [connectOpen, setConnectOpen] = useState(false);
   const [sellReview, setSellReview] = useState<{ ticker: string; request: number } | null>(null);
   const [chosenTicker, setChosenTicker] = useState<string>();
+  const [clicked, setClicked] = useState<DirectOrderTarget>();
+  const stockChoiceIsExplicit = useRef(false);
   const [sessionOrders, setSessionOrders] = useState<SessionOrder[]>([]);
   const sessionLedger = useRef({ pending: false, uncertain: new Set<string>() });
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
@@ -1089,11 +1091,28 @@ export default function App(): JSX.Element {
     seenTickers.add(stock.ticker);
     return true;
   }).slice(0, 2);
+  const listedChoice = primePicks.some(({ stock }) => stock.ticker === chosenTicker);
   const topPrimeTicker = pickMode === "actionable" ? primePicks[0]?.stock.ticker : undefined;
-  const retainsChoice = pickMode === "actionable" && primePicks.some(({ stock }) => stock.ticker === chosenTicker);
+  const lead = (offline || demo ? [] : breakingFlashes ?? [])
+    .flatMap((flash) => flash.buy_candidates)
+    .find((stock) => stock.action === "BUY_CANDIDATE" && !stock.is_mine && stock.ticker.length === 6);
+  const keepChoice = listedChoice || clicked?.ticker === chosenTicker;
+  const orderTicker = keepChoice ? chosenTicker : topPrimeTicker ?? (primePicks.length === 0 ? lead?.ticker : undefined);
+  const direct = clicked?.ticker === orderTicker ? clicked : lead && orderTicker === lead.ticker ? orderTarget(lead) : undefined;
   useEffect(() => {
-    if (!retainsChoice) setChosenTicker(topPrimeTicker);
-  }, [retainsChoice, topPrimeTicker]);
+    if (listedChoice || clicked?.ticker === chosenTicker) return;
+    setChosenTicker(topPrimeTicker);
+  }, [listedChoice, clicked, chosenTicker, topPrimeTicker]);
+
+  function orderTarget(stock: FlashStockSelection): DirectOrderTarget {
+    const lastPrice = stock.current_price ?? 0;
+    return {
+    ticker: stock.ticker, name: stock.name_ko, lastPrice,
+    entry: stock.entry_guide ?? lastPrice, stop: stock.stop_loss_guide ?? 0, target: stock.take_profit_guide ?? 0,
+    side: stock.is_held ? "SELL" : "BUY",
+    buyBlock: stock.action === "AVOID_ENTRY" || stock.is_mine ? "이 종목은 지금 사지 마십시오." : undefined,
+    };
+  }
 
   function reviewSell(ticker: string): void {
     setSellReview((previous) => ({ ticker, request: (previous?.request ?? 0) + 1 }));
@@ -1205,10 +1224,21 @@ export default function App(): JSX.Element {
         <SignalConvergenceCore cells={signalCells} cellPresentation={cellPresentation} breakingFlashes={offline || demo ? [] : breakingFlashes}
           verifiedConnectorsCount={offline || demo ? 0 : connectorSummary?.verified_live_ok ?? 0}
           cellCounts={cellCounts} activeTraceTicker={traceTicker} onSelectCell={openEvidence}
+          onChooseStock={(stock) => { stockChoiceIsExplicit.current = true; setClicked(orderTarget(stock)); setChosenTicker(stock.ticker); setSellReview(null); }}
+          onLeadingStock={(stock) => {
+            if (stockChoiceIsExplicit.current || primePicks.length > 0) return;
+            if (!stock) {
+              setClicked((previous) => previous ? undefined : previous);
+              setChosenTicker((previous) => previous ? undefined : previous);
+              return;
+            }
+            setClicked((previous) => previous?.ticker === stock.ticker ? previous : orderTarget(stock));
+            setChosenTicker((previous) => previous === stock.ticker ? previous : stock.ticker);
+          }}
           onTraceTicker={(ticker) => void toggleTrace(ticker)} onTraceFlash={traceFlash} />
         <BreakingStrip flashes={breakingFlashes} cells={signalCells} onTrace={traceFlash} onOpen={() => setDetail("breaking")} />
-        <DecisionDesk picks={primePicks} chosenTicker={chosenTicker}
-          onChooseTicker={(ticker) => { setChosenTicker(ticker); setSellReview(null); }}
+        <DecisionDesk picks={primePicks} chosenTicker={orderTicker} direct={direct}
+          onChooseTicker={(ticker) => { stockChoiceIsExplicit.current = true; setClicked(undefined); setChosenTicker(ticker); setSellReview(null); }}
           emptyReason={entryPause ?? (pickMode === "reference" ? "장외 참고 · 검증된 후보 없음" : "검증된 KOSPI 대형주 후보 없음")}
           pickMode={pickMode} traceTicker={activeFlashTrace ? null : traceTicker} sellReview={sellReview} playbooks={playbooks}
           dartReady={dartReady} regularSessionOpen={regularSessionOpen} accountStatus={visibleAccount.status}

@@ -6,7 +6,7 @@
   "route_tier": "T0_OFFICIAL_REST",
   "feasibility": "READY_NO_KEY",
   "method": "GET",
-  "url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5",
+  "url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5&filter.overallStatus=RECRUITING&query.term=AREA%5BLeadSponsorClass%5DINDUSTRY%20AND%20(AREA%5BPhase%5DPHASE2%20OR%20AREA%5BPhase%5DPHASE3)",
   "headers": { "User-Agent": "radial-cockpit/0.1" },
   "body_template": null,
   "poll_sec": 300,
@@ -23,12 +23,12 @@
       "conditions": "$.studies[*].protocolSection.conditionsModule.conditions[*]",
       "sponsor": "$.studies[*].protocolSection.identificationModule.organization.fullName"
     },
-    "notes": "실시간 상태변경 감시: filter.advanced=AREA[LastUpdatePostDate]RANGE[YYYY-MM-DD,MAX] 파라미터로 최근 갱신 임상만 수신. 한국 바이오 기업 글로벌 임상은 sponsor/협력기관名 검색."
+    "notes": "공식 /api/v2/studies 만 사용한다. 내부 /api/int/studies 는 금지. 쿼리는 상업 스폰서(INDUSTRY), Phase 2/3, RECRUITING."
   },
   "default_cells": ["C07-01", "C07-02", "C07-03", "C07-04", "C07-05"],
   "token_bucket_per_min": 20,
   "rea_evidence_ref": "rea-evidence/jonghwan_http_probe_results.json#c07_clinicaltrials_v2",
-  "probe_override_url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5",
+  "probe_override_url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5&filter.overallStatus=RECRUITING&query.term=AREA%5BLeadSponsorClass%5DINDUSTRY%20AND%20(AREA%5BPhase%5DPHASE2%20OR%20AREA%5BPhase%5DPHASE3)",
   "limitations": [
     "인증 불필요이나 과도 호출 시 429 반환 가능(분당 수십 회 이하 권장).",
     "K-바이오 국내 임상(식약처 임상정보)은 미커버 — 글로벌 등록 임상만."

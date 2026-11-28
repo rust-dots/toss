@@ -59,10 +59,10 @@
   "limitations": [
     "무료 키 필요. 일 10,000건·분당 1,000회 — 15초 폴링 시 page_count=100으로 1일 예상 호출 5,760회 이내.",
     "키 없이 호출 시 HTML 에러 페이지 반환(실측) — status 필드 검증 필수.",
-    "실시간 공시는 KRX KIND(c09_krx_kind_today)가 1차, DART 목록은 법적 최종본 — 양쪽 병행 권장.",
+    "국내 공시의 법적 원천은 OpenDART다. KIND HTML/XHR은 사용하지 않는다.",
     "corp_code 빈 값 = 전체 기업 신규 공시 스트림."
   ],
-  "fallback_site_id": "c09_krx_kind_today",
+  "fallback_site_id": null,
   "spec_paths": [],
   "spec_channels": []
 }

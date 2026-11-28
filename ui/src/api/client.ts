@@ -308,6 +308,21 @@ export class ApiClient {
     };
   }
 
+  async getTossQuoteBoard(symbol: string): Promise<{ bids: { price: string; volume: string }[]; asks: { price: string; volume: string }[]; notice: string }> {
+    const path = `/api/toss/quote-board?symbol=${encodeURIComponent(symbol)}`;
+    const raw = await this.sectorTransport("get_toss_quote_board", { symbol }, path);
+    const record = isRecord(raw) ? raw : {};
+    const levels = (value: unknown) => Array.isArray(value)
+      ? value.flatMap((row) => isRecord(row) && typeof row.price === "string" && typeof row.volume === "string"
+        ? [{ price: row.price, volume: row.volume }] : [])
+      : [];
+    return {
+      bids: levels(record.bids),
+      asks: levels(record.asks),
+      notice: typeof record.notice_ko === "string" ? record.notice_ko : "토스 호가를 지금 가져오지 못했습니다.",
+    };
+  }
+
   async getBuyingPower(): Promise<string> {
     const r = orderRecord(await this.rest<unknown>("/api/toss/buying-power"), "buying_power");
     return integerText(r.cash_buying_power ?? r.cashBuyingPower ?? r.cash_buying_power_krw);

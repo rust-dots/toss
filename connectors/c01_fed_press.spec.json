@@ -1,0 +1,26 @@
+{
+  "site_id": "c01_fed_press",
+  "category": "C01",
+  "domain": "www.federalreserve.gov",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.federalreserve.gov/feeds/{feed}",
+  "headers": { "User-Agent": "radial-cockpit/0.1 (official public data; contact@example.com)" },
+  "poll_sec": 600,
+  "trust_weight": 0.97,
+  "auth_env": [],
+  "extractors": { "type": "xml", "item": "rss.channel.item" },
+  "default_cells": ["C01-03", "C01-05", "C01-07", "C01-08", "C01-10"],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://www.federalreserve.gov/feeds/press_all.xml",
+  "limitations": [
+    "연준 공식 보도자료 RSS. 수집은 {feed}=press_all.xml 과 press_monetary.xml 두 문서만 사용한다.",
+    "실측(2026-11-29): press_all.xml 200, press_monetary.xml 200."
+  ],
+  "fallback_site_id": "c01_fred_csv",
+  "spec_paths": [],
+  "spec_channels": ["press_all.xml", "press_monetary.xml"]
+}

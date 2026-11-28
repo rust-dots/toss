@@ -1,0 +1,36 @@
+{
+  "site_id": "c05_fiscal_data",
+  "category": "C05",
+  "domain": "api.fiscaldata.treasury.gov",
+  "protocol": "rest_json",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates?sort=-record_date&page[size]=5",
+  "headers": {
+    "User-Agent": "radial-cockpit/0.1 (official public data; contact@example.com)",
+    "Accept": "application/json"
+  },
+  "poll_sec": 1800,
+  "trust_weight": 0.97,
+  "auth_env": [],
+  "extractors": {
+    "type": "json",
+    "rows": "$.data[*]",
+    "date": "record_date",
+    "rate": "avg_interest_rate_amt",
+    "security": "security_desc"
+  },
+  "default_cells": ["C05-04"],
+  "token_bucket_per_min": 4,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates?sort=-record_date&page[size]=1",
+  "limitations": [
+    "미국 재무부 Fiscal Data 공식 OpenAPI. 키 없음. sort=-record_date 로 최신 평균금리를 받는다.",
+    "실측(2026-11-29): HTTP 200, data[0].record_date 와 avg_interest_rate_amt.",
+    "상하이운임(SCFI) 내부 XHR은 제거했다. 이 셀은 공식 국채 평균금리로 매핑을 유지한다."
+  ],
+  "fallback_site_id": "c01_fred_csv",
+  "spec_paths": ["fiscal_service/v2/accounting/od/avg_interest_rates"],
+  "spec_channels": ["rest_json"]
+}

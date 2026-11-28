@@ -1,0 +1,25 @@
+{
+  "site_id": "c02_bis_rss",
+  "category": "C02",
+  "domain": "www.bis.org",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.bis.org/doclist/cbspeeches.rss",
+  "headers": { "User-Agent": "radial-cockpit/0.1 (official public data; contact@example.com)" },
+  "poll_sec": 900,
+  "trust_weight": 0.94,
+  "auth_env": [],
+  "extractors": { "type": "xml", "item": "rss.channel.item" },
+  "default_cells": ["C08-06", "C08-07", "C08-09"],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://www.bis.org/doclist/cbspeeches.rss",
+  "limitations": [
+    "BIS 공식 중앙은행 연설 RSS. 실측(2026-11-29): HTTP 200. all_publications.rss 는 404라 이 피드를 쓴다."
+  ],
+  "fallback_site_id": "c02_bbc_world_rss",
+  "spec_paths": [],
+  "spec_channels": ["cbspeeches.rss"]
+}

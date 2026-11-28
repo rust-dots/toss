@@ -112,6 +112,25 @@ function validateSpec(spec, file) {
   if (typeof spec.url !== "string" || (!/^https?:\/\/|^wss?:\/\//.test(spec.url) && !(isLocalShadow && /^local:\/\//.test(spec.url)))) {
     errs.push(`url이 http(s)/ws(s) 형식이 아님: ${JSON.stringify(spec.url)}`);
   }
+  const routeBlob = `${spec.url}\n${spec.domain}\n${spec.probe_override_url ?? ""}`;
+  const forbiddenRoute = [
+    [/finance\.yahoo\.com/i, "비공식 Yahoo 차트 호스트"],
+    [/en\.sse\.net\.cn/i, "SSE 내부 XHR"],
+    [/kind\.krx\.co\.kr/i, "KRX KIND HTML/XHR"],
+    [/trendforce\.com/i, "TrendForce HTML 스크랩"],
+    [/\/api\/int\//i, "내부 비공개 API"],
+    [/ne-press\.json/i, "비공식 XHR"],
+    [/widgets\/latest\.json/i, "비공식 XHR"],
+  ];
+  for (const [re, why] of forbiddenRoute) {
+    if (re.test(routeBlob)) errs.push(`금지 수집 경로(${why}): ${spec.site_id}`);
+  }
+  if (spec.protocol === "html_xhr" || spec.protocol === "html_table") {
+    errs.push(`HTML 스크랩 프로토콜 금지: ${spec.protocol}`);
+  }
+  for (const name of Object.keys(spec.headers ?? {})) {
+    if (/^(x-requested-with|referer)$/i.test(name)) errs.push(`헤더 위장 금지: ${name}`);
+  }
   if (typeof spec.poll_sec !== "number" || spec.poll_sec < 0) errs.push("poll_sec는 0 이상 숫자여야 함");
   if (typeof spec.trust_weight !== "number" || spec.trust_weight < 0 || spec.trust_weight > 1) {
     errs.push("trust_weight는 0~1 숫자여야 함");

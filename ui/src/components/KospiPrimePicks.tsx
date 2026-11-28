@@ -25,13 +25,9 @@ export function KospiPrimePicks({ picks, selectedTicker, traceTicker, emptyReaso
   const [detailTicker, setDetailTicker] = useState<string>();
   const detail = picks.find(({ stock }) => stock.ticker === detailTicker);
   const detailPlan = detail?.stock.downside_shield;
-  const asOf = picks.flatMap((pick) => pick.evidence.map((e) => e.asOf)).filter((s): s is string => !!s && Number.isFinite(Date.parse(s)))
-    .sort((a,b) => Date.parse(b) - Date.parse(a))[0];
   return <div className="zone3-picks" data-testid="zone3-picks">
     <section className="kospi-prime-picks" data-testid="kospi-prime-picks" data-flow-mask="text" data-pick-mode={pickMode} aria-label="KOSPI 대형주 후보">
-      <h2 title={pickMode === "reference" ? "참고 · 당일 신규 진입 추천 잠금" : "참고 가이드 · 토스 주문은 직접 확인 · 손절가 체결 가정 · 비용 제외"}>KOSPI 대형주 후보 <small>{pickMode === "reference" ?
-        regularSessionOpen ? "신규 진입 잠금 · 참고" : "장외 참고" : ""} · {Math.min(picks.length, 2)}종목{pickMode === "reference" && <> · {asOf ?
-          new Date(asOf).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false }) + " KST" : "관측시각 미확인"}</>}</small></h2>
+      <h2 title="이름을 누르면 호가와 주문이 열립니다. 주문은 직접 확인 후에만 나갑니다.">지금 살 종목 <small>저평가이거나 흐름이 좋은 {Math.min(picks.length, 2)}종목{pickMode === "reference" ? regularSessionOpen ? " · 신규 매수는 잠금" : " · 장외 참고" : ""}</small></h2>
       {picks.length === 0 && <p className="empty-hint" data-testid="kospi-prime-picks-empty">{emptyReason}</p>}
       {picks.slice(0, 2).map(({ stock, recommendation, evidence }) => {
         const { ticker, name_ko: name, downside_shield: plan } = stock;
@@ -41,7 +37,7 @@ export function KospiPrimePicks({ picks, selectedTicker, traceTicker, emptyReaso
         return <article className="prime-pick" data-testid={`pick-${ticker}`} key={ticker} data-selected={selectedTicker === ticker}>
           <header>
             <button type="button" className="prime-pick-name" data-testid={`prime-pick-select-${ticker}`}
-              aria-pressed={selectedTicker === ticker} onClick={() => pickMode === "actionable" ? onSelect(ticker) : setDetailTicker(ticker)} title={`${name} ${ticker}`}>
+              aria-pressed={selectedTicker === ticker} onClick={() => { onSelect(ticker); onTrace(ticker); }} title={`${name} 호가와 주문`}>
               <strong>{name}</strong> <span>{ticker}</span>
             </button>
             {(grade === "A" || grade === "B") && score !== undefined &&
@@ -60,7 +56,7 @@ export function KospiPrimePicks({ picks, selectedTicker, traceTicker, emptyReaso
             <button type="button" className="tb-btn" onClick={() => setDetailTicker(ticker)} aria-label={name + " 후보 근거"}>
               근거 {evidence.length}</button>
             <button type="button" className="tb-btn" data-testid={`trace-toggle-${ticker}`}
-              aria-pressed={traceTicker === ticker} onClick={() => onTrace(ticker)}>TRACE FLOW</button>
+              aria-pressed={traceTicker === ticker} onClick={() => { onSelect(ticker); onTrace(ticker); }}>이 종목 고르기</button>
           </div>
         </article>;
       })}

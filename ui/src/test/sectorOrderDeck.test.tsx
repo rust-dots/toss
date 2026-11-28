@@ -107,8 +107,9 @@ describe("KOSPI 대형주와 토스 수동 주문", () => {
     actions.getTossOrderReadiness.mockResolvedValue({ ...(await actions.getTossOrderReadiness()), regular_session_open: false } as
       Awaited<ReturnType<typeof actions.getTossOrderReadiness>>);
     render(<Fixture actions={actions} />);
-    await screen.findByText("종목을 선택하세요");
+    await screen.findByText("토스 주문 권한 확인");
     expect(screen.getByTestId("kospi-prime-picks")).toHaveAttribute("data-pick-mode", "reference");
+    expect(within(screen.getByTestId("manual-order-window")).getByText(/삼성전자/)).toBeInTheDocument();
     expect(screen.getByTestId("manual-order-confirm")).toBeDisabled();
     expect(actions.submitManualOrder).not.toHaveBeenCalled();
   });
@@ -117,7 +118,7 @@ describe("KOSPI 대형주와 토스 수동 주문", () => {
     const actions = mockActions();
     render(<Fixture actions={actions} offline sell />);
     expect(screen.getByText("계좌 연결 확인 필요")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "매도 SELL" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "매도" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "토스 매도 주문 확정" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "계좌 조회" })).toBeDisabled();
     expect(actions.getTossOrderReadiness).not.toHaveBeenCalled();

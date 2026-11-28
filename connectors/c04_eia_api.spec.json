@@ -35,7 +35,7 @@
     "WTI 현물(PET.RWTC), 천연가스(Henry Hub NG.RNGWHHD), 전력망 RTO 데이터가 v2 대표 루트.",
     "C04-04 유가(WTI), C04-05 천연가스·LNG, C04-07 ESS·스마트그리드(전력망) 셀에 매핑."
   ],
-  "fallback_site_id": "c04_yahoo_commodities",
+  "fallback_site_id": "c04_eia_rss",
   "spec_paths": ["v2/{route}/data"],
   "spec_channels": ["rest_json"]
 }

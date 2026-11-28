@@ -92,6 +92,8 @@ fn clean_text(s: &str) -> String {
 /// Parses an RSS 2.0 or Atom feed into signals.
 pub fn parse_rss(xml: &str) -> Result<Vec<ParsedSignal>, ParseError> {
     let trimmed = xml.trim_start();
+    // One leading UTF-8 BOM. `trim_start` does not remove U+FEFF.
+    let trimmed = trimmed.strip_prefix('\u{FEFF}').unwrap_or(trimmed);
     if !trimmed.starts_with("<?xml") && !trimmed.starts_with('<') {
         return Err(ParseError::Malformed("not an xml document".to_string()));
     }
@@ -343,6 +345,17 @@ mod tests {
 <title>TrendForce</title>
 <entry><title>DRAM prices surge in 4Q26</title><link rel="alternate" href="https://www.trendforce.com/news/1.html"/><updated>2026-11-27T00:00:00Z</updated><summary>Memory prices are rising.</summary></entry>
 </feed>"#;
+
+    #[test]
+    fn parses_rss_with_leading_bom() {
+        let xml = "\u{FEFF}<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<rss><channel><item><title>이데일리 테스트</title>\
+<link>https://www.edaily.co.kr/a</link></item></channel></rss>";
+        let out = parse_rss(xml).expect("ok");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].title, "이데일리 테스트");
+        assert_eq!(out[0].url, "https://www.edaily.co.kr/a");
+    }
 
     #[test]
     fn parses_rss_items() {

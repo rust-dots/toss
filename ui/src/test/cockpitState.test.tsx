@@ -591,8 +591,10 @@ describe("조종석 인터랙션", () => {
     if (count) {
       expect(board).toHaveTextContent("장외 참고");
       fireEvent.click(within(board).getByTestId("prime-pick-select-005930"));
+      expect(screen.getByTestId("manual-order-window")).toHaveTextContent("005930");
+    } else {
+      expect(screen.getByTestId("manual-order-window")).toHaveTextContent("종목을 선택하세요");
     }
-    expect(screen.getByTestId("manual-order-window")).toHaveTextContent("종목을 선택하세요");
     expect(screen.getByTestId("manual-order-confirm")).toBeDisabled();
     expect(readiness).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();

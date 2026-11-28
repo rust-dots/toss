@@ -227,21 +227,10 @@ impl CollectorScheduler {
             .insert(site_id.to_string(), body_template.to_string());
     }
 
-    /// Registers the built-in POST body templates for known POST routes.
+    /// Kept so the collector startup call stays source-compatible.
     ///
-    /// Currently only `c09_krx_kind_today`: the evidenced KIND
-    /// today-disclosure form payload (`method=searchTodayDisclosureSub...`,
-    /// `currentPageSize=100`, no `selDate` so the server defaults to today)
-    /// matching the `cockpit_parsers::krx_kind` parse contract. POST routes
-    /// without a registered body fail in [`Self::build_request`], so live
-    /// collection should call this once after building the scheduler.
-    pub fn register_default_post_bodies(&mut self) {
-        self.set_post_body(
-            "c09_krx_kind_today",
-            "method=searchTodayDisclosureSub&currentPageSize=100&pageIndex=1\
-             &orderMode=0&orderStat=D&forward=todaydisclosure_sub&chose=S&todayFlag=Y",
-        );
-    }
+    /// Official routes are GET. There is no built-in HTML form body.
+    pub fn register_default_post_bodies(&mut self) {}
 
     /// Remaining token-bucket tokens for a site (`0.0` when unregistered).
     ///
@@ -425,27 +414,58 @@ impl CollectorScheduler {
         Some(out)
     }
 
-    /// Symbols walked for Yahoo chart routes whose URL contains `{symbol}`.
-    pub fn yahoo_symbols_for(site_id: &str) -> &'static [&'static str] {
-        match site_id {
-            "c03_yahoo_semi" => &["SOXX", "NVDA", "TSM", "MU"],
-            "c04_yahoo_commodities" => &["CL=F", "NG=F", "HG=F", "GC=F", "SI=F"],
-            _ => &[],
-        }
+    /// Multi-target official routes. Each row is
+    /// `(site_id, placeholder, values)` in collection order.
+    /// [`Self::build_requests`] is the only URL expander.
+    const ROUTE_FANOUT: &[(&str, &str, &[&str])] = &[
+        (
+            "c01_fed_press",
+            "{feed}",
+            &["press_all.xml", "press_monetary.xml"],
+        ),
+        (
+            "c01_ecb_rss",
+            "{feed}",
+            &["press.html", "fxref-usd.html", "fxref-krw.html"],
+        ),
+        (
+            "c04_eia_rss",
+            "{feed}",
+            &["todayinenergy.xml", "press_rss.xml"],
+        ),
+        (
+            "c03_sec_edgar",
+            "{cik}",
+            &[
+                "CIK0001045810",
+                "CIK0001046179",
+                "CIK0000723125",
+                "CIK0001730168",
+            ],
+        ),
+    ];
+
+    fn route_fanout(site_id: &str) -> Option<(&'static str, &'static [&'static str])> {
+        Self::ROUTE_FANOUT
+            .iter()
+            .find(|row| row.0 == site_id)
+            .map(|row| (row.1, row.2))
     }
 
-    /// Builds one request plan per Yahoo symbol, or a single plan otherwise.
+    /// Builds one request plan per fan-out value, or a single plan otherwise.
     ///
-    /// `c03_yahoo_semi` walks SOXX/NVDA/TSM/MU and `c04_yahoo_commodities`
-    /// walks CL=F/NG=F/HG=F/GC=F/SI=F. `{symbol}` is replaced in each URL.
+    /// Feed routes replace `{feed}`. `c03_sec_edgar` replaces `{cik}`
+    /// with the zero-padded CIKs. `^` in a symbol is percent-encoded as
+    /// `%5E`. `=` and `.` stay as written.
     pub fn build_requests(&self, spec: &ConnectorSpec) -> Result<Vec<RequestPlan>, String> {
-        let symbols = Self::yahoo_symbols_for(&spec.site_id);
-        if spec.url.contains("{symbol}") && !symbols.is_empty() {
-            let mut plans = Vec::with_capacity(symbols.len());
-            for symbol in symbols {
-                plans.push(self.build_request_inner(spec, Some(symbol))?);
+        if let Some((placeholder, values)) = Self::route_fanout(&spec.site_id) {
+            if spec.url.contains(placeholder) && !values.is_empty() {
+                let mut plans = Vec::with_capacity(values.len());
+                for value in values {
+                    plans.push(self.build_request_inner(spec, Some((placeholder, *value)))?);
+                }
+                return Ok(plans);
             }
-            return Ok(plans);
         }
         Ok(vec![self.build_request_inner(spec, None)?])
     }
@@ -454,25 +474,35 @@ impl CollectorScheduler {
     ///
     /// Returns the URL, resolved headers and optional POST body. `probe_
     /// override_url` is probe-only and ignored here: collection always uses
-    /// `spec.url`. The three Yahoo-family routes declare bare base URLs and
-    /// get their legal default query strings appended. When the URL contains
-    /// `{symbol}`, the first symbol of [`Self::yahoo_symbols_for`] is
-    /// substituted so a single-fetch caller still hits a real chart.
-    /// Secret `${ENV}`/`{ENV}` header placeholders are resolved from the
-    /// environment and never appear in error strings.
+    /// `spec.url`. Yahoo-family routes with no query get the legal default
+    /// chart query appended. When the URL contains a fan-out placeholder,
+    /// the first value is substituted so a single-fetch caller still hits a
+    /// real document. Secret `${ENV}`/`{ENV}` header placeholders are
+    /// resolved from the environment and never appear in error strings.
     pub fn build_request(&self, spec: &ConnectorSpec) -> Result<RequestPlan, String> {
-        let symbol = if spec.url.contains("{symbol}") {
-            Self::yahoo_symbols_for(&spec.site_id).first().copied()
+        let token = Self::route_fanout(&spec.site_id).and_then(|(placeholder, values)| {
+            if spec.url.contains(placeholder) {
+                values.first().copied().map(|value| (placeholder, value))
+            } else {
+                None
+            }
+        });
+        self.build_request_inner(spec, token)
+    }
+
+    /// Substitutes one fan-out value. Yahoo symbols encode `^` as `%5E`.
+    fn expand_route_token(placeholder: &str, value: &str) -> String {
+        if placeholder == "{symbol}" {
+            value.replace('^', "%5E")
         } else {
-            None
-        };
-        self.build_request_inner(spec, symbol)
+            value.to_string()
+        }
     }
 
     fn build_request_inner(
         &self,
         spec: &ConnectorSpec,
-        symbol: Option<&str>,
+        token: Option<(&str, &str)>,
     ) -> Result<RequestPlan, String> {
         if spec.protocol == Protocol::ShadowLocal {
             return Err("shadow_local route is not fetched over the network".to_string());
@@ -484,19 +514,8 @@ impl CollectorScheduler {
             ));
         }
         let mut url = spec.url.clone();
-        if let Some(symbol) = symbol {
-            url = url.replace("{symbol}", symbol);
-        }
-        // Base-path Yahoo-family URLs: the spec URL carries no query, so
-        // poll with the legal default (chart range/interval query). Only
-        // appended when the URL has no query component yet.
-        if !url.contains('?') {
-            match spec.site_id.as_str() {
-                "c01_yahoo_macro" | "c03_yahoo_semi" | "c04_yahoo_commodities" => {
-                    url.push_str("?range=1d&interval=1d");
-                }
-                _ => {}
-            }
+        if let Some((placeholder, value)) = token {
+            url = url.replace(placeholder, &Self::expand_route_token(placeholder, value));
         }
         let mut headers: Vec<(String, String)> = Vec::new();
         for (name, template) in &spec.headers {
@@ -715,19 +734,20 @@ impl CollectorScheduler {
         }
     }
 
-    /// Fetches every symbol plan for a Yahoo multi-symbol route.
+    /// Fetches every expanded plan for a multi-target route.
     ///
-    /// Routes without a `{symbol}` list delegate to [`Self::fetch_live_bytes`]
-    /// and return that single body. Multi-symbol routes issue one GET/POST
-    /// per expanded URL so SOXX/NVDA/TSM/MU and the commodity symbols are
-    /// all collected in one pass.
+    /// Routes without a fan-out list delegate to [`Self::fetch_live_bytes`]
+    /// and return that single body. Multi-target routes issue one GET/POST
+    /// per URL from [`Self::build_requests`].
     pub async fn fetch_symbol_bytes(
         &self,
         http: &reqwest::Client,
         spec: &ConnectorSpec,
     ) -> Result<Vec<(Vec<u8>, u64, String)>, CollectorError> {
-        let symbols = Self::yahoo_symbols_for(&spec.site_id);
-        if !(spec.url.contains("{symbol}") && symbols.len() > 1) {
+        let multi = Self::route_fanout(&spec.site_id).is_some_and(|(placeholder, values)| {
+            spec.url.contains(placeholder) && values.len() > 1
+        });
+        if !multi {
             return Ok(vec![self.fetch_live_bytes(http, spec).await?]);
         }
         if spec.protocol == Protocol::ShadowLocal || spec.method.eq_ignore_ascii_case("LOCAL") {
@@ -1011,13 +1031,13 @@ mod tests {
     fn open_circuit_excludes_site_and_fallback_takes_over() {
         let mut list = vec![
             synthetic_spec("c09_opendart_list"),
-            synthetic_spec("c09_krx_kind_today"),
+            synthetic_spec("c01_fed_press"),
         ];
         for spec in &mut list {
             spec.poll_sec = 15.0;
         }
         let mut s = CollectorScheduler::new(list);
-        s.set_fallback("c09_opendart_list", "c09_krx_kind_today");
+        s.set_fallback("c09_opendart_list", "c01_fed_press");
         // Trip the circuit on the primary route. Failures are stamped at
         // test epoch 60_000 ms so the cooldown base stays deterministic
         // even though `now_ms` starts at 0.
@@ -1036,10 +1056,10 @@ mod tests {
             .into_iter()
             .map(|d| d.spec.site_id.to_string())
             .collect();
-        assert_eq!(due, vec!["c09_krx_kind_today"], "open circuit excluded");
+        assert_eq!(due, vec!["c01_fed_press"], "open circuit excluded");
         // Fallback routing helper resolves the registered alternate.
         let fb = s.fallback_for("c09_opendart_list", now).unwrap();
-        assert_eq!(fb.site_id, "c09_krx_kind_today");
+        assert_eq!(fb.site_id, "c01_fed_press");
         // After the 120s cooldown the HalfOpen probe is allowed again
         // (circuit no longer blocks): cooldown base is 60_000 ms, so
         // `later` (= 121_000) is past 60_000 + 120_000.
@@ -1082,54 +1102,76 @@ mod tests {
         // SEC EDGAR's `${SEC_USER_AGENT}` resolves to the built-in UA and
         // no header value ever embeds a raw secret.
         let sec = s.spec("c03_sec_edgar").unwrap();
-        let (_, headers, body) = s.build_request(sec).unwrap();
+        let (sec_url, headers, body) = s.build_request(sec).unwrap();
         assert!(body.is_none());
         let ua = headers
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case("user-agent"))
             .unwrap();
         assert_eq!(ua.1, SEC_UA);
-
-        // BROWSER_UA routes resolve to the built-in browser UA.
-        let trend = s.spec("c03_trendforce").unwrap();
-        let (_, headers, _) = s.build_request(trend).unwrap();
-        let ua = headers
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case("user-agent"))
-            .unwrap();
-        assert_eq!(ua.1, BROWSER_UA);
-
-        // Base-path Yahoo route gets a legal default query.
-        let yahoo = s.spec("c01_yahoo_macro").unwrap();
-        let (url, _, _) = s.build_request(yahoo).unwrap();
-        assert!(url.contains("range=1d&interval=1d"), "{url}");
-
-        let semi = s.spec("c03_yahoo_semi").unwrap();
-        let semi_plans = s.build_requests(semi).unwrap();
-        assert_eq!(semi_plans.len(), 4);
-        for symbol in ["SOXX", "NVDA", "TSM", "MU"] {
-            assert!(
-                semi_plans
+        assert!(sec_url.contains("/CIK0001045810.json"), "{sec_url}");
+        assert!(!sec_url.contains("{cik}"), "{sec_url}");
+        let sec_plans = s.build_requests(sec).unwrap();
+        assert_eq!(
+            sec_plans
+                .iter()
+                .map(|(plan_url, _, _)| plan_url.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "https://data.sec.gov/submissions/CIK0001045810.json",
+                "https://data.sec.gov/submissions/CIK0001046179.json",
+                "https://data.sec.gov/submissions/CIK0000723125.json",
+                "https://data.sec.gov/submissions/CIK0001730168.json",
+            ]
+        );
+        assert!(sec_plans.iter().all(|(plan_url, plan_headers, _)| {
+            !plan_url.contains("{cik}")
+                && plan_headers
                     .iter()
-                    .any(|(plan_url, _, _)| plan_url.contains(&format!("/{symbol}?"))),
-                "{symbol} missing in {semi_plans:?}"
+                    .any(|(name, value)| name.eq_ignore_ascii_case("user-agent") && value == SEC_UA)
+        }));
+
+        let fed = s.spec("c01_fed_press").unwrap();
+        let fed_plans = s.build_requests(fed).unwrap();
+        assert_eq!(
+            fed_plans
+                .iter()
+                .map(|(plan_url, _, _)| plan_url.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "https://www.federalreserve.gov/feeds/press_all.xml",
+                "https://www.federalreserve.gov/feeds/press_monetary.xml",
+            ]
+        );
+        let ecb = s.spec("c01_ecb_rss").unwrap();
+        assert_eq!(s.build_requests(ecb).unwrap().len(), 3);
+        let eia = s.spec("c04_eia_rss").unwrap();
+        let eia_plans = s.build_requests(eia).unwrap();
+        assert!(eia_plans
+            .iter()
+            .any(|(plan_url, _, _)| { plan_url == "https://www.eia.gov/rss/todayinenergy.xml" }));
+        assert!(eia_plans
+            .iter()
+            .any(|(plan_url, _, _)| plan_url.ends_with("/press_rss.xml")));
+        let sec8k = s.spec("c03_sec_8k_atom").unwrap();
+        let (_, sec8k_headers, _) = s.build_request(sec8k).unwrap();
+        assert!(sec8k_headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("user-agent") && value == SEC_UA));
+        for spec in &s.specs {
+            let blob = format!("{} {}", spec.url, spec.domain);
+            assert!(
+                !blob.to_ascii_lowercase().contains("finance.yahoo.com"),
+                "{}",
+                spec.site_id
             );
-        }
-        assert!(semi_plans
-            .iter()
-            .all(|(plan_url, _, _)| !plan_url.contains("{symbol}")));
-        let (first, _, _) = s.build_request(semi).unwrap();
-        assert!(first.contains("/SOXX?"), "{first}");
-
-        let commodities = s.spec("c04_yahoo_commodities").unwrap();
-        let commodity_plans = s.build_requests(commodities).unwrap();
-        assert_eq!(commodity_plans.len(), 5);
-        for symbol in ["CL=F", "NG=F", "HG=F", "GC=F", "SI=F"] {
             assert!(
-                commodity_plans
-                    .iter()
-                    .any(|(plan_url, _, _)| plan_url.contains(&format!("/{symbol}?"))),
-                "{symbol} missing"
+                !spec
+                    .headers
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case("x-requested-with")),
+                "{}",
+                spec.site_id
             );
         }
 
@@ -1221,34 +1263,19 @@ mod tests {
     // ---- Wave 4: live-collection hardening tests ----
 
     #[test]
-    fn register_default_post_bodies_matches_krx_kind_contract() {
+    fn register_default_post_bodies_adds_no_form() {
         let mut s = CollectorScheduler::new(Vec::new());
         s.register_default_post_bodies();
-        let body = s.post_bodies.get("c09_krx_kind_today").unwrap();
-        // Contract with cockpit_parsers::krx_kind (searchTodayDisclosureSub).
-        assert!(body.starts_with("method=searchTodayDisclosureSub&"));
-        assert!(body.contains("currentPageSize=100"));
-        assert!(body.contains("pageIndex=1"));
-        assert!(body.contains("orderMode=0"));
-        assert!(body.contains("orderStat=D"));
-        assert!(body.contains("forward=todaydisclosure_sub"));
-        assert!(body.contains("chose=S"));
-        assert!(body.contains("todayFlag=Y"));
-        // build_request now succeeds for the real POST route.
+        assert!(s.post_bodies.is_empty());
         let specs = crate::spec::SpecLoader::new(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../connectors"),
         )
         .load_all()
         .unwrap();
-        let s = CollectorScheduler::new(specs);
-        let mut s = s;
-        s.register_default_post_bodies();
-        let kind = s.spec("c09_krx_kind_today").unwrap();
-        let (_, _, body) = s.build_request(kind).unwrap();
-        assert_eq!(
-            body.as_deref(),
-            s.post_bodies.get("c09_krx_kind_today").map(String::as_str)
-        );
+        assert!(specs
+            .iter()
+            .all(|spec| spec.site_id != "c09_krx_kind_today"));
+        assert!(specs.iter().all(|spec| spec.method != "POST"));
     }
 
     #[test]

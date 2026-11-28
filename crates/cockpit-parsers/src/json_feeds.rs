@@ -1242,6 +1242,44 @@ pub fn parse_eia_api(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError> {
     Ok(out)
 }
 
+/// Parses a US Treasury Fiscal Data `data[]` page.
+///
+/// Each row becomes one signal. `record_date` is the observation date and
+/// `avg_interest_rate_amt` is the average rate on that security.
+pub fn parse_fiscal_data(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError> {
+    let v: Value = serde_json::from_str(json_str)?;
+    let rows = v
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ParseError::Malformed("missing data".to_string()))?;
+    if rows.is_empty() {
+        return Err(ParseError::Malformed("empty data".to_string()));
+    }
+    let mut out = Vec::new();
+    for row in rows.iter().take(20) {
+        let date = row.get("record_date").and_then(Value::as_str).unwrap_or("");
+        let security = row
+            .get("security_desc")
+            .and_then(Value::as_str)
+            .unwrap_or("Treasury");
+        let rate = row
+            .get("avg_interest_rate_amt")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        out.push(ParsedSignal {
+            title: format!("US Treasury {security} avg rate {rate}%"),
+            url: "https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/"
+                .to_string(),
+            published_at: date.to_string(),
+            ticker_hints: Vec::new(),
+            polarity_hint: 0.0,
+            summary: format!("{security} average interest rate {rate}% on {date}"),
+            payload_json: row.to_string(),
+        });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

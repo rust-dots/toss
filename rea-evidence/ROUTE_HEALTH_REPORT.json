@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-28T13:26:41.065Z",
+  "generated_at": "2026-11-28T22:12:48.053Z",
   "tool": "scripts/verify_routes.mjs",
   "options": {
     "skip_live": false,
@@ -17,6 +17,16 @@
       "feasibility": "READY_NO_KEY"
     },
     {
+      "file": "connectors\\c01_boj_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_boj_rss",
+      "category": "C01",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
       "file": "connectors\\c01_bok_ecos.spec.json",
       "ok": true,
       "errors": [],
@@ -25,6 +35,26 @@
       "protocol": "rest_json",
       "route_tier": "T0_OFFICIAL_REST",
       "feasibility": "READY_WITH_FREE_KEY"
+    },
+    {
+      "file": "connectors\\c01_ecb_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_ecb_rss",
+      "category": "C01",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c01_fed_press.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c01_fed_press",
+      "category": "C01",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
     },
     {
       "file": "connectors\\c01_fred_api.spec.json",
@@ -77,16 +107,6 @@
       "feasibility": "READY_NO_KEY"
     },
     {
-      "file": "connectors\\c01_yahoo_macro.spec.json",
-      "ok": true,
-      "errors": [],
-      "site_id": "c01_yahoo_macro",
-      "category": "C01",
-      "protocol": "rest_json",
-      "route_tier": "T2_REA_PUBLIC_XHR",
-      "feasibility": "CONDITIONAL"
-    },
-    {
       "file": "connectors\\c02_aljazeera_rss.spec.json",
       "ok": true,
       "errors": [],
@@ -101,6 +121,16 @@
       "ok": true,
       "errors": [],
       "site_id": "c02_bbc_world_rss",
+      "category": "C02",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
+      "file": "connectors\\c02_bis_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c02_bis_rss",
       "category": "C02",
       "protocol": "rss",
       "route_tier": "T1_OFFICIAL_FEED",
@@ -125,16 +155,6 @@
       "protocol": "rss",
       "route_tier": "T3_FALLBACK",
       "feasibility": "CONDITIONAL"
-    },
-    {
-      "file": "connectors\\c02_korea_gov_press.spec.json",
-      "ok": true,
-      "errors": [],
-      "site_id": "c02_korea_gov_press",
-      "category": "C02",
-      "protocol": "html_xhr",
-      "route_tier": "T2_REA_PUBLIC_XHR",
-      "feasibility": "READY_NO_KEY"
     },
     {
       "file": "connectors\\c02_naver_news_gov.spec.json",
@@ -167,6 +187,16 @@
       "feasibility": "READY_NO_KEY"
     },
     {
+      "file": "connectors\\c03_sec_8k_atom.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c03_sec_8k_atom",
+      "category": "C03",
+      "protocol": "atom",
+      "route_tier": "T0_OFFICIAL_REST",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
       "file": "connectors\\c03_sec_edgar.spec.json",
       "ok": true,
       "errors": [],
@@ -175,26 +205,6 @@
       "protocol": "rest_json",
       "route_tier": "T0_OFFICIAL_REST",
       "feasibility": "READY_NO_KEY"
-    },
-    {
-      "file": "connectors\\c03_trendforce.spec.json",
-      "ok": true,
-      "errors": [],
-      "site_id": "c03_trendforce",
-      "category": "C03",
-      "protocol": "html_table",
-      "route_tier": "T2_REA_PUBLIC_XHR",
-      "feasibility": "CONDITIONAL"
-    },
-    {
-      "file": "connectors\\c03_yahoo_semi.spec.json",
-      "ok": true,
-      "errors": [],
-      "site_id": "c03_yahoo_semi",
-      "category": "C03",
-      "protocol": "rest_json",
-      "route_tier": "T2_REA_PUBLIC_XHR",
-      "feasibility": "CONDITIONAL"
     },
     {
       "file": "connectors\\c04_eia_api.spec.json",
@@ -207,14 +217,14 @@
       "feasibility": "READY_WITH_FREE_KEY"
     },
     {
-      "file": "connectors\\c04_yahoo_commodities.spec.json",
+      "file": "connectors\\c04_eia_rss.spec.json",
       "ok": true,
       "errors": [],
-      "site_id": "c04_yahoo_commodities",
+      "site_id": "c04_eia_rss",
       "category": "C04",
-      "protocol": "rest_json",
-      "route_tier": "T2_REA_PUBLIC_XHR",
-      "feasibility": "CONDITIONAL"
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
     },
     {
       "file": "connectors\\c05_customs_10d.spec.json",
@@ -237,13 +247,13 @@
       "feasibility": "READY_WITH_FREE_KEY"
     },
     {
-      "file": "connectors\\c05_sse_scfi.spec.json",
+      "file": "connectors\\c05_fiscal_data.spec.json",
       "ok": true,
       "errors": [],
-      "site_id": "c05_sse_scfi",
+      "site_id": "c05_fiscal_data",
       "category": "C05",
       "protocol": "rest_json",
-      "route_tier": "T2_REA_PUBLIC_XHR",
+      "route_tier": "T0_OFFICIAL_REST",
       "feasibility": "READY_NO_KEY"
     },
     {
@@ -267,6 +277,16 @@
       "feasibility": "READY_NO_KEY"
     },
     {
+      "file": "connectors\\c07_fda_press_rss.spec.json",
+      "ok": true,
+      "errors": [],
+      "site_id": "c07_fda_press_rss",
+      "category": "C07",
+      "protocol": "rss",
+      "route_tier": "T1_OFFICIAL_FEED",
+      "feasibility": "READY_NO_KEY"
+    },
+    {
       "file": "connectors\\c07_openfda.spec.json",
       "ok": true,
       "errors": [],
@@ -285,16 +305,6 @@
       "protocol": "rest_json",
       "route_tier": "T0_OFFICIAL_REST",
       "feasibility": "READY_WITH_FREE_KEY"
-    },
-    {
-      "file": "connectors\\c08_kr_policy_press.spec.json",
-      "ok": true,
-      "errors": [],
-      "site_id": "c08_kr_policy_press",
-      "category": "C08",
-      "protocol": "html_table",
-      "route_tier": "T2_REA_PUBLIC_XHR",
-      "feasibility": "CONDITIONAL"
     },
     {
       "file": "connectors\\c08_opendart_financials.spec.json",
@@ -334,16 +344,6 @@
       "category": "C09",
       "protocol": "rss",
       "route_tier": "T1_OFFICIAL_FEED",
-      "feasibility": "READY_NO_KEY"
-    },
-    {
-      "file": "connectors\\c09_krx_kind_today.spec.json",
-      "ok": true,
-      "errors": [],
-      "site_id": "c09_krx_kind_today",
-      "category": "C09",
-      "protocol": "html_xhr",
-      "route_tier": "T2_REA_PUBLIC_XHR",
       "feasibility": "READY_NO_KEY"
     },
     {
@@ -446,18 +446,51 @@
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 113,
+      "ms": 108,
       "format": "JSON",
       "final_url": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
       "sample": "[object Object]",
       "url": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"
     },
     {
+      "site_id": "c01_boj_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 226,
+      "format": "XML",
+      "final_url": "https://www.boj.or.jp/en/rss/whatsnew.xml",
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\" ?> <rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\"> <channel> <title>Bank of Japan：RSS</title> <link>http://www.boj.or.jp/en/rss/whatsnew.xml?id=1002</link> <atom:link href=\"http://www.boj.or…",
+      "url": "https://www.boj.or.jp/en/rss/whatsnew.xml"
+    },
+    {
+      "site_id": "c01_ecb_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 814,
+      "format": "XML",
+      "final_url": "https://www.ecb.europa.eu/rss/press.html",
+      "sample": "<?xml version=\"1.0\" encoding=\"utf-8\"?> <rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\"><channel> <title>ECB - European Central Bank</title><link>https://www.ecb.europa.eu/</link><description>Latest releases on the ECB website - …",
+      "url": "https://www.ecb.europa.eu/rss/press.html"
+    },
+    {
+      "site_id": "c01_fed_press",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 97,
+      "format": "XML",
+      "final_url": "https://www.federalreserve.gov/feeds/press_all.xml",
+      "sample": "<?xml version=\"1.0\" encoding=\"utf-8\" ?> <rss version=\"2.0\"> <channel> <title>FRB: Press Release - All Releases</title> <link><![CDATA[https://www.federalreserve.gov/feeds/feeds.htm]]></link> <description><![CDATA[All recent press releases f…",
+      "url": "https://www.federalreserve.gov/feeds/press_all.xml"
+    },
+    {
       "site_id": "c01_fred_csv",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 94,
+      "ms": 108,
       "format": "CSV",
       "final_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10",
       "sample": "observation_date,DGS10 1962-01-02,4.06 1962-01-03,4.03 1962-01-04,3.99 1962-01-05,4.02 1962-01-08,4.03 1962-01-09,4.05 1962-01-10,4.07 1962-01-11,4.08 1962-01-12,4.08 1962-01-15,4.10 1962-01-16,4.13 1962-01-17,4.12 1962-01-18,4.11 1962-01-1…",
@@ -468,10 +501,10 @@
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 111,
+      "ms": 141,
       "format": "XML",
       "final_url": "https://kr.investing.com/rss/news.rss",
-      "sample": "<?xml version=\"1.0\" encoding=\"utf-8\"?> <rss version=\"2.0\"> <channel> <title>모든 뉴스</title> <link>https://kr.investing.com</link> <item> <enclosure url=\"https://content-media.investing.com/news/LYNXMPEA9Q076_M.jpg\" length=\"29633\" type=\"image/…",
+      "sample": "<?xml version=\"1.0\" encoding=\"utf-8\"?> <rss version=\"2.0\"> <channel> <title>모든 뉴스</title> <link>https://kr.investing.com</link> <item> <enclosure url=\"https://content-media.investing.com/news/moved_LYNXMPEM3Q0WG_1200_L.jpg\" length=\"135320\" …",
       "url": "https://kr.investing.com/rss/news.rss"
     },
     {
@@ -479,29 +512,18 @@
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 49,
+      "ms": 82,
       "format": "JSON",
       "final_url": "https://api.upbit.com/v1/ticker?markets=KRW-BTC",
       "sample": "[object Object]",
       "url": "https://api.upbit.com/v1/ticker?markets=KRW-BTC"
     },
     {
-      "site_id": "c01_yahoo_macro",
-      "feasibility": "CONDITIONAL",
-      "status": "OK",
-      "http_status": 200,
-      "ms": 408,
-      "format": "JSON",
-      "final_url": "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X?range=5d&interval=1d",
-      "sample": "[object Object]",
-      "url": "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X?range=5d&interval=1d"
-    },
-    {
       "site_id": "c02_aljazeera_rss",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 204,
+      "ms": 247,
       "format": "XML",
       "final_url": "https://www.aljazeera.com/xml/rss/all.xml",
       "sample": "<rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:media=\"http://search.yahoo.com/mrss/\" > <channel> <atom:link href=\"https://www.aljazeera.com/xml/rss/all.xml\" rel=\"se…",
@@ -512,21 +534,32 @@
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 168,
+      "ms": 203,
       "format": "XML",
       "final_url": "https://feeds.bbci.co.uk/news/world/rss.xml",
       "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:atom=\"http://www.w3.org/2005/Atom\" version=\"2.0\" xmlns:media=\"http://search.yahoo.com/mrss…",
       "url": "https://feeds.bbci.co.uk/news/world/rss.xml"
     },
     {
+      "site_id": "c02_bis_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 798,
+      "format": "XML",
+      "final_url": "https://www.bis.org/doclist/cbspeeches.rss",
+      "sample": "<?xml version=\"1.0\" encoding=\"utf-8\"?> <rdf:RDF xmlns=\"http://purl.org/rss/1.0/\" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xm…",
+      "url": "https://www.bis.org/doclist/cbspeeches.rss"
+    },
+    {
       "site_id": "c02_gdelt_v2_bulk",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 338,
+      "ms": 754,
       "format": "TEXT",
       "final_url": "https://data.gdeltproject.org/gdeltv2/lastupdate.txt",
-      "sample": "49340 5d7b3260fa8a4bd33b9b0b728cdcdb9c http://data.gdeltproject.org/gdeltv2/20261128133000.export.CSV.zip 64779 653a0eae8d395bd1d7638927d5ddd0b3 http://data.gdeltproject.org/gdeltv2/20261128133000.mentions.CSV.zip 3093967 6a5794055cafa71b09…",
+      "sample": "36939 3a8225f5f14ae49b997687668a5417c0 http://data.gdeltproject.org/gdeltv2/20261128221500.export.CSV.zip 42166 109b7dc0ec6de1c38a318c41629d2927 http://data.gdeltproject.org/gdeltv2/20261128221500.mentions.CSV.zip 2187384 f22802b3659ee96386…",
       "url": "http://data.gdeltproject.org/gdeltv2/lastupdate.txt"
     },
     {
@@ -534,29 +567,18 @@
       "feasibility": "CONDITIONAL",
       "status": "OK",
       "http_status": 200,
-      "ms": 648,
+      "ms": 587,
       "format": "XML",
       "final_url": "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=USTR+tariff",
       "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><rss version=\"2.0\" xmlns:media=\"http://search.yahoo.com/mrss/\"><channel><generator>NFE/5.0</generator><title>\"USTR tariff\" - Google News</title><link>https://news.google.com/search?hl=e…",
       "url": "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=USTR+tariff"
     },
     {
-      "site_id": "c02_korea_gov_press",
-      "feasibility": "READY_NO_KEY",
-      "status": "OK",
-      "http_status": 200,
-      "ms": 160,
-      "format": "HTML",
-      "final_url": "https://www.korea.kr/briefing/pressReleaseList.do",
-      "sample": "<!DOCTYPE html> <html lang=\"ko\"> <head> <title>보도자료 | 브리핑룸 | 대한민국 정책브리핑</title> <meta charset=\"UTF-8\"> <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"> <meta name=\"keywords\" content=\"대한민국 정책브리핑,KOREA.KR,정책브리핑,정책포털,대한민국정책,대한민국,정부정책,정책,정…",
-      "url": "https://www.korea.kr/briefing/pressReleaseList.do"
-    },
-    {
       "site_id": "c02_ustr_rss",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 384,
+      "ms": 1681,
       "format": "HTML",
       "final_url": "https://ustr.gov/about-us/policy-offices/press-office/press-releases",
       "sample": "<!DOCTYPE html> <html lang=\"en\" dir=\"ltr\" prefix=\"content: http://purl.org/rss/1.0/modules/content/ dc: http://purl.org/dc/terms/ foaf: http://xmlns.com/foaf/0.1/ og: http://ogp.me/ns# rdfs: http://www.w3.org/2000/01/rdf-schema# schema: htt…",
@@ -567,117 +589,106 @@
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 140,
+      "ms": 141,
       "format": "XML",
       "final_url": "https://www.whitehouse.gov/news/feed/",
       "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:wfw=\"http://wellformedweb.org/CommentAPI/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:atom=\"http://www.w3.org/200…",
       "url": "https://www.whitehouse.gov/news/feed/"
     },
     {
+      "site_id": "c03_sec_8k_atom",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 5224,
+      "format": "XML",
+      "final_url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&owner=include&count=10&output=atom",
+      "sample": "<?xml version=\"1.0\" encoding=\"ISO-8859-1\" ?> <feed xmlns=\"http://www.w3.org/2005/Atom\"> <title>Latest Filings - Sat, 28 Nov 2026 17:12:58 EST</title> <link rel=\"alternate\" href=\"/cgi-bin/browse-edgar?action=getcurrent\"/> <link rel=\"self\" hr…",
+      "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&owner=include&count=10&output=atom"
+    },
+    {
       "site_id": "c03_sec_edgar",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 50,
+      "ms": 51,
       "format": "JSON",
       "final_url": "https://data.sec.gov/submissions/CIK0001045810.json",
       "sample": "{\"cik\":\"0001045810\",\"entityType\":\"operating\",\"sic\":\"3674\",\"sicDescription\":\"Semiconductors & Related Devices\",\"ownerOrg\":\"04 Manufacturing\",\"insiderTransactionForOwnerExists\":1,\"insiderTransactionForIssuerExists\":1,\"name\":\"NVIDIA CORP\",\"tic…",
       "url": "https://data.sec.gov/submissions/CIK0001045810.json"
     },
     {
-      "site_id": "c03_trendforce",
-      "feasibility": "CONDITIONAL",
-      "status": "OK",
-      "http_status": 200,
-      "ms": 225,
-      "format": "HTML",
-      "final_url": "https://www.trendforce.com/presscenter/news",
-      "sample": "<script> /* press-list-nav-fix */ window.addEventListener('scroll', function(e) { let Array = window.scroll(); let top = Array['top']; let dom = document.getElementById('press-list-nav-fix'); if ( top > 300) { dom.classList.add('press-list-…",
-      "url": "https://www.trendforce.com/presscenter/news"
-    },
-    {
-      "site_id": "c03_yahoo_semi",
-      "feasibility": "CONDITIONAL",
-      "status": "OK",
-      "http_status": 200,
-      "ms": 193,
-      "format": "JSON",
-      "final_url": "https://query1.finance.yahoo.com/v8/finance/chart/SOXX?range=1d&interval=1d",
-      "sample": "[object Object]",
-      "url": "https://query1.finance.yahoo.com/v8/finance/chart/SOXX?range=1d&interval=1d"
-    },
-    {
-      "site_id": "c04_yahoo_commodities",
-      "feasibility": "CONDITIONAL",
-      "status": "OK",
-      "http_status": 200,
-      "ms": 342,
-      "format": "JSON",
-      "final_url": "https://query1.finance.yahoo.com/v8/finance/chart/CL=F?range=1d&interval=1d",
-      "sample": "[object Object]",
-      "url": "https://query1.finance.yahoo.com/v8/finance/chart/CL=F?range=1d&interval=1d"
-    },
-    {
-      "site_id": "c05_sse_scfi",
+      "site_id": "c04_eia_rss",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 399,
+      "ms": 557,
+      "format": "XML",
+      "final_url": "https://www.eia.gov/rss/todayinenergy.xml",
+      "sample": "<?xml version=\"1.0\" encoding=\"ISO-8859-1\" ?> <?xml-stylesheet href=\"rss.xsl\" type=\"text/xsl\" media=\"screen\"?> <rss version=\"2.0\"> <channel> <title>Today in Energy</title> <link>http://www.eia.gov/todayinenergy</link> <description>Short, tim…",
+      "url": "https://www.eia.gov/rss/todayinenergy.xml"
+    },
+    {
+      "site_id": "c05_fiscal_data",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 390,
       "format": "JSON",
-      "final_url": "https://en.sse.net.cn/currentIndex?indexName=scfi",
+      "final_url": "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates?sort=-record_date&page[size]=1",
       "sample": "[object Object]",
-      "url": "https://en.sse.net.cn/currentIndex?indexName=scfi"
+      "url": "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates?sort=-record_date&page[size]=1"
     },
     {
       "site_id": "c07_clinicaltrials_v2",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 235,
+      "ms": 344,
       "format": "JSON",
-      "final_url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5",
-      "sample": "[object Object]",
-      "url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5"
+      "final_url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5&filter.overallStatus=RECRUITING&query.term=AREA%5BLeadSponsorClass%5DINDUSTRY%20AND%20(AREA%5BPhase%5DPHASE2%20OR%20AREA%5BPhase%5DPHASE3)",
+      "sample": "{\"studies\":[ {\"protocolSection\":{\"identificationModule\":{\"nctId\":\"NCT07801495\",\"orgStudyIdInfo\":{\"id\":\"CDDY391A12201\"},\"secondaryIdInfos\":[{\"id\":\"2025-524512-10\",\"type\":\"OTHER\",\"domain\":\"EU CTIS\"}],\"organization\":{\"fullName\":\"Novartis\",\"cla…",
+      "url": "https://clinicaltrials.gov/api/v2/studies?pageSize=5&filter.overallStatus=RECRUITING&query.term=AREA%5BLeadSponsorClass%5DINDUSTRY%20AND%20(AREA%5BPhase%5DPHASE2%20OR%20AREA%5BPhase%5DPHASE3)"
+    },
+    {
+      "site_id": "c07_fda_press_rss",
+      "feasibility": "READY_NO_KEY",
+      "status": "OK",
+      "http_status": 200,
+      "ms": 49,
+      "format": "XML",
+      "final_url": "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml",
+      "sample": "<?xml version=\"1.0\" encoding=\"utf-8\"?> <rss xmlns:dc=\"http://purl.org/dc/elements/1.1/\" version=\"2.0\" xml:base=\"http://www.fda.gov/\"> <channel> <title>FDA Press Releases RSS Feed</title> <link>http://www.fda.gov/</link> <description/> <lang…",
+      "url": "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml"
     },
     {
       "site_id": "c07_openfda",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 640,
+      "ms": 655,
       "format": "JSON",
-      "final_url": "https://api.fda.gov/drug/drugsfda.json?limit=5",
+      "final_url": "https://api.fda.gov/drug/drugsfda.json?search=submissions.submission_status:AP&limit=1",
       "sample": "[object Object]",
-      "url": "https://api.fda.gov/drug/drugsfda.json?limit=5"
-    },
-    {
-      "site_id": "c08_kr_policy_press",
-      "feasibility": "CONDITIONAL",
-      "status": "OK",
-      "http_status": 200,
-      "ms": 440,
-      "format": "HTML",
-      "final_url": "https://www.fsc.go.kr/no010101",
-      "sample": "<!DOCTYPE html> <html lang=\"ko\" class=\"ko\"> <head> <title> 보도자료 - 위원회 소식 - 알림마당 - 금융위원회</title> <meta charset=\"UTF-8\"> <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"> <meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0…",
-      "url": "https://www.fsc.go.kr/no010101"
+      "url": "https://api.fda.gov/drug/drugsfda.json?search=submissions.submission_status:AP&limit=1"
     },
     {
       "site_id": "c09_edaily_rss",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 27,
+      "ms": 28,
       "format": "XML",
-      "final_url": "http://rss.edaily.co.kr/edaily_news.xml",
-      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\" ?> <rss version=\"2.0\"> <channel> <title>이데일리 - 전체뉴스</title> <link>https://www.edaily.co.kr</link> <description>종합 경제정보 미디어 ⓒ 이데일리</description> <language>ko</language> <lastBuildDate>Sat, 28 Nov 2026 22:…",
-      "url": "http://rss.edaily.co.kr/edaily_news.xml"
+      "final_url": "http://rss.edaily.co.kr/stock_news.xml",
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\" ?> <rss version=\"2.0\"> <channel> <title>이데일리 - 주식/펀드뉴스</title> <link>http://www.edaily.co.kr/news/stock/</link> <description>종합 경제정보 미디어 ⓒ 이데일리</description> <language>ko</language> <lastBuildDate>Sun, 2…",
+      "url": "http://rss.edaily.co.kr/stock_news.xml"
     },
     {
       "site_id": "c09_einfomax_rss",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 61,
+      "ms": 59,
       "format": "XML",
       "final_url": "https://news.einfomax.co.kr/rss/allArticle.xml",
       "sample": "<?xml version=\"1.0\" encoding=\"utf-8\" ?> <rss version=\"2.0\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:sy=\"http://purl.org/rss/1.0/modules/syndication/\" xmlns:admin=\"http://webns.net/mvcb/\" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-…",
@@ -688,33 +699,22 @@
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 46,
+      "ms": 41,
       "format": "XML",
-      "final_url": "https://www.hankyung.com/feed/all-news",
-      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\"?> <rss version=\"2.0\"> <channel> <title><![CDATA[한국경제 | 전체뉴스]]></title> <link>https://www.hankyung.com/all-news</link> <language>ko</language> <copyright>Copyright (c) 2005 hankyung.com All rights reserve…",
-      "url": "https://www.hankyung.com/feed/all-news"
-    },
-    {
-      "site_id": "c09_krx_kind_today",
-      "feasibility": "READY_NO_KEY",
-      "status": "OK",
-      "http_status": 200,
-      "ms": 101,
-      "format": "HTML",
-      "final_url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do",
-      "sample": " <!DOCTYPE html> <html> <head> <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\" /> <meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\" /> <meta http-equiv=\"content-language\" content=\"kr\" /> <meta http-equiv=\"content-style…",
-      "url": "https://kind.krx.co.kr/disclosure/todaydisclosure.do"
+      "final_url": "https://www.hankyung.com/feed/finance",
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\"?> <rss version=\"2.0\"> <channel> <title><![CDATA[한국경제 | 뉴스 | 증권]]></title> <link>https://www.hankyung.com/all-news-finance</link> <language>ko</language> <copyright>Copyright (c) 2005 hankyung.com All rig…",
+      "url": "https://www.hankyung.com/feed/finance"
     },
     {
       "site_id": "c09_mk_rss",
       "feasibility": "READY_NO_KEY",
       "status": "OK",
       "http_status": 200,
-      "ms": 49,
+      "ms": 56,
       "format": "XML",
-      "final_url": "https://www.mk.co.kr/rss/30000001/",
+      "final_url": "https://www.mk.co.kr/rss/50200011/",
       "sample": "<?xml version='1.0' encoding='UTF-8'?> <rss xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:media=\"http://search.yahoo.com/mrss/\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:nyt=\"http://www.nytimes.com/namespaces/rss/2.0\" version=\"2.0\"…",
-      "url": "https://www.mk.co.kr/rss/30000001/"
+      "url": "https://www.mk.co.kr/rss/50200011/"
     },
     {
       "site_id": "c10_shadow_feed",

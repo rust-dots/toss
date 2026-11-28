@@ -415,6 +415,45 @@ const KRX_COMPANIES: &[ListedCompany] = &[
 const GLOBAL_TICKER_ALIASES: &[(&str, &str)] =
     &[("nvidia", "NVDA"), ("tsmc", "TSM"), ("tesla", "TSLA")];
 
+const GEO_TRADE_ENERGY_SEMI: &[&str] = &[
+    "tariff",
+    "sanction",
+    "semiconductor",
+    "chip",
+    "energy",
+    "oil",
+    "gas",
+    "lng",
+    "opec",
+    "geopolit",
+    "nato",
+    "taiwan",
+    "export control",
+    "embargo",
+    "pipeline",
+    "uranium",
+    "lithium",
+    "battery",
+    "war",
+    "crude",
+    "관세",
+    "반도체",
+    "에너지",
+    "원유",
+    "제재",
+    "수출통제",
+    "지정학",
+    "천연가스",
+];
+
+/// True when the text mentions geopolitics, tariffs, energy, or semiconductors.
+pub fn mentions_geo_trade_energy_semi(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    GEO_TRADE_ENERGY_SEMI
+        .iter()
+        .any(|key| lower.contains(key) || text.contains(key))
+}
+
 /// True when `title` is noise/spam/non-issue and should be dropped
 /// before it reaches the heatmap.
 ///
@@ -784,6 +823,15 @@ mod tests {
     fn no_hints_for_unrelated_text() {
         assert!(extract_ticker_hints("The quick brown fox").is_empty());
         assert!(extract_ticker_hints("").is_empty());
+    }
+
+    #[test]
+    fn geo_trade_energy_semi_matches_english_and_korean() {
+        assert!(mentions_geo_trade_energy_semi(
+            "US tariff move hits semiconductor exports"
+        ));
+        assert!(mentions_geo_trade_energy_semi("유가와 천연가스"));
+        assert!(!mentions_geo_trade_energy_semi("Celebrity wedding photos"));
     }
 
     #[test]

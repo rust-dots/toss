@@ -1,0 +1,26 @@
+{
+  "site_id": "c01_ecb_rss",
+  "category": "C01",
+  "domain": "www.ecb.europa.eu",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.ecb.europa.eu/rss/{feed}",
+  "headers": { "User-Agent": "radial-cockpit/0.1 (official public data; contact@example.com)" },
+  "poll_sec": 600,
+  "trust_weight": 0.96,
+  "auth_env": [],
+  "extractors": { "type": "xml", "item": "rss.channel.item" },
+  "default_cells": ["C02-05", "C02-06"],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://www.ecb.europa.eu/rss/press.html",
+  "limitations": [
+    "ECB 공식 RSS. {feed}=press.html, fxref-usd.html, fxref-krw.html.",
+    "실측(2026-11-29): 세 URL 모두 HTTP 200."
+  ],
+  "fallback_site_id": "c01_fed_press",
+  "spec_paths": [],
+  "spec_channels": ["press.html", "fxref-usd.html", "fxref-krw.html"]
+}

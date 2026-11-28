@@ -1,0 +1,26 @@
+{
+  "site_id": "c07_fda_press_rss",
+  "category": "C07",
+  "domain": "www.fda.gov",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml",
+  "headers": { "User-Agent": "radial-cockpit/0.1 (official public data; contact@example.com)" },
+  "poll_sec": 600,
+  "trust_weight": 0.95,
+  "auth_env": [],
+  "extractors": { "type": "xml", "item": "rss.channel.item" },
+  "default_cells": ["C07-01", "C07-06"],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml",
+  "limitations": [
+    "FDA 공식 보도자료 RSS. 셀은 C07만 쓴다. 승인 원장은 c07_openfda drugsfda.json 이 담당한다.",
+    "실측(2026-11-29): HTTP 200."
+  ],
+  "fallback_site_id": "c07_openfda",
+  "spec_paths": [],
+  "spec_channels": ["press-releases"]
+}

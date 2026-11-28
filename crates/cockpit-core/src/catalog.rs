@@ -506,18 +506,20 @@ fn rest_follows(text: &str, mut at: usize, rest: &[&str]) -> bool {
 pub fn is_cross_sector_site(site_id: &str) -> bool {
     matches!(
         site_id,
-        "c09_krx_kind_today"
-            | "c09_opendart_list"
+        "c09_opendart_list"
             | "c09_einfomax_rss"
             | "c09_hankyung_rss"
             | "c09_mk_rss"
             | "c09_edaily_rss"
             | "c09_naver_news_api"
             | "c01_investing_kr_rss"
-            | "c02_korea_gov_press"
+            | "c01_fed_press"
+            | "c01_ecb_rss"
+            | "c01_boj_rss"
+            | "c02_bis_rss"
             | "c02_naver_news_gov"
-            | "c08_kr_policy_press"
             | "c03_sec_edgar"
+            | "c03_sec_8k_atom"
     )
 }
 
@@ -559,6 +561,9 @@ pub fn route_text_to_cells(
                 cell_strs.push(cell.clone());
             }
         }
+    }
+    if site_id.starts_with("c07_") {
+        cell_strs.retain(|cell| cell.starts_with("C07-"));
     }
     cell_strs
 }
@@ -1069,6 +1074,20 @@ mod tests {
                 .any(|id| id.starts_with("C04") || id.starts_with("C06")),
             "{trial:?}"
         );
+        assert!(
+            clinical.iter().all(|id| id.starts_with("C07-")),
+            "{clinical:?}"
+        );
+        let leaked = route_text_to_cells(
+            &cat,
+            "c07_fda_press_rss",
+            "C07",
+            &["C06-02".to_string(), "C07-01".to_string()],
+            "FDA Approves First Treatment for Limb-Girdle Muscular Dystrophy",
+            &[],
+            0.0,
+        );
+        assert!(leaked.iter().all(|id| id.starts_with("C07-")), "{leaked:?}");
 
         let blockade = route_text_to_cells(
             &cat,

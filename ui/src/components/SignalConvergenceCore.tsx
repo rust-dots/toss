@@ -1,18 +1,19 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { BreakingFlashVerdict, CellCounts, CellPresentation, CellView, FlashStockSelection } from "../api/types";
 import { CELL_BY_ID } from "../data/cells";
 
 const SOURCE_LABEL: Record<string, string> = {
   c01_fred_api: "FRED", c01_fred_csv: "FRED", c01_bok_ecos: "BOK", c01_koreaexim_fx: "EXIM",
-  c01_binance_ws: "BINANCE", c01_upbit_ws: "UPBIT", c01_investing_kr_rss: "INVESTING", c01_yahoo_macro: "YAHOO",
-  c02_gdelt_v2_bulk: "GDELT", c02_ustr_rss: "USTR", c02_whitehouse_rss: "WH.GOV", c02_korea_gov_press: "KR.GOV",
+  c01_binance_ws: "BINANCE", c01_upbit_ws: "UPBIT", c01_investing_kr_rss: "INVESTING", c01_fed_press: "FED",
+  c01_ecb_rss: "ECB", c01_boj_rss: "BOJ",
+  c02_gdelt_v2_bulk: "GDELT", c02_ustr_rss: "USTR", c02_whitehouse_rss: "WH.GOV", c02_bis_rss: "BIS",
   c02_bbc_world_rss: "BBC", c02_aljazeera_rss: "ALJAZEERA",
-  c03_sec_edgar: "SEC", c03_trendforce: "TRENDFORCE", c03_yahoo_semi: "SOXX",
-  c04_eia_api: "EIA", c04_yahoo_commodities: "COMMODITY",
-  c05_customs_10d: "관세청", c05_customs_hs_monthly: "관세청", c05_sse_scfi: "SCFI",
-  c07_openfda: "FDA", c07_clinicaltrials_v2: "NIH", c08_fsc_stock_price: "금융위",
-  c08_opendart_financials: "DART", c08_kr_policy_press: "정책브리핑", c09_opendart_list: "DART",
-  c09_krx_kind_today: "KRX", c09_naver_news_api: "NAVER", c09_einfomax_rss: "연합인포맥스",
+  c03_sec_edgar: "SEC", c03_sec_8k_atom: "SEC 8-K",
+  c04_eia_api: "EIA", c04_eia_rss: "EIA",
+  c05_customs_10d: "관세청", c05_customs_hs_monthly: "관세청", c05_fiscal_data: "TREASURY",
+  c07_openfda: "FDA", c07_fda_press_rss: "FDA", c07_clinicaltrials_v2: "NIH", c08_fsc_stock_price: "금융위",
+  c08_opendart_financials: "DART", c09_opendart_list: "DART",
+  c09_naver_news_api: "NAVER", c09_einfomax_rss: "연합인포맥스",
   c09_edaily_rss: "이데일리", c09_hankyung_rss: "한경", c09_mk_rss: "매경",
   c10_toss_openapi_rest: "TOSS", c10_toss_openapi_ws: "TOSS",
 };
@@ -37,6 +38,8 @@ export interface SignalConvergenceCoreProps {
   activeTraceTicker?: string | null;
   onSelectCell: (cellId: string) => void;
   onTraceTicker: (ticker: string) => void;
+  onChooseStock?: (stock: FlashStockSelection) => void;
+  onLeadingStock?: (stock: FlashStockSelection | undefined) => void;
   onTraceFlash?: (flash: BreakingFlashVerdict, stock: FlashStockSelection, cells: string[]) => void;
 }
 
@@ -109,7 +112,7 @@ function subscribeWide(callback: () => void): () => void {
 
 export function SignalConvergenceCore({
   cells, cellPresentation, breakingFlashes = [], verifiedConnectorsCount, cellCounts, activeTraceTicker,
-  onSelectCell, onTraceTicker, onTraceFlash,
+  onSelectCell, onTraceTicker, onChooseStock, onLeadingStock, onTraceFlash,
 }: SignalConvergenceCoreProps): JSX.Element {
   const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia?.(WIDE_QUERY).matches ?? false);
   const activeCells = new Map([...cells].filter(([id]) => cellPresentation.get(id)?.kind === "live-active"));
@@ -119,6 +122,23 @@ export function SignalConvergenceCore({
   const bullShare = entries.length ? bullish.length / entries.length : 0;
   const bearShare = entries.length ? bearish.length / entries.length : 0;
   const leading = entries[0];
+  const tilt = bullish.length - bearish.length;
+  const flowLine = tilt > 0
+    ? "녹색이 더 많습니다. 이 방향은 경기가 받칩니다."
+    : tilt < 0
+      ? "붉은색이 더 많습니다. 이 방향은 사지 마십시오."
+      : "녹색과 붉은색이 비슷합니다. 한 종목만 고르십시오.";
+  const leadStock = leading?.stock;
+  const leadTicker = leadStock?.ticker;
+  useEffect(() => {
+    onLeadingStock?.(leadStock);
+  }, [leadStock, leadTicker, onLeadingStock]);
+  const leadName = leadStock?.name_ko;
+  const leadLine = !leadName
+    ? "종목은 아래 후보에서 고르십시오."
+    : leading?.side === "bull"
+      ? `지금 볼 종목은 ${leadName}입니다.`
+      : `${leadName}은 피하십시오.`;
 
   function renderIntake(side: "bull" | "bear", items: IntakeEntry[]): JSX.Element {
     const label = side === "bull" ? "호재" : "악재";
@@ -136,13 +156,16 @@ export function SignalConvergenceCore({
               title={`${item.source} · ${item.cellId} · ${item.headline}`}>
               <span className="scc-item-meta">
                 <span className="scc-source-tag">{item.source}</span>
-                <span className="scc-cell-id">{item.cellId}</span>
               </span>
               <span className="scc-headline">{item.headline}</span>
             </button>
             {stock && <button type="button" className={`scc-trace-btn${activeTraceTicker === stock.ticker ? " on" : ""}`}
-              aria-label={`${item.cellId} ${stock.ticker} TRACE FLOW`} aria-pressed={activeTraceTicker === stock.ticker}
-              onClick={() => flash && onTraceFlash ? onTraceFlash(flash, stock, [item.cellId]) : onTraceTicker(stock.ticker)}>TRACE FLOW</button>}
+              aria-label={`${stock.name_ko} 이 종목 고르기`} aria-pressed={activeTraceTicker === stock.ticker}
+              onClick={() => {
+                onChooseStock?.(stock);
+                if (flash && onTraceFlash) onTraceFlash(flash, stock, [item.cellId]);
+                else onTraceTicker(stock.ticker);
+              }}>이 종목 고르기</button>}
           </li>;
         })}
         {!items.length && <li className="scc-empty" data-flow-mask="text">검증된 {label} 없음</li>}
@@ -150,11 +173,10 @@ export function SignalConvergenceCore({
     </div>;
   }
 
-  return <section className="signal-convergence-core" data-testid="signal-convergence-core" aria-label="검증 신호 수렴">
+  return <section className="signal-convergence-core" data-testid="signal-convergence-core" data-flow-tilt={tilt > 0 ? "bull" : tilt < 0 ? "bear" : "even"} aria-label="검증 신호 수렴">
     <header className="scc-header" data-flow-mask="text" data-error-count={cellCounts.error}>
-      <strong>검증 신호 수렴</strong>
-      <span>검증 커넥터 {verifiedConnectorsCount}개{cellCounts.error > 0 &&
-        <> · <span className="signal-risk">수집 오류 {cellCounts.error}칸</span></>}</span>
+      <strong title={`검증 커넥터 ${verifiedConnectorsCount}개`}>세계 흐름{cellCounts.error > 0 && <span className="signal-risk"> · 수집 오류 {cellCounts.error}칸</span>}</strong>
+      <span className="flow-verdict" data-testid="flow-verdict">{flowLine} {leadLine}</span>
     </header>
     <div data-flow-crossbar aria-hidden="true" />
     <div className="scc-grid">

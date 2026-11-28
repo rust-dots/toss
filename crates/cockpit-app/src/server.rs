@@ -439,6 +439,20 @@ async fn toss_order_readiness(
     .into_response()
 }
 
+/// `GET /api/toss/quote-board`. Read-only prices. Does not submit an order.
+async fn toss_quote_board(
+    State(state): State<AppState>,
+    Query(query): Query<TossSymbolQuery>,
+) -> Response {
+    Json(
+        state
+            .service
+            .toss_quote_board_json(query.symbol.as_deref())
+            .await,
+    )
+    .into_response()
+}
+
 /// `GET /api/toss/buying-power`.
 async fn toss_buying_power(State(state): State<AppState>) -> Response {
     match state.service.toss_buying_power_json().await {
@@ -666,6 +680,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/breaking", get(breaking))
         .route("/api/sector-desk", get(sector_desk))
         .route("/api/toss/order-readiness", get(toss_order_readiness))
+        .route("/api/toss/quote-board", get(toss_quote_board))
         .route("/api/toss/buying-power", get(toss_buying_power))
         .route("/api/toss/sellable-quantity", get(toss_sellable_quantity))
         .route("/api/toss/manual-orders", post(toss_submit_manual_order))

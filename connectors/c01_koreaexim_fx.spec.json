@@ -43,9 +43,9 @@
     "www.koreaexim.go.kr 호스트는 TLS 인증서 체인 오류(unable to verify the first certificate)와 ECONNRESET이 동시 관찰됨 - 반드시 oapi 호스트 사용.",
     "발표가 하루 1회이므로 장중 폴링은 30분 이상 간격으로 충분."
   ],
-  "fallback_site_id": "c01_yahoo_macro",
+  "fallback_site_id": "c01_fed_press",
   "spec_paths": [
-    "connectors/c01_yahoo_macro.spec.json"
+    "connectors/c01_fed_press.spec.json"
   ],
   "spec_channels": [
     "AP01/USD",

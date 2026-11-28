@@ -483,10 +483,12 @@ impl Default for PublicQuoteClient {
 }
 
 impl PublicQuoteClient {
-    /// Creates a client targeting `https://query1.finance.yahoo.com` with a
-    /// 6-second timeout and a browser User-Agent.
+    /// Live public quotes do not call an unofficial chart host.
+    ///
+    /// Tests pass an explicit base URL. Production callers get an inert
+    /// client until an official quote route is configured.
     pub fn new() -> Self {
-        Self::with_base_url("https://query1.finance.yahoo.com")
+        Self::with_base_url("http://127.0.0.1:9")
     }
 
     /// Creates a client targeting a custom base URL (used for local mock tests).
@@ -532,6 +534,14 @@ impl PublicQuoteClient {
     }
 
     async fn fetch_one_readonly(&self, ticker: &str) -> Option<PublicQuoteSnapshot> {
+        let host = self.base_url.to_ascii_lowercase();
+        if host.contains("finance.yahoo.com")
+            || host.contains("query1.finance")
+            || host.contains("query2.finance")
+            || self.base_url == "http://127.0.0.1:9"
+        {
+            return None;
+        }
         let yahoo_symbol = yahoo_symbol_for_krx(ticker);
         let path = format!("/v8/finance/chart/{yahoo_symbol}?range=3mo&interval=1d");
         // Enforce 100% read-only surface before sending any network request.

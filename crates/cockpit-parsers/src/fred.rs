@@ -12,6 +12,20 @@ use crate::{ParseError, ParsedSignal};
 /// Maximum series per request so fredgraph.csv stays CSV, not zip.
 pub const MAX_SERIES_PER_REQUEST: usize = 2;
 
+/// Series `c01_fred_csv` already names, in collection order.
+///
+/// [`split_fred_series_urls`] is the only splitter. Each URL keeps at most
+/// [`MAX_SERIES_PER_REQUEST`] ids so the body stays CSV.
+pub const FRED_CSV_SERIES: &[&str] = &[
+    "DGS10",
+    "DGS2",
+    "FEDFUNDS",
+    "CPIAUCSL",
+    "PCEPI",
+    "PAYEMS",
+    "BAMLH0A0HYM2",
+];
+
 /// Splits series ids into fredgraph.csv URLs with at most
 /// [`MAX_SERIES_PER_REQUEST`] series each.
 ///
@@ -188,6 +202,42 @@ observation_date,DGS2,DGS10
 2026-11-25,3.50,4.10
 2026-11-26,3.55,4.05
 2026-11-27,3.60,.";
+
+    #[test]
+    fn cockpit_series_are_seven_ids_with_at_most_two_per_url() {
+        assert_eq!(
+            FRED_CSV_SERIES,
+            [
+                "DGS10",
+                "DGS2",
+                "FEDFUNDS",
+                "CPIAUCSL",
+                "PCEPI",
+                "PAYEMS",
+                "BAMLH0A0HYM2",
+            ]
+        );
+        let urls = split_fred_series_urls(FRED_CSV_SERIES);
+        assert_eq!(
+            urls,
+            vec![
+                "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10,DGS2",
+                "https://fred.stlouisfed.org/graph/fredgraph.csv?id=FEDFUNDS,CPIAUCSL",
+                "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PCEPI,PAYEMS",
+                "https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAMLH0A0HYM2",
+            ]
+        );
+        for url in &urls {
+            let series = url
+                .split_once("id=")
+                .expect("id query")
+                .1
+                .split(',')
+                .filter(|part| !part.is_empty())
+                .count();
+            assert!(series <= MAX_SERIES_PER_REQUEST, "{url}");
+        }
+    }
 
     #[test]
     fn splits_pairs_of_two() {

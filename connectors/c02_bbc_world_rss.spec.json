@@ -33,7 +33,7 @@
   "probe_override_url": null,
   "limitations": [
     "BBC 공식 World 뉴스 RSS. 실측(2026-11-27): 200 OK 175ms, RSS 2.0 item 다수 확인.",
-    "지정학 브로드 커버리지 - 세부 셀 분류(C02-01 중동 등)는 키워드 분류기가 담당."
+    "공식 World RSS를 유지한다. 파서는 지정학·관세·에너지·반도체 키워드가 있는 항목만 남긴다."
   ],
   "fallback_site_id": "c02_aljazeera_rss",
   "spec_paths": [

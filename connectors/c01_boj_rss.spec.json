@@ -1,0 +1,26 @@
+{
+  "site_id": "c01_boj_rss",
+  "category": "C01",
+  "domain": "www.boj.or.jp",
+  "protocol": "rss",
+  "route_tier": "T1_OFFICIAL_FEED",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.boj.or.jp/en/rss/whatsnew.xml",
+  "headers": { "User-Agent": "radial-cockpit/0.1 (official public data; contact@example.com)" },
+  "poll_sec": 600,
+  "trust_weight": 0.95,
+  "auth_env": [],
+  "extractors": { "type": "xml", "item": "rss.channel.item" },
+  "default_cells": ["C09-01", "C09-03", "C09-04", "C09-05", "C09-06", "C09-07", "C09-08"],
+  "token_bucket_per_min": 2,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://www.boj.or.jp/en/rss/whatsnew.xml",
+  "limitations": [
+    "일본은행 공식 What's New XML. 실측(2026-11-29): HTTP 200.",
+    "국내 공시 셀은 OpenDART가 법적 원천이고, 이 피드는 무키 공식 매크로 헤드라인으로 같은 셀 매핑을 유지한다."
+  ],
+  "fallback_site_id": "c09_opendart_list",
+  "spec_paths": [],
+  "spec_channels": ["whatsnew.xml"]
+}

@@ -310,6 +310,9 @@ impl CockpitService {
                 .map_err(|e| format!("connector health seed failed: {e}"))?;
             seeded_health.push(row);
         }
+        let keep: Vec<String> = specs.iter().map(|spec| spec.site_id.clone()).collect();
+        db.retain_connector_health(&keep)
+            .map_err(|e| format!("connector health prune failed: {e}"))?;
 
         sanitize_misrouted_signals(&db, &catalog, &specs)
             .map_err(|e| format!("signal route sanitize failed: {e}"))?;
@@ -3345,6 +3348,47 @@ impl CockpitService {
         }))
     }
 
+    /// Read-only Toss order book for the selected stock. Never places an order.
+    pub async fn toss_quote_board_json(&self, symbol: Option<&str>) -> Value {
+        let symbol = symbol.unwrap_or("").trim().to_ascii_uppercase();
+        if !valid_krx_symbol(&symbol) {
+            return json!({
+                "ok": false,
+                "error": "invalid_symbol",
+                "notice_ko": "종목 코드 6자리가 필요합니다."
+            });
+        }
+        let Some(client) = self.current_toss_rest() else {
+            return json!({
+                "ok": false,
+                "error": "toss_unavailable",
+                "notice_ko": "호가창은 토스 시세 연결 후 보입니다."
+            });
+        };
+        match client.get_orderbook(&symbol).await {
+            Ok(book) => {
+                let levels = |rows: &[cockpit_toss::rest::TossOrderbookEntry]| {
+                    rows.iter()
+                        .take(5)
+                        .map(|row| json!({ "price": row.price, "volume": row.volume }))
+                        .collect::<Vec<_>>()
+                };
+                json!({
+                    "ok": true,
+                    "symbol": symbol,
+                    "bids": levels(&book.bids),
+                    "asks": levels(&book.asks),
+                    "notice_ko": "토스 호가입니다. 가격을 누르면 주문 가격이 바뀝니다. 주문은 확인 후에만 나갑니다."
+                })
+            }
+            Err(_) => json!({
+                "ok": false,
+                "error": "quote_board_unavailable",
+                "notice_ko": "토스 호가를 지금 가져오지 못했습니다."
+            }),
+        }
+    }
+
     /// Queries Toss KRW buying power (`GET /api/toss/buying-power`).
     pub async fn toss_buying_power_json(&self) -> Result<Value, ManualOrderServiceError> {
         if let Some(err) = self.oauth_block_error() {
@@ -5738,6 +5782,15 @@ mod tests {
             ingested_at: seed.published_at.to_string(),
         })
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn quote_board_rejects_a_symbol_that_is_not_six_characters() {
+        let service = CockpitService::boot_in_memory().expect("boot");
+        let body = service.toss_quote_board_json(Some("삼성")).await;
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["error"], "invalid_symbol");
+        assert_eq!(body["notice_ko"], "종목 코드 6자리가 필요합니다.");
     }
 
     #[tokio::test]

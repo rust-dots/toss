@@ -1,0 +1,30 @@
+{
+  "site_id": "c03_sec_8k_atom",
+  "category": "C03",
+  "domain": "www.sec.gov",
+  "protocol": "atom",
+  "route_tier": "T0_OFFICIAL_REST",
+  "feasibility": "READY_NO_KEY",
+  "method": "GET",
+  "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&owner=include&count=10&output=atom",
+  "headers": {
+    "User-Agent": "${SEC_USER_AGENT}",
+    "Accept": "application/atom+xml"
+  },
+  "poll_sec": 300,
+  "trust_weight": 0.98,
+  "auth_env": ["SEC_USER_AGENT"],
+  "extractors": { "type": "xml", "item": "feed.entry" },
+  "default_cells": ["C03-01", "C03-02", "C03-03", "C03-05", "C03-06", "C03-07", "C03-08"],
+  "token_bucket_per_min": 6,
+  "rea_evidence_ref": null,
+  "probe_override_url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&owner=include&count=10&output=atom",
+  "limitations": [
+    "SEC EDGAR 공식 current 8-K Atom. count 는 10의 배수만 허용된다.",
+    "User-Agent 는 수집기 내장 SEC 식별 문자열이다. 실측(2026-11-29): count=10 HTTP 200.",
+    "초당 10회 상한을 넘기지 않도록 poll_sec 300, token_bucket 6/min."
+  ],
+  "fallback_site_id": "c03_sec_edgar",
+  "spec_paths": [],
+  "spec_channels": ["8-K"]
+}

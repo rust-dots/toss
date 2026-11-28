@@ -340,8 +340,20 @@ const EMBEDDED_SPECS: &[(&str, &str)] = &[
         include_str!("../../../connectors/c01_binance_ws.spec.json"),
     ),
     (
+        "c01_boj_rss.spec.json",
+        include_str!("../../../connectors/c01_boj_rss.spec.json"),
+    ),
+    (
         "c01_bok_ecos.spec.json",
         include_str!("../../../connectors/c01_bok_ecos.spec.json"),
+    ),
+    (
+        "c01_ecb_rss.spec.json",
+        include_str!("../../../connectors/c01_ecb_rss.spec.json"),
+    ),
+    (
+        "c01_fed_press.spec.json",
+        include_str!("../../../connectors/c01_fed_press.spec.json"),
     ),
     (
         "c01_fred_api.spec.json",
@@ -364,10 +376,6 @@ const EMBEDDED_SPECS: &[(&str, &str)] = &[
         include_str!("../../../connectors/c01_upbit_ws.spec.json"),
     ),
     (
-        "c01_yahoo_macro.spec.json",
-        include_str!("../../../connectors/c01_yahoo_macro.spec.json"),
-    ),
-    (
         "c02_aljazeera_rss.spec.json",
         include_str!("../../../connectors/c02_aljazeera_rss.spec.json"),
     ),
@@ -376,16 +384,16 @@ const EMBEDDED_SPECS: &[(&str, &str)] = &[
         include_str!("../../../connectors/c02_bbc_world_rss.spec.json"),
     ),
     (
+        "c02_bis_rss.spec.json",
+        include_str!("../../../connectors/c02_bis_rss.spec.json"),
+    ),
+    (
         "c02_gdelt_v2_bulk.spec.json",
         include_str!("../../../connectors/c02_gdelt_v2_bulk.spec.json"),
     ),
     (
         "c02_google_news_geo_rss.spec.json",
         include_str!("../../../connectors/c02_google_news_geo_rss.spec.json"),
-    ),
-    (
-        "c02_korea_gov_press.spec.json",
-        include_str!("../../../connectors/c02_korea_gov_press.spec.json"),
     ),
     (
         "c02_naver_news_gov.spec.json",
@@ -400,24 +408,20 @@ const EMBEDDED_SPECS: &[(&str, &str)] = &[
         include_str!("../../../connectors/c02_whitehouse_rss.spec.json"),
     ),
     (
+        "c03_sec_8k_atom.spec.json",
+        include_str!("../../../connectors/c03_sec_8k_atom.spec.json"),
+    ),
+    (
         "c03_sec_edgar.spec.json",
         include_str!("../../../connectors/c03_sec_edgar.spec.json"),
-    ),
-    (
-        "c03_trendforce.spec.json",
-        include_str!("../../../connectors/c03_trendforce.spec.json"),
-    ),
-    (
-        "c03_yahoo_semi.spec.json",
-        include_str!("../../../connectors/c03_yahoo_semi.spec.json"),
     ),
     (
         "c04_eia_api.spec.json",
         include_str!("../../../connectors/c04_eia_api.spec.json"),
     ),
     (
-        "c04_yahoo_commodities.spec.json",
-        include_str!("../../../connectors/c04_yahoo_commodities.spec.json"),
+        "c04_eia_rss.spec.json",
+        include_str!("../../../connectors/c04_eia_rss.spec.json"),
     ),
     (
         "c05_customs_10d.spec.json",
@@ -428,8 +432,8 @@ const EMBEDDED_SPECS: &[(&str, &str)] = &[
         include_str!("../../../connectors/c05_customs_hs_monthly.spec.json"),
     ),
     (
-        "c05_sse_scfi.spec.json",
-        include_str!("../../../connectors/c05_sse_scfi.spec.json"),
+        "c05_fiscal_data.spec.json",
+        include_str!("../../../connectors/c05_fiscal_data.spec.json"),
     ),
     (
         "c06_battery_materials.spec.json",
@@ -440,16 +444,16 @@ const EMBEDDED_SPECS: &[(&str, &str)] = &[
         include_str!("../../../connectors/c07_clinicaltrials_v2.spec.json"),
     ),
     (
+        "c07_fda_press_rss.spec.json",
+        include_str!("../../../connectors/c07_fda_press_rss.spec.json"),
+    ),
+    (
         "c07_openfda.spec.json",
         include_str!("../../../connectors/c07_openfda.spec.json"),
     ),
     (
         "c08_fsc_stock_price.spec.json",
         include_str!("../../../connectors/c08_fsc_stock_price.spec.json"),
-    ),
-    (
-        "c08_kr_policy_press.spec.json",
-        include_str!("../../../connectors/c08_kr_policy_press.spec.json"),
     ),
     (
         "c08_opendart_financials.spec.json",
@@ -466,10 +470,6 @@ const EMBEDDED_SPECS: &[(&str, &str)] = &[
     (
         "c09_hankyung_rss.spec.json",
         include_str!("../../../connectors/c09_hankyung_rss.spec.json"),
-    ),
-    (
-        "c09_krx_kind_today.spec.json",
-        include_str!("../../../connectors/c09_krx_kind_today.spec.json"),
     ),
     (
         "c09_mk_rss.spec.json",

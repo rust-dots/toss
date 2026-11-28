@@ -20,7 +20,7 @@ export interface OrderSelection {
 
 export type OrderActions = Pick<ApiClient,
   "getTossOrderReadiness" | "getBuyingPower" | "getSellableQuantity" | "submitManualOrder" | "cancelManualOrder">
-  & Partial<Pick<ApiClient, "transport">>;
+  & Partial<Pick<ApiClient, "transport" | "getTossQuoteBoard">>;
 
 export interface OrderSessionLedger {
   pending: boolean;
@@ -72,6 +72,7 @@ interface ManualOrderWindowProps {
   onRefreshAccount?: () => void;
   onOpenTossConnect?: () => void;
   actions?: OrderActions;
+  quoteBoard?: { bids: { price: string; volume: string }[]; asks: { price: string; volume: string }[]; notice: string };
   offline: boolean;
   orders: SessionOrder[];
   ledger?: OrderSessionLedger;
@@ -80,7 +81,7 @@ interface ManualOrderWindowProps {
 
 export function ManualOrderWindow({
   selection, readiness, readinessMessage, accountStatus, regularSessionOpen, refreshingAccount,
-  onRefreshAccount, onOpenTossConnect, keysConfigured, needsSetup, accountBusy, ipBlocked, onRecheckToss, actions, offline, orders, ledger, onOrdersChange,
+  onRefreshAccount, onOpenTossConnect, keysConfigured, needsSetup, accountBusy, ipBlocked, onRecheckToss, actions, quoteBoard, offline, orders, ledger, onOrdersChange,
 }: ManualOrderWindowProps): JSX.Element {
   const [side, setSide] = useState<OrderSide>(selection?.side ?? "BUY");
   const [kind, setKind] = useState<OrderType>("LIMIT");
@@ -257,7 +258,7 @@ export function ManualOrderWindow({
   return (
     <section tabIndex={-1} className="manual-desk" aria-label="토스 수동 주문" data-testid="manual-order-window" data-flow-mask="text">
       <header className="order-head">
-        <h3>토스 수동 주문</h3>
+        <h3>이 종목 주문</h3>
         <span className={live ? "order-ready" : "order-guidance"} title={readinessMessage}>
           {live ? "토스 주문 권한 확인" : ipBlocked ? "허용 IP 확인" : checkingAccount || accountBusy ? "계좌 확인 중" : accountStatus === "error" ? "계좌 조회 실패" : accountStatus === "connected" ? "연결됨 · 권한 대기" : "계좌 연결 확인 필요"}
         </span>
@@ -275,7 +276,26 @@ export function ManualOrderWindow({
       </header>
       <div className="order-context">
         <b title={selection?.name}>{selection ? `${selection.name} · ${selection.ticker}` : "종목을 선택하세요"}</b>
-        <span>매수 가능 {cash == null ? "—" : won(Number(cash))} · 매도 가능 {sellable == null ? "—" : `${sellable}주`}</span>
+        <span>매수 가능 {cash == null ? "—" : won(Number(cash))} · 매도 가능 {sellable == null ? "—" : `${sellable}주`} · {quoteBoard?.notice ?? (selection ? "호가창은 토스 시세 연결 후 보입니다." : "종목을 고르면 호가가 열립니다.")}</span>
+      </div>
+      <div className="quote-board" data-testid="quote-board" aria-label="호가창">
+        <div>
+          <span>매도 호가</span>
+          {(quoteBoard?.asks ?? []).slice(0, 3).reverse().map((level) => (
+            <button type="button" key={`ask-${level.price}`} className="quote-ask" onClick={() => { setKind("LIMIT"); setPrice(level.price); reviseDraft(); }}>
+              <b>{Number(level.price).toLocaleString("ko-KR")}</b><span>{Number(level.volume).toLocaleString("ko-KR")}</span>
+            </button>
+          ))}
+        </div>
+        <div>
+          <span>매수 호가</span>
+          {(quoteBoard?.bids ?? []).slice(0, 3).map((level) => (
+            <button type="button" key={`bid-${level.price}`} className="quote-bid" onClick={() => { setKind("LIMIT"); setPrice(level.price); reviseDraft(); }}>
+              <b>{Number(level.price).toLocaleString("ko-KR")}</b><span>{Number(level.volume).toLocaleString("ko-KR")}</span>
+            </button>
+          ))}
+        </div>
+        <p>{quoteBoard?.notice ?? (selection ? "호가창은 토스 시세 연결 후 보입니다." : "종목을 고르면 호가가 열립니다.")}</p>
       </div>
       <p className="order-market-status" data-testid="order-market-status" data-regular-session-open={sessionOpen}>
         {sessionOpen === true ? "정규장 접수 시간 · 09:00–15:30 KST"
@@ -285,11 +305,11 @@ export function ManualOrderWindow({
         <div className="order-row">
           <div role="group" aria-label="매매 방향">
             {(["BUY", "SELL"] as const).map((value) => <button type="button" key={value} data-side={value} aria-pressed={side === value}
-              onClick={() => { setSide(value); reviseDraft(); }}>{value === "BUY" ? "매수 BUY" : "매도 SELL"}</button>)}
+              onClick={() => { setSide(value); reviseDraft(); }}>{value === "BUY" ? "매수" : "매도"}</button>)}
           </div>
           <div role="group" aria-label="가격 유형">
             {(["LIMIT", "MARKET"] as const).map((value) => <button type="button" key={value} aria-pressed={kind === value}
-              onClick={() => { setKind(value); reviseDraft(); }}>{value === "LIMIT" ? "지정가 LIMIT" : "시장가 MARKET"}</button>)}
+              onClick={() => { setKind(value); reviseDraft(); }}>{value === "LIMIT" ? "지정가" : "시장가"}</button>)}
           </div>
         </div>
         <div className="order-row order-amounts">
