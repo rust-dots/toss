@@ -336,6 +336,15 @@ async fn orders_are_structurally_forbidden() {
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 403);
+
+    // Wave 8 read-only sector desk & human-confirmed readiness stay operational beside 403 legacy mask.
+    let (status, desk) = get(&base, "/api/sector-desk").await;
+    assert_eq!(status, 200);
+    assert_eq!(desk["ok"], true);
+    let (status, readiness) = get(&base, "/api/toss/order-readiness").await;
+    assert_eq!(status, 200);
+    assert_eq!(readiness["ok"], true);
+    assert_eq!(readiness["manual_only"], true);
 }
 
 #[tokio::test(flavor = "multi_thread")]

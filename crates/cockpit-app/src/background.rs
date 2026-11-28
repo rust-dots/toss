@@ -19,10 +19,11 @@ use cockpit_core::{
 };
 use cockpit_engine::jev::GateMode;
 use cockpit_engine::timeline::KST_OFFSET_SEC;
+use cockpit_engine::SectorQuoteSnapshot;
 use cockpit_toss::cells::{C10CellEvaluator, LiveMarketInputs};
 use cockpit_toss::public_quotes::PublicQuoteClient;
-use cockpit_toss::rest::{TossReadOnlyRestClient, DEFAULT_BASE_URL};
-use cockpit_toss::token::TossCredentials;
+use cockpit_toss::rest::TossReadOnlyRestClient;
+use cockpit_toss::PublicQuoteSnapshot;
 use futures_util::stream::{self, StreamExt};
 
 use crate::server::AppState;
@@ -84,9 +85,58 @@ pub fn compute_age_minutes(published_at: &str, now: DateTime<Utc>) -> Option<i64
     None
 }
 
+/// Converts a [`PublicQuoteSnapshot`] into an engine [`SectorQuoteSnapshot`].
+fn to_sector_quote_snapshot(
+    snap: &PublicQuoteSnapshot,
+    override_last_price: Option<f64>,
+) -> SectorQuoteSnapshot {
+    let last_price = override_last_price
+        .filter(|p| p.is_finite() && *p > 0.0)
+        .unwrap_or(snap.last_price);
+    let prev_close =
+        (snap.prev_close.is_finite() && snap.prev_close > 0.0).then_some(snap.prev_close);
+    let change_pct = snap.change_pct.is_finite().then_some(snap.change_pct);
+    let avg_volume_20d = (snap.avg_volume_20d.is_finite() && snap.avg_volume_20d > 0.0)
+        .then_some(snap.avg_volume_20d);
+    let volume_ratio_20d = (snap.volume_ratio_20d.is_finite() && snap.volume_ratio_20d > 0.0)
+        .then_some(snap.volume_ratio_20d);
+    let sma_20 = (snap.sma_20.is_finite() && snap.sma_20 > 0.0).then_some(snap.sma_20);
+    let high_20d = (snap.high_20d.is_finite() && snap.high_20d > 0.0).then_some(snap.high_20d);
+    let swing_low_20d = (snap.low_20d.is_finite() && snap.low_20d > 0.0).then_some(snap.low_20d);
+    let swing_low_60d = (snap.low_60d.is_finite() && snap.low_60d > 0.0).then_some(snap.low_60d);
+    let high_52w = (snap.fifty_two_week_high.is_finite() && snap.fifty_two_week_high > 0.0)
+        .then_some(snap.fifty_two_week_high);
+    let low_52w = (snap.fifty_two_week_low.is_finite() && snap.fifty_two_week_low > 0.0)
+        .then_some(snap.fifty_two_week_low);
+    let atr_14_pct =
+        (snap.atr_14_pct.is_finite() && snap.atr_14_pct > 0.0).then_some(snap.atr_14_pct);
+    let atr_14 = if last_price.is_finite() && last_price > 0.0 {
+        atr_14_pct.map(|pct| last_price * pct)
+    } else {
+        None
+    };
+
+    SectorQuoteSnapshot {
+        last_price,
+        prev_close,
+        change_pct,
+        volume: snap.volume,
+        avg_volume_20d,
+        volume_ratio_20d,
+        sma_20,
+        high_20d,
+        swing_low_20d,
+        swing_low_60d,
+        high_52w,
+        low_52w,
+        atr_14,
+        atr_14_pct,
+    }
+}
+
 /// Fetches public KRX quotes and 14-day ATR% via `PublicQuoteClient`, updates
-/// `service.prices` and `service.atr_pcts`, sets `market_data_mode = "PUBLIC_KRX"`,
-/// and recalculates picks.
+/// `service.prices`, `service.atr_pcts`, and `service.quote_snapshots`, sets
+/// `market_data_mode = "PUBLIC_KRX"`, and recalculates picks.
 pub async fn refresh_public_krx_quotes(
     service: &Arc<CockpitService>,
     client: &PublicQuoteClient,
@@ -100,9 +150,11 @@ pub async fn refresh_public_krx_quotes(
     {
         let mut prices = service.prices.lock().unwrap();
         let mut atrs = service.atr_pcts.lock().unwrap();
+        let mut q_snaps = service.quote_snapshots.lock().unwrap();
         for (ticker, snap) in quotes {
             if snap.last_price.is_finite() && snap.last_price > 0.0 {
                 prices.insert(ticker.clone(), snap.last_price);
+                q_snaps.insert(ticker.clone(), to_sector_quote_snapshot(&snap, None));
             }
             if snap.atr_14_pct.is_finite() && snap.atr_14_pct > 0.0 {
                 atrs.insert(ticker, snap.atr_14_pct);
@@ -114,8 +166,8 @@ pub async fn refresh_public_krx_quotes(
     count
 }
 
-/// Refreshes only `service.atr_pcts` from `PublicQuoteClient` without altering
-/// `LIVE_TOSS` prices or `market_data_mode`.
+/// Refreshes `service.atr_pcts` and `service.quote_snapshots` from
+/// `PublicQuoteClient` without altering `LIVE_TOSS` prices or `market_data_mode`.
 async fn refresh_public_atr_only(
     service: &Arc<CockpitService>,
     client: &PublicQuoteClient,
@@ -125,10 +177,18 @@ async fn refresh_public_atr_only(
     if quotes.is_empty() {
         return;
     }
+    let live_prices = service.prices.lock().unwrap().clone();
     let mut atrs = service.atr_pcts.lock().unwrap();
+    let mut q_snaps = service.quote_snapshots.lock().unwrap();
     for (ticker, snap) in quotes {
+        let override_price = live_prices.get(&ticker).copied();
         if snap.atr_14_pct.is_finite() && snap.atr_14_pct > 0.0 {
-            atrs.insert(ticker, snap.atr_14_pct);
+            atrs.insert(ticker.clone(), snap.atr_14_pct);
+        }
+        if (snap.last_price.is_finite() && snap.last_price > 0.0)
+            || override_price.is_some_and(|p| p.is_finite() && p > 0.0)
+        {
+            q_snaps.insert(ticker, to_sector_quote_snapshot(&snap, override_price));
         }
     }
 }
@@ -596,9 +656,16 @@ async fn poll_toss_live_round(
     };
     {
         let mut prices = service.prices.lock().unwrap();
+        let mut q_snaps = service.quote_snapshots.lock().unwrap();
         for (ticker, price) in &quotes {
             if price.is_finite() && *price > 0.0 {
                 prices.insert(ticker.clone(), *price);
+                if let Some(existing) = q_snaps.get_mut(ticker) {
+                    existing.last_price = *price;
+                    if let Some(pct) = existing.atr_14_pct {
+                        existing.atr_14 = Some(*price * pct);
+                    }
+                }
             }
         }
     }
@@ -735,8 +802,7 @@ async fn poll_toss_live_round(
 ///   `"normal"` C10 shadow tick every 15s (never re-injecting shock scenarios).
 pub fn spawn_toss_loop(state: AppState) {
     tokio::spawn(async move {
-        let creds = TossCredentials::from_env();
-        let toss_client = creds.map(|c| TossReadOnlyRestClient::new(DEFAULT_BASE_URL, c, false));
+        let toss_client = state.service.toss_rest.clone();
         let quote_client = PublicQuoteClient::new();
         let all_tickers: Vec<String> = state
             .service

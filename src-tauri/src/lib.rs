@@ -1,12 +1,13 @@
 //! Radial Intelligence Cockpit — Tauri v2 desktop shell.
 //!
 //! Boots the Wave-2 `cockpit-app` integration runtime in-process and exposes
-//! exactly 15 read-only/watch-only IPC commands matching `ui/src/api/client.ts`
-//! (snake_case args, same JSON shapes as the axum HTTP contract).
+//! 19 IPC commands (16 read-only/watch-only commands plus 3 human-confirmed
+//! manual Toss OpenAPI commands) matching `ui/src/api/client.ts` (snake_case
+//! args, same JSON shapes as the axum HTTP contract).
 //!
-//! **Zero order surface**: no command here places, routes or executes an
-//! order. Picks are reference guides only; real orders happen in the Toss
-//! app/WTS by the user.
+//! **Zero unattended auto-trading**: no command here places unattended or
+//! background orders. Manual Toss commands require an explicit human
+//! confirmation click (`ManualOrderConfirmation`) and server-side validation.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use chrono::{NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::ipc::{InvokeBody, Request};
+use tauri::ipc::{CommandArg, CommandItem, InvokeBody, InvokeError, Request};
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
@@ -737,6 +738,84 @@ fn get_cell_evidence(service: ServiceState, request: Request<'_>) -> Result<Valu
     service.cell_evidence_json(&id)
 }
 
+/// Extracted JSON payload for async Tauri commands accepting flat snake_case,
+/// flat camelCase, or wrapped `{ request | payload | body | order }` args.
+struct IpcJsonBody(Value);
+
+impl<'de, R: Runtime> CommandArg<'de, R> for IpcJsonBody {
+    fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
+        match command.message.payload() {
+            InvokeBody::Json(val) => Ok(Self(unwrap_ipc_payload(val))),
+            InvokeBody::Raw(bytes) => {
+                let parsed: Value =
+                    serde_json::from_slice(bytes).map_err(|_| InvokeError::from("invalid_json"))?;
+                Ok(Self(unwrap_ipc_payload(&parsed)))
+            }
+        }
+    }
+}
+
+fn unwrap_ipc_payload(val: &Value) -> Value {
+    let Some(obj) = val.as_object() else {
+        return val.clone();
+    };
+    for wrapper_key in ["request", "payload", "body", "order"] {
+        if let Some(inner) = obj.get(wrapper_key).and_then(Value::as_object) {
+            let mut merged = inner.clone();
+            for id_key in ["order_id", "orderId"] {
+                if !merged.contains_key(id_key) {
+                    if let Some(id_val) = obj.get(id_key) {
+                        merged.insert(id_key.to_string(), id_val.clone());
+                    }
+                }
+            }
+            return Value::Object(merged);
+        }
+    }
+    val.clone()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn get_sector_desk(service: ServiceState, sector: Option<String>) -> Result<Value, String> {
+    service.sector_desk_json(sector.as_deref())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn get_toss_order_readiness(
+    service: State<'_, Arc<CockpitService>>,
+    symbol: Option<String>,
+) -> Result<Value, String> {
+    Ok(service.toss_order_readiness_json(symbol.as_deref()).await)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn submit_manual_order(
+    service: State<'_, Arc<CockpitService>>,
+    body: IpcJsonBody,
+) -> Result<Value, String> {
+    service
+        .submit_manual_order_json(&body.0)
+        .await
+        .map_err(|err| err.error)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn cancel_manual_order(
+    service: State<'_, Arc<CockpitService>>,
+    body: IpcJsonBody,
+) -> Result<Value, String> {
+    let order_id = body
+        .0
+        .get("order_id")
+        .or_else(|| body.0.get("orderId"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    service
+        .cancel_manual_order_json(order_id, &body.0)
+        .await
+        .map_err(|err| err.error)
+}
+
 /// The desktop IPC handler shared by the app and its contract tests.
 pub fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static
 {
@@ -756,10 +835,14 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         trigger_hourly_check,
         get_holding_playbooks,
         get_cell_evidence,
+        get_sector_desk,
+        get_toss_order_readiness,
+        submit_manual_order,
+        cancel_manual_order,
     ]
 }
 
-/// Builds the Tauri application with the 15 read-only commands registered.
+/// Builds the Tauri application with all 19 desktop IPC commands registered.
 pub fn run() {
     tauri::Builder::default()
         .setup(setup_service)
@@ -772,8 +855,9 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// READ-ONLY contract guard: only the 15 whitelisted read/watch command
-    /// names may ever appear in this crate's handler registration.
+    /// Contract guard: only the 16 read/watch commands and the 3 explicit
+    /// human-confirmed manual Toss commands may ever appear in this crate's
+    /// handler registration.
     #[test]
     fn assert_read_only_command_surface() {
         const ALLOWED: &[&str] = &[
@@ -792,14 +876,36 @@ mod tests {
             "trigger_hourly_check",
             "get_holding_playbooks",
             "get_cell_evidence",
+            "get_sector_desk",
+            "get_toss_order_readiness",
+            "submit_manual_order",
+            "cancel_manual_order",
         ];
+        const MANUAL_ORDER_COMMANDS: &[&str] = &[
+            "get_toss_order_readiness",
+            "submit_manual_order",
+            "cancel_manual_order",
+        ];
+        assert_eq!(ALLOWED.len(), 19);
+        let mut non_order_count = 0usize;
+        let mut manual_order_count = 0usize;
         for name in ALLOWED {
-            assert!(
-                !name.contains("order"),
-                "order-shaped command leaked into surface: {name}"
-            );
+            assert!(!name.contains("submit_order"));
+            assert!(!name.contains("place_order"));
+            assert!(!name.contains("conditional_order"));
+            assert!(!name.contains("auto_trade"));
+            if MANUAL_ORDER_COMMANDS.contains(name) {
+                manual_order_count += 1;
+            } else {
+                assert!(
+                    !name.contains("order"),
+                    "order-shaped command leaked into read-only surface: {name}"
+                );
+                non_order_count += 1;
+            }
         }
-        assert_eq!(ALLOWED.len(), 15);
+        assert_eq!(non_order_count, 16);
+        assert_eq!(manual_order_count, 3);
     }
 
     #[test]
