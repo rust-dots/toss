@@ -1315,14 +1315,13 @@ fn build_playbook_stop_loss_map(playbooks: &[HoldingPlaybook]) -> HashMap<String
     map
 }
 
-/// Per-ticker & market-wide mine-cell (`C09-06` / `C09-07`) tracker so one company's
-/// dilution disclosure does not blindly block unrelated equities, while untagged
-/// or heatmap-only mine alerts still protect every equity watching those cells.
+/// Per-ticker & synthetic-heatmap mine-cell (`C09-06` / `C09-07`) tracker so one company's
+/// dilution disclosure or non-catalog small-cap notice does not blindly block unrelated equities,
+/// while synthetic heatmap-only mine alerts still protect equities watching those cells.
 struct MineState {
     specific_mine_tickers: HashSet<String>,
-    has_untagged_c09_06: bool,
-    has_untagged_c09_07: bool,
-    any_mine_signals: bool,
+    any_c09_06_signals: bool,
+    any_c09_07_signals: bool,
 }
 
 impl MineState {
@@ -1333,12 +1332,11 @@ impl MineState {
     ) -> Self {
         let mut state = Self {
             specific_mine_tickers: HashSet::new(),
-            has_untagged_c09_06: false,
-            has_untagged_c09_07: false,
-            any_mine_signals: false,
+            any_c09_06_signals: false,
+            any_c09_07_signals: false,
         };
         for row in signals {
-            if row.quality_grade == "REJECT" || row.polarity > 0.0 {
+            if row.quality_grade == "REJECT" || row.polarity > -0.30 {
                 continue;
             }
             let cells = resolve_matched_cells(row, catalog);
@@ -1347,29 +1345,33 @@ impl MineState {
             if !has_06 && !has_07 {
                 continue;
             }
-            state.any_mine_signals = true;
+            state.any_c09_06_signals |= has_06;
+            state.any_c09_07_signals |= has_07;
             let mentions = resolve_direct_mentions(row, universe);
-            if mentions.is_empty() {
-                state.has_untagged_c09_06 |= has_06;
-                state.has_untagged_c09_07 |= has_07;
-            } else {
-                state.specific_mine_tickers.extend(mentions);
+            if !mentions.is_empty() {
+                state
+                    .specific_mine_tickers
+                    .extend(mentions.into_iter().map(|t| normalize_ticker_code(&t)));
             }
         }
         state
     }
 
     fn is_ticker_mine_blocked(&self, entry: &TickerMapEntry, heatmap: &Heatmap) -> bool {
-        if self.specific_mine_tickers.contains(&entry.ticker) {
+        let norm_ticker = normalize_ticker_code(&entry.ticker);
+        if self.specific_mine_tickers.contains(&norm_ticker) {
             return true;
         }
-        if self.has_untagged_c09_06 && entry.risk_cells.iter().any(|c| c == "C09-06") {
+        if !self.any_c09_06_signals
+            && entry.risk_cells.iter().any(|c| c == "C09-06")
+            && mine_cells_lit(heatmap, &["C09-06".to_string()])
+        {
             return true;
         }
-        if self.has_untagged_c09_07 && entry.risk_cells.iter().any(|c| c == "C09-07") {
-            return true;
-        }
-        if !self.any_mine_signals && mine_cells_lit(heatmap, &entry.risk_cells) {
+        if !self.any_c09_07_signals
+            && entry.risk_cells.iter().any(|c| c == "C09-07")
+            && mine_cells_lit(heatmap, &["C09-07".to_string()])
+        {
             return true;
         }
         false
@@ -2133,5 +2135,128 @@ mod tests {
             .buy_candidates
             .iter()
             .any(|c| c.ticker == "005930" && c.is_direct_mention));
+    }
+
+    #[test]
+    fn non_catalog_smallcap_kind_mine_does_not_suppress_catalog_buy_candidates() {
+        let tickers = catalog_tickers();
+        let mut hm = Heatmap::new();
+        upd(&mut hm, "C03-02", 5, 3, 2, 0.80);
+        upd(&mut hm, "C06-04", 4, 2, 2, 0.75);
+        upd(&mut hm, "C09-06", 5, 2, 2, -0.85);
+        upd(&mut hm, "C09-07", 5, 2, 2, -0.85);
+
+        let mut prices = HashMap::new();
+        prices.insert("005930".to_string(), 75_000.0);
+        prices.insert("000660".to_string(), 190_000.0);
+        prices.insert("003670".to_string(), 150_000.0);
+        prices.insert("247540".to_string(), 140_000.0);
+        let atrs = HashMap::new();
+        let holdings = vec![];
+        let raw_map = HashMap::new();
+        let site_domains = HashMap::new();
+        let picks = vec![];
+        let drafts = vec![];
+        let playbooks = vec![];
+
+        let signals = vec![
+            make_signal(
+                "kind-smallcap-cb",
+                "c09_krx_kind_today",
+                "C09",
+                "코스닥 소형주 전환사채 발행 결정",
+                &["C09-06"],
+                &[],
+                -1.0,
+                "A",
+                90,
+                "2026-11-28T01:25:00Z",
+            ),
+            make_signal(
+                "kind-smallcap-halt",
+                "c09_krx_kind_today",
+                "C09",
+                "주권매매거래정지",
+                &["C09-07"],
+                &[],
+                -1.0,
+                "A",
+                90,
+                "2026-11-28T01:24:00Z",
+            ),
+            make_signal(
+                "dart-tagged-003670",
+                "c09_opendart_list",
+                "C09",
+                "포스코퓨처엠 대규모 전환사채 발행 결정",
+                &["C09-06"],
+                &["003670"],
+                -0.85,
+                "A",
+                92,
+                "2026-11-28T01:23:00Z",
+            ),
+            make_signal(
+                "bull-semi-c03-02",
+                "c03_trendforce",
+                "C03",
+                "글로벌 HBM3E 계약가 급등 및 AI 반도체 수요 급증",
+                &["C03-02"],
+                &[],
+                0.80,
+                "A",
+                91,
+                "2026-11-28T01:27:00Z",
+            ),
+            make_signal(
+                "bull-battery-c06-04",
+                "c06_sneresearch",
+                "C06",
+                "차세대 양극재 및 2차전지 수주 확대",
+                &["C06-04"],
+                &[],
+                0.80,
+                "A",
+                91,
+                "2026-11-28T01:26:00Z",
+            ),
+        ];
+
+        let input = BreakingEngineInput {
+            signals: &signals,
+            raw_items_by_id: &raw_map,
+            site_domains: &site_domains,
+            tickers: &tickers,
+            heatmap: &hm,
+            prices: &prices,
+            atr_pcts: &atrs,
+            holdings: &holdings,
+            regime: MarketRegime::RiskOn,
+            kst_phase: "active",
+            eod_alert_window: false,
+            market_data_mode: "PUBLIC_KRX",
+            dart_fresh: true,
+            recommended_picks: &picks,
+            pick_drafts: &drafts,
+            playbooks: &playbooks,
+            now: now_utc(),
+        };
+
+        let flashes = evaluate_breaking_flashes(&input);
+        let semi = flashes
+            .iter()
+            .find(|f| f.flash_id == "bull-semi-c03-02")
+            .expect("semi flash present");
+        assert!(semi
+            .buy_candidates
+            .iter()
+            .any(|c| matches!(c.ticker.as_str(), "005930" | "000660")));
+
+        let battery = flashes
+            .iter()
+            .find(|f| f.flash_id == "bull-battery-c06-04")
+            .expect("battery flash present");
+        assert!(battery.buy_candidates.iter().all(|c| c.ticker != "003670"));
+        assert!(battery.buy_candidates.iter().any(|c| c.ticker == "247540"));
     }
 }

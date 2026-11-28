@@ -599,14 +599,12 @@ pub struct MineBlockVerdict {
     pub reason_ko: Option<String>,
 }
 
-/// Per-ticker & untagged mine-cell (`C09-06`/`C09-07`) tracker so one company's
-/// dilution/audit disclosure never poisons unrelated KRX equities.
+/// Per-ticker & synthetic-heatmap mine-cell (`C09-06`/`C09-07`) tracker so one company's
+/// dilution/audit disclosure or non-catalog small-cap KIND notice never poisons unrelated KRX equities.
 #[derive(Debug, Clone)]
 pub struct TickerMineState {
     specific_mine_cells: HashMap<String, Vec<String>>,
     specific_mine_titles: HashMap<String, String>,
-    has_untagged_c09_06: bool,
-    has_untagged_c09_07: bool,
     any_c09_06_signals: bool,
     any_c09_07_signals: bool,
 }
@@ -619,14 +617,12 @@ impl TickerMineState {
         let mut state = Self {
             specific_mine_cells: HashMap::new(),
             specific_mine_titles: HashMap::new(),
-            has_untagged_c09_06: false,
-            has_untagged_c09_07: false,
             any_c09_06_signals: false,
             any_c09_07_signals: false,
         };
 
         for row in signals {
-            if row.quality_grade == "REJECT" || row.polarity > 0.0 {
+            if row.quality_grade == "REJECT" || row.polarity > -0.30 {
                 continue;
             }
             let cells = resolve_matched_cells(row, &catalog);
@@ -639,10 +635,7 @@ impl TickerMineState {
             state.any_c09_07_signals |= has_07;
 
             let mentions = resolve_direct_mentions(row, &search_universe);
-            if mentions.is_empty() {
-                state.has_untagged_c09_06 |= has_06;
-                state.has_untagged_c09_07 |= has_07;
-            } else {
+            if !mentions.is_empty() {
                 for ticker in mentions {
                     let entry = state.specific_mine_cells.entry(ticker.clone()).or_default();
                     if has_06 && !entry.contains(&"C09-06".to_string()) {
@@ -681,17 +674,13 @@ impl TickerMineState {
         let watches_06 = entry.risk_cells.iter().any(|c| c == "C09-06");
         let watches_07 = entry.risk_cells.iter().any(|c| c == "C09-07");
 
-        if (self.has_untagged_c09_06 && watches_06)
-            || (!self.any_c09_06_signals && watches_06 && mine_cell_lit_single(heatmap, "C09-06"))
-        {
+        if !self.any_c09_06_signals && watches_06 && mine_cell_lit_single(heatmap, "C09-06") {
             is_untagged = true;
             if !triggered.contains(&"C09-06".to_string()) {
                 triggered.push("C09-06".to_string());
             }
         }
-        if (self.has_untagged_c09_07 && watches_07)
-            || (!self.any_c09_07_signals && watches_07 && mine_cell_lit_single(heatmap, "C09-07"))
-        {
+        if !self.any_c09_07_signals && watches_07 && mine_cell_lit_single(heatmap, "C09-07") {
             is_untagged = true;
             if !triggered.contains(&"C09-07".to_string()) {
                 triggered.push("C09-07".to_string());
@@ -2966,6 +2955,72 @@ mod tests {
             "005930",
             &pref_signal,
             &hm,
+            &entries
+        ));
+    }
+
+    #[test]
+    fn non_catalog_smallcap_kind_disclosure_does_not_block_catalog_equities() {
+        let entries = catalog_entries();
+        let mut hm = Heatmap::new();
+        upd(&mut hm, "C09-06", 5, 2, 2, -0.85);
+        upd(&mut hm, "C09-07", 5, 2, 2, -0.85);
+
+        let signals = vec![
+            make_mine_signal(
+                "kind-smallcap-cb",
+                "코스닥 소형주 전환사채 발행 결정",
+                &["C09-06"],
+                &[],
+                -1.0,
+            ),
+            make_mine_signal(
+                "kind-smallcap-halt",
+                "주권매매거래정지",
+                &["C09-07"],
+                &[],
+                -1.0,
+            ),
+            make_mine_signal(
+                "kind-neutral-notice",
+                "기타시장안내(정리매매 보류 관련)",
+                &["C09-07"],
+                &[],
+                0.0,
+            ),
+            make_mine_signal(
+                "dart-tagged-003670",
+                "포스코퓨처엠 대규모 전환사채 발행 결정",
+                &["C09-06"],
+                &["003670"],
+                -0.85,
+            ),
+        ];
+
+        assert!(!is_ticker_mine_blocked_for_buy(
+            "005930", &signals, &hm, &entries
+        ));
+        assert!(!is_ticker_mine_blocked_for_buy(
+            "000660", &signals, &hm, &entries
+        ));
+        assert!(is_ticker_mine_blocked_for_buy(
+            "003670", &signals, &hm, &entries
+        ));
+
+        // Routine neutral (0.0) C09-07 notice alone with neutral heatmap polarity must not block 005930.
+        let mut neutral_hm = Heatmap::new();
+        upd(&mut neutral_hm, "C09-07", 4, 2, 2, 0.0);
+        let neutral_signals = vec![make_mine_signal(
+            "kind-neutral-only",
+            "기타시장안내(정리매매 보류 관련)",
+            &["C09-07"],
+            &[],
+            0.0,
+        )];
+        assert!(!is_ticker_mine_blocked_for_buy(
+            "005930",
+            &neutral_signals,
+            &neutral_hm,
             &entries
         ));
     }
