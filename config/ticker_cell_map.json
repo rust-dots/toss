@@ -97,15 +97,15 @@
       "note": "DART corp_code 실측(공시 크롤링 표: 00126566 / 012450 한화에어로스페이스)."
     },
     {
-      "ticker": "051630",
+      "ticker": "064350",
       "name_ko": "현대로템",
-      "isin_hint": "KR7051630002",
+      "isin_hint": "KR7064350004",
       "sector_window": "C02",
       "bullish_cells": ["C02-06", "C05-07", "C09-02", "C09-09", "C10-07"],
       "risk_cells": ["C01-03", "C01-08", "C02-03", "C09-08", "C10-10", "C09-06", "C09-07"],
       "dart_corp_code_hint": "00302926",
-      "toss_symbol_hint": "KR7051630002 또는 단축코드 051630",
-      "note": "DART 최근공시 selectPopup 실측(00302926 / 051630)."
+      "toss_symbol_hint": "KR7064350004 또는 단축코드 064350",
+      "note": "Yahoo Chart 실측(064350 / HYUNDAI ROTEM / 62,700원, ISIN KR7064350004). 정식 단축코드는 064350. 구 051630은 ChinYangChem(4,860원)이라 레거시 별칭으로만 정규화한다. 기존 dart_corp_code_hint 00302926은 구 단축코드 051630 실측이므로 CORPCODE.xml 재대조가 필요하다."
     },
     {
       "ticker": "247540",
@@ -284,15 +284,15 @@
       "note": "단축코드 298040 기준. corp_code 00389090 은 KRX 단축코드↔DART 대조표상 통용 힌트이며, 런타임에서 CORPCODE.xml 로 1회 재대조 후 확정 권장. 과거 CB/유증 이력 → C09-06 감시 필수."
     },
     {
-      "ticker": "051900",
+      "ticker": "006260",
       "name_ko": "LS",
-      "isin_hint": "KR7051900002",
+      "isin_hint": "KR7006260004",
       "sector_window": "C04",
       "bullish_cells": ["C04-01", "C04-08", "C09-02", "C09-09"],
       "risk_cells": ["C01-03", "C02-04", "C04-08", "C09-08", "C09-06", "C09-07"],
       "dart_corp_code_hint": "00453422",
-      "toss_symbol_hint": "KR7051900002 또는 단축코드 051900",
-      "note": "단축코드 051900 기준. corp_code 00453422 는 KRX 단축코드↔DART 대조표상 통용 힌트이며, 런타임에서 CORPCODE.xml 로 1회 재대조 후 확정 권장."
+      "toss_symbol_hint": "KR7006260004 또는 단축코드 006260",
+      "note": "Yahoo Chart 실측(006260 / LS / 167,500원, ISIN KR7006260004). 정식 단축코드는 006260. 구 051900은 LG생활건강(LG H&H, 252,500원)이라 레거시 별칭으로만 정규화한다. 기존 dart_corp_code_hint 00453422는 구 단축코드 051900 힌트이므로 CORPCODE.xml 재대조가 필요하다."
     },
     {
       "ticker": "001440",

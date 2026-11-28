@@ -250,8 +250,9 @@ impl Catalog {
     /// Metadata for one ticker.
     ///
     /// Accepts the canonical 6-digit code and the common feed spellings
-    /// `KRX-005930`, `A005930`, `005930.KS`, `005930.KQ`. The legacy SK
-    /// Telecom code `032350` resolves to `017670`.
+    /// `KRX-005930`, `A005930`, `005930.KS`, `005930.KQ`. Legacy aliases
+    /// resolve to the canonical listing: SK Telecom `032350` to `017670`,
+    /// Hyundai Rotem `051630` to `064350`, and LS `051900` to `006260`.
     pub fn lookup_ticker(&self, ticker: &str) -> Option<&TickerMeta> {
         let key = normalize_ticker_code(ticker);
         self.tickers.iter().find(|t| t.ticker == key)
@@ -328,6 +329,8 @@ pub fn normalize_ticker_code(raw: &str) -> String {
     let s = strip_market_suffix(s);
     match s {
         "032350" => "017670".to_string(),
+        "051630" => "064350".to_string(),
+        "051900" => "006260".to_string(),
         other => other.to_string(),
     }
 }
@@ -552,6 +555,28 @@ mod tests {
         assert_eq!(sk.name_ko, "SK텔레콤");
         assert_eq!(cat.lookup_ticker("017670").unwrap().ticker, "017670");
         assert_eq!(cat.lookup_ticker("KRX-032350").unwrap().ticker, "017670");
+
+        let rotem = cat.lookup_ticker("051630").expect("legacy hyundai rotem");
+        assert_eq!(rotem.ticker, "064350");
+        assert_eq!(rotem.name_ko, "현대로템");
+        assert_eq!(cat.lookup_ticker("064350").unwrap().ticker, "064350");
+        assert_eq!(cat.lookup_ticker("KRX-051630").unwrap().ticker, "064350");
+        assert_eq!(cat.lookup_ticker("051630.KS").unwrap().ticker, "064350");
+
+        let ls = cat.lookup_ticker("051900").expect("legacy ls");
+        assert_eq!(ls.ticker, "006260");
+        assert_eq!(ls.name_ko, "LS");
+        assert_eq!(cat.lookup_ticker("006260").unwrap().ticker, "006260");
+        assert_eq!(cat.lookup_ticker("A051900").unwrap().ticker, "006260");
+        assert_eq!(cat.lookup_ticker("051900.KQ").unwrap().ticker, "006260");
+
+        assert_eq!(normalize_ticker_code("032350"), "017670");
+        assert_eq!(normalize_ticker_code("051630"), "064350");
+        assert_eq!(normalize_ticker_code("051900"), "006260");
+        assert!(cat
+            .all_tickers()
+            .iter()
+            .all(|t| { t.ticker != "032350" && t.ticker != "051630" && t.ticker != "051900" }));
     }
 
     #[test]

@@ -168,7 +168,7 @@ const KRX_COMPANIES: &[ListedCompany] = &[
         names: &["한화에어로스페이스", "Hanwha Aerospace"],
     },
     ListedCompany {
-        code: "051630",
+        code: "064350",
         names: &["현대로템", "Hyundai Rotem"],
     },
     ListedCompany {
@@ -236,7 +236,7 @@ const KRX_COMPANIES: &[ListedCompany] = &[
         names: &["효성중공업", "Hyosung Heavy Industries"],
     },
     ListedCompany {
-        code: "051900",
+        code: "006260",
         names: &["LS"],
     },
     ListedCompany {
@@ -662,13 +662,13 @@ mod tests {
             extract_ticker_hints("Samsung Biologics capacity"),
             vec!["207940"]
         );
-        assert_eq!(extract_ticker_hints("Hyundai Rotem order"), vec!["051630"]);
-        assert_eq!(extract_ticker_hints("현대로템 수주"), vec!["051630"]);
+        assert_eq!(extract_ticker_hints("Hyundai Rotem order"), vec!["064350"]);
+        assert_eq!(extract_ticker_hints("현대로템 수주"), vec!["064350"]);
         assert_eq!(extract_ticker_hints("삼성전자우 배당"), vec!["005935"]);
         assert_eq!(extract_ticker_hints("NAVER와 네이버 실적"), vec!["035420"]);
         assert_eq!(extract_ticker_hints("에스케이텔레콤 배당"), vec!["017670"]);
         assert_eq!(extract_ticker_hints("LS ELECTRIC 수주"), vec!["010120"]);
-        assert_eq!(extract_ticker_hints("LS 지주 실적"), vec!["051900"]);
+        assert_eq!(extract_ticker_hints("LS 지주 실적"), vec!["006260"]);
     }
 
     #[test]
