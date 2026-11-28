@@ -192,8 +192,26 @@ pub struct TossStockInfo {
     pub isin_code: Option<String>,
     /// Market (`KRX` / `NXT` / `US` ...).
     pub market: Option<String>,
-    /// Listing status.
+    /// Listing status (`ACTIVE`, `DELISTED`, `SCHEDULED`).
     pub status: Option<String>,
+    /// Instrument kind (`STOCK`, `ETF`, and the window aliases `EQ` / `EF`).
+    #[serde(default)]
+    pub security_type: Option<String>,
+    /// Domestic trading flags. `None` for overseas names.
+    #[serde(default)]
+    pub korean_market_detail: Option<TossKrMarketDetail>,
+}
+
+/// Domestic market flags from `GET /api/v1/stocks` (`koreanMarketDetail`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TossKrMarketDetail {
+    /// Liquidation trading (delisting procedure).
+    pub liquidation_trading: bool,
+    /// Whether NXT is supported.
+    pub nxt_supported: bool,
+    /// KRX trading halt. A halted name must not be ordered.
+    pub krx_trading_suspended: bool,
 }
 
 /// Investment-caution / warning flag (`GET /api/v1/stocks/{symbol}/warnings`).
@@ -519,7 +537,7 @@ pub struct TossReadOnlyRestClient {
 struct RestInner {
     base_url: String,
     http: Client,
-    tokens: TokenManager,
+    tokens: Arc<TokenManager>,
     limiter: Mutex<TossRateLimiter>,
     enable_account_readonly: bool,
     account_seq: Option<String>,
@@ -540,11 +558,39 @@ impl TossReadOnlyRestClient {
     ) -> Self {
         let account_seq = creds.account_seq.clone();
         let base_url = base_url.into();
+        let tokens = Arc::new(TokenManager::new(base_url.clone(), creds));
+        Self::from_tokens(base_url, tokens, enable_account_readonly, account_seq)
+    }
+
+    /// Builds a client that shares an existing token manager.
+    ///
+    /// The read-only client and [`crate::order::TossOrderClient`] must use
+    /// this same `Arc`. A second manager would revoke the first token.
+    pub fn new_with_tokens(
+        base_url: impl Into<String>,
+        tokens: Arc<TokenManager>,
+        enable_account_readonly: bool,
+    ) -> Self {
+        let account_seq = tokens.account_seq();
+        Self::from_tokens(
+            base_url.into(),
+            tokens,
+            enable_account_readonly,
+            account_seq,
+        )
+    }
+
+    fn from_tokens(
+        base_url: String,
+        tokens: Arc<TokenManager>,
+        enable_account_readonly: bool,
+        account_seq: Option<String>,
+    ) -> Self {
         Self {
             inner: Arc::new(RestInner {
-                base_url: base_url.clone(),
+                base_url,
                 http: Client::new(),
-                tokens: TokenManager::new(base_url, creds),
+                tokens,
                 limiter: Mutex::new(TossRateLimiter::new()),
                 enable_account_readonly,
                 account_seq,
@@ -552,9 +598,9 @@ impl TossReadOnlyRestClient {
         }
     }
 
-    /// Token manager handle (shared with a WS client if desired).
-    pub fn token_manager(&self) -> &TokenManager {
-        &self.inner.tokens
+    /// Shared token manager. Clone the `Arc`; do not build another manager.
+    pub fn token_manager(&self) -> Arc<TokenManager> {
+        Arc::clone(&self.inner.tokens)
     }
 
     /// Whether account-scoped reads are enabled.

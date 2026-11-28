@@ -1,7 +1,7 @@
 {
   "site_id": "c10_toss_openapi_rest",
   "category": "C10",
-  "title": "토스증권 Open API REST — 순수 읽기 전용(READ-ONLY) 시세·수급·시장정보",
+  "title": "토스증권 Open API REST — 시세·수급·시장정보 읽기 전용 폴링. 주문은 사람 확인 수동 경로만 별도",
   "domain": "openapi.tossinvest.com",
   "protocol": "rest_json",
   "route_tier": "T0_OFFICIAL_REST",
@@ -27,44 +27,12 @@
   "poll_sec": 15,
   "trust_weight": 1.0,
   "order_surface": {
-    "policy": "ZERO_ORDER_SURFACE — 소유자 확정(2026-11-27, msg_58d21a08066b): 자동매매·앱 내 주문 실행 일체 금지. 실제 주문은 사용자가 토스 앱/WTS에서 직접 수행하며, 앱은 추천 종목·참고 가격 가이드·리스크 감시까지만 제공한다.",
-    "excluded_write_paths": [
-      "POST /api/v1/orders",
-      "POST /api/v1/orders/{orderId}/modify",
-      "POST /api/v1/orders/{orderId}/cancel",
-      "POST /api/v1/conditional-orders",
-      "POST /api/v1/conditional-orders/{conditionalOrderId}/modify",
-      "DELETE /api/v1/conditional-orders/{conditionalOrderId}"
-    ],
-    "excluded_order_read_paths": [
-      "GET /api/v1/orders",
-      "GET /api/v1/orders/{orderId}",
-      "GET /api/v1/conditional-orders",
-      "GET /api/v1/conditional-orders/{conditionalOrderId}",
-      "GET /api/v1/transactions",
-      "GET /api/v1/buying-power",
-      "GET /api/v1/sellable-quantity",
-      "GET /api/v1/commissions"
-    ],
-    "excluded_order_read_paths_reason": "주문 실행 기능이 없으므로 주문 상태·거래내역·주문 가능 금액 조회할 대상이 없다. 매수 가능 금액 등은 사용자가 토스 앱에서 직접 확인.",
-    "excluded_channels": [
-      "realtime-order",
-      "realtime-conditional-order"
-    ],
-    "order_rest_errors_never_seen": [
-      "409 opposite-pending-order-exists",
-      "409 request-in-progress",
-      "409 already-filled",
-      "409 already-canceled",
-      "409 already-modified",
-      "409 already-processing",
-      "422 investor-exchange-not-integrated",
-      "422 idempotency-key-conflict",
-      "422 order-hours-closed",
-      "422 insufficient-buying-power",
-      "400 confirm-high-value-required"
-    ],
-    "note": "위 주문 계열 에러는 본 커넥터가 주문 쓰기를 하지 않으므로 발생하지 않는다. 에러 코드 감사 지식은 docs/reports/eomma_c10_toss_feasibility.md에만 남긴다."
+    "policy": "HUMAN_CONFIRMED_MANUAL_ONLY",
+    "summary": "사람이 주문 창에서 확인한 뒤에만 공식 OpenAPI로 전송한다. 무인·백그라운드 주문은 없다. 시세 폴링은 이 수동 경로를 호출하지 않는다.",
+    "user_confirmed_requirement": "주문과 취소는 user_confirmed 가 true 이고, 확인 시각이 서버 시각 기준 30초 이내이며 5초보다 미래가 아닐 때만 전송한다. 확인 증명은 ManualOrderConfirmation 이며 저장하지 않는다.",
+    "manual_endpoints_note": "사람이 확인한 수동 경로만 사용한다. 매수가능금액 조회(GET /api/v1/buying-power?currency=KRW), 매도가능수량 조회(GET /api/v1/sellable-quantity), 주문 접수(POST /api/v1/orders), 주문 취소(POST /api/v1/orders/{orderId}/cancel). 모든 호출에 X-Tossinvest-Account 헤더. 한도는 주문 10 TPS, 주문정보 6 TPS이며 09:00-09:10 KST 주문정보는 3 TPS. 1억원 이상은 고액 확인 플래그, 30억원을 넘기면 로컬에서 거절. 접수 응답의 주문번호는 체결이 아니다.",
+    "permanent_nonuse_note": "조건부주문·정정·실시간주문 WebSocket API 영구 미사용.",
+    "note": "토큰은 프로세스당 하나다. 두 번째 토큰을 받으면 첫 토큰이 즉시 무효가 된다."
   },
   "extractors": {
     "prices": {
@@ -201,7 +169,9 @@
     "/api/v1/sectors/rankings",
     "/api/v1/market-indicators/prices",
     "/api/v1/accounts",
-    "/api/v1/holdings"
+    "/api/v1/holdings",
+    "/api/v1/buying-power",
+    "/api/v1/sellable-quantity"
   ],
   "spec_methods": {
     "/oauth2/token": ["POST"],
@@ -223,10 +193,12 @@
     "/api/v1/sectors/rankings": ["GET"],
     "/api/v1/market-indicators/prices": ["GET"],
     "/api/v1/accounts": ["GET"],
-    "/api/v1/holdings": ["GET"]
+    "/api/v1/holdings": ["GET"],
+    "/api/v1/buying-power": ["GET"],
+    "/api/v1/sellable-quantity": ["GET"]
   },
   "read_only_contract": {
-    "statement": "본 커넥터는 주문 쓰기 operation을 0개 수행한다. 스코프 내 유일한 POST는 /oauth2/token(토큰 발급)이다.",
+    "statement": "시세·수급·시장정보 폴링은 읽기 전용이다. 주문 접수와 취소는 사람이 확인한 수동 경로에서만 일어나며, 무인 자동 주문은 하지 않는다. 폴링의 유일한 POST는 /oauth2/token(토큰 발급)이다.",
     "write_operations_count": 0,
     "only_post": "/oauth2/token",
     "account_headers_on_read_paths": "X-Tossinvest-Account 헤더는 선택적 읽기 전용 계좌 조회(accounts/holdings, 기본 OFF)에서만 필요. 시세·수급·랭킹 등 시장 데이터 조회는 토큰만으로 호출 가능.",
@@ -247,7 +219,7 @@
     "comment": "409/422 주문 계열 에러는 READ-ONLY 스코프에서 발생하지 않으므로 관측 대상에서 제외 — 감사 지식은 docs/reports/eomma_c10_toss_feasibility.md 참조"
   },
   "limitations": [
-    "READ-ONLY 스코프(소유자 확정 2026-11-27): 주문·조건주문 쓰기 경로, 주문 조회 경로, realtime-order/realtime-conditional-order 채널은 스코프 완전 제외. 실제 주문은 사용자가 토스 앱/WTS에서 직접.",
+    "시세 폴링은 읽기 전용이다. 조건부주문·정정·실시간주문 WebSocket API 영구 미사용. 주문은 사람이 확인한 수동 경로에서만 보낸다.",
     "모의투자(모의계좌) 없음 — 실계좌 전용. Phase 1은 ShadowFeed(c10_shadow_feed)로 대체 테스트.",
     "KRX vs NXT 거래소 분리 지정·조회 불가 — 시세·호가 모두 통합(SOR) 전용.",
     "장전·장후 시간외종가 호가 유형 미지원.",
@@ -268,6 +240,6 @@
     "overview": "specs/tossinvest/overview.md",
     "faq": "specs/tossinvest/faq.md",
     "rate_limits_config": "config/toss_rate_limits.json",
-    "owner_directive": "msg_58d21a08066b — 소유자 확정: 앱 내 주문 일체 제외, 추천 종목까지만"
+    "owner_directive": "무인 자동주문은 금지. 사람이 확인한 수동 주문만 허용."
   }
 }
