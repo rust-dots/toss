@@ -821,6 +821,25 @@ function applySurgicalReadabilityMasks(
   }
 }
 
+type OptionalTraceFlowTruthKeys = "collection_status" | "collectionStatus" | "verified";
+
+type TraceFlowWithTruth = Omit<
+  TraceResponse["flows"][number],
+  Extract<keyof TraceResponse["flows"][number], OptionalTraceFlowTruthKeys>
+> & {
+  collection_status?: CellCollectionStatus | string | null;
+  collectionStatus?: CellCollectionStatus | string | null;
+  verified?: boolean;
+};
+
+function normalizeFlowStatus(
+  status?: string | null,
+): CellCollectionStatus | undefined {
+  if (status == null || status === "") return undefined;
+  if (status === "VERIFIED_LIVE" || status === "VERIFIED") return status;
+  return "ERROR";
+}
+
 export function FlowCanvas({ arcs, signalFlows, trace, paused = false }: FlowCanvasProps): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawStaticRef = useRef<(() => void) | null>(null);
@@ -842,12 +861,9 @@ export function FlowCanvas({ arcs, signalFlows, trace, paused = false }: FlowCan
       });
     }
     return trace.flows.map((flow): FlowArc => {
-      const rawFlow = flow as typeof flow & {
-        collection_status?: CellCollectionStatus;
-        collectionStatus?: CellCollectionStatus;
-        verified?: boolean;
-      };
+      const rawFlow = flow as TraceFlowWithTruth;
       const inherited = inheritedLookup.get(flow.from_cell);
+      const rawStatus = rawFlow.collectionStatus ?? rawFlow.collection_status;
       return {
         fromCellId: flow.from_cell,
         weight: flow.weight,
@@ -856,8 +872,7 @@ export function FlowCanvas({ arcs, signalFlows, trace, paused = false }: FlowCan
         trace: true,
         burst: inherited?.burst,
         burstAtMs: inherited?.burstAtMs,
-        collectionStatus:
-          rawFlow.collectionStatus ?? rawFlow.collection_status ?? inherited?.collectionStatus,
+        collectionStatus: normalizeFlowStatus(rawStatus) ?? inherited?.collectionStatus,
         verified: rawFlow.verified ?? inherited?.verified,
       };
     });

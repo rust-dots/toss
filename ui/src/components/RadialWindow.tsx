@@ -23,7 +23,17 @@ export type CellErrorReasonCode =
   | "STALE"
   | "OFFLINE";
 
-export interface ExtendedCellView extends CellView {
+type OptionalCellTruthKeys =
+  | "collection_status"
+  | "error_reason_code"
+  | "collection_error"
+  | "error_reason_ko"
+  | "error_detail_ko"
+  | "verified_sources"
+  | "last_verified_at";
+
+export interface ExtendedCellView
+  extends Omit<CellView, Extract<keyof CellView, OptionalCellTruthKeys>> {
   collection_status?: CellCollectionStatus | string | null;
   collection_error?: string | null;
   error_reason_code?: CellErrorReasonCode | string | null;
