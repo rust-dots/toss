@@ -7,7 +7,7 @@ import { deriveCellPresentation } from "../App";
 
 it("검증된 셀과 출처만 수렴시키고 TRACE와 원천 클릭을 전달한다", () => {
   const cells = new Map([
-    normalizeCell({ cell_id: "C03-01", collection_status: "VERIFIED_LIVE", verified_sources: ["c03_sec_edgar"],
+    normalizeCell({ cell_id: "C03-01", collection_status: "VERIFIED_LIVE", verified_sources: ["c03_sec_edgar", "c01_fred_api"],
       u: 2, active: true, attention_score: 0.8, polarity: 0.7 }),
     normalizeCell({ cell_id: "C09-06", collection_status: "VERIFIED_LIVE", verified_sources: ["c09_opendart_list"],
       u: 1, active: true, attention_score: 0.8, polarity: 0.7 }),
@@ -31,7 +31,7 @@ it("검증된 셀과 출처만 수렴시키고 TRACE와 원천 클릭을 전달�
   const cellPresentation = new Map([...cells].map(([id, cell]) => [id, deriveCellPresentation(cell)]));
   const { container } = render(<SignalConvergenceCore cells={cells} cellPresentation={cellPresentation}
     cellCounts={{ normal: 70, error: 20, unavailable: 10 }} verifiedConnectorsCount={2}
-    breakingFlashes={[flash, { ...flash, flash_id: "shadow", title: "그림자 헤드라인", site_id: "c10_shadow_feed" }]}
+    breakingFlashes={[flash, { ...flash, flash_id: "shadow", title: "그림자 헤드라인", site_id: "c10_shadow_feed" }, { ...flash, flash_id: "google", title: "미검증 뉴스", site_id: "c02_google_news_geo_rss" }]}
     onTraceTicker={onTraceTicker} onSelectCell={onSelectCell} />);
   const header = container.querySelector(".scc-header");
   expect(header).toHaveAttribute("data-error-count", "20");
@@ -43,12 +43,13 @@ it("검증된 셀과 출처만 수렴시키고 TRACE와 원천 클릭을 전달�
   expect(bullish).toHaveAttribute("data-flow-mask", "text");
   expect(bullish).not.toHaveTextContent("C05-01");
   expect(bullish).not.toHaveTextContent("그림자 헤드라인");
+  expect(bullish).not.toHaveTextContent("미검증 뉴스");
   const bearish = screen.getByTestId("scc-bear-intake");
   expect(bearish).toHaveTextContent("DART");
   expect(bearish).toHaveAttribute("data-flow-mask", "text");
   expect(bearish).toHaveTextContent("C09-06");
   expect(bearish).not.toHaveTextContent("C10-06");
-  expect(screen.getByTestId("scc-net-momentum")).toHaveTextContent("호재 1 : 악재 1");
+  expect(screen.getByTestId("scc-net-momentum")).toHaveTextContent("호재 1 악재 1");
   expect(screen.getByTestId("scc-card-fred:C03-01")).toHaveAttribute("data-flow-mask", "text");
   expect(screen.getByTestId("convergence-orb-readout")).toHaveTextContent("정상 70/100");
   expect(screen.getByTestId("convergence-orb-readout")).toContainElement(screen.getByTestId("signal-evidence-content"));

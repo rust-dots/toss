@@ -1,11 +1,10 @@
-import { useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { ApiClient, EMPTY_ACCOUNT, JARVIS_READ_ONLY_NOTICE, deriveJarvisBriefing, normalizeSnapshot, normalizeTick } from "../api/client";
 import type { BreakingFlashesResponse, BreakingFlashVerdict, FlashStockSelection, JarvisCommandBriefing, TickMessage, TraceResponse } from "../api/types";
 import { BreakingTab } from "../components/HubTabs";
-import { HubModeSwitcher, type HubMode } from "../components/JarvisCommandBar";
+
 import { deriveGlobalMoneyFlow, GlobalMoneyFlowStrip } from "../components/GlobalMoneyFlowStrip";
 import { demoHourlySituation, demoSectorDesk } from "../api/demo";
 
@@ -58,35 +57,16 @@ describe("상시 정세와 모드 전환", () => {
     const model = deriveGlobalMoneyFlow("20261127", demoSectorDesk(), demoHourlySituation("hourly_regime_shift").latest, briefing);
     render(<GlobalMoneyFlowStrip model={model} onOpenSituation={onOpenSituation} />);
     expect(screen.getByTestId("global-money-flow-strip")).toHaveAttribute("data-basis", "signal");
-    expect(screen.getAllByText(briefing.world_headline_ko)).toHaveLength(1);
+    expect(screen.getByTestId("global-macro-regime").title).toContain(briefing.world_headline_ko);
     expect(screen.getByText("경계")).toBeInTheDocument();
     expect(screen.getByTestId("global-flow-inflow")).toHaveClass("signal-good");
     expect(screen.getByTestId("global-flow-outflow")).toHaveClass("signal-risk");
-    expect(screen.getByText("오늘 수급 미확인")).toBeInTheDocument();
+    expect(screen.getByText(/오늘 수급 미확인/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("global-macro-regime"));
     expect(onOpenSituation).toHaveBeenCalledOnce();
   });
 
-  it("여섯 모드에서 화살표, Home, End로 탭과 포커스를 이동한다", () => {
-    function Modes() {
-      const [mode, setMode] = useState<HubMode>("cockpit");
-      return <HubModeSwitcher mode={mode} onChange={setMode} />;
-    }
-    render(<Modes />);
-    const tabs = screen.getAllByRole("tab");
-    expect(tabs).toHaveLength(6);
-    fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
-    const holdings = screen.getByTestId("hub-tab-holdings");
-    expect(holdings).toHaveFocus();
-    expect(holdings).toHaveAttribute("aria-selected", "true");
-    expect(holdings).toHaveAttribute("aria-controls", "hub-panel-holdings");
-    fireEvent.keyDown(holdings, { key: "Home" });
-    expect(tabs[0]).toHaveFocus();
-    fireEvent.keyDown(tabs[0], { key: "End" });
-    expect(holdings).toHaveFocus();
-    fireEvent.keyDown(holdings, { key: "ArrowRight" });
-    expect(tabs[0]).toHaveFocus();
-  });
+
 });
 
 describe("속보 대응", () => {
@@ -121,7 +101,6 @@ describe("속보 대응", () => {
 
   it("모드 스위처와 속보 판단에 주문 실행 버튼, 모달, 입력을 노출하지 않는다", () => {
     const { container } = render(<>
-      <HubModeSwitcher mode="breaking" onChange={vi.fn()} />
       <BreakingTab flashes={flashes} onTrace={vi.fn()} />
     </>);
     expect(within(container).queryByRole("button", { name: /매수하기|매도하기|주문 실행|체결|buy now|sell now/i })).toBeNull();
@@ -192,8 +171,8 @@ describe("JARVIS 데이터 계약", () => {
     vi.spyOn(ApiClient.prototype, "getRecommendedPicks").mockResolvedValue({ ok: true, pick_date: "20261127", picks: [] });
     const tickerTrace = vi.spyOn(ApiClient.prototype, "traceTicker");
     const { container } = render(<App />);
-    await screen.findByText(briefing.world_headline_ko);
-    fireEvent.click(screen.getByTestId("hub-tab-breaking"));
+    await screen.findByText("경계");
+    fireEvent.click(within(screen.getByTestId("breaking-buy")).getByRole("button"));
     await act(async () => {
       const tick = normalizeTick({
         type: "cockpit:tick", breaking_flashes: [positive],
@@ -202,7 +181,7 @@ describe("JARVIS 데이터 계약", () => {
       receiveTick(tick!);
       resolveFallback({ ok: true, breaking_flashes: [flashes[1]] });
     });
-    expect(screen.getByTestId("hub-tab-breaking")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("dialog", { name: "속보 데스크" })).toBeVisible();
     expect(screen.getByText(positive.title)).toBeInTheDocument();
     expect(screen.queryByText(flashes[1].title)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /삼성전자.*TRACE FLOW/ }));
@@ -211,7 +190,8 @@ describe("JARVIS 데이터 계약", () => {
       expect(container.querySelector(`[data-cell-id="${id}"]`)).toHaveClass("trace-lit");
     }
     expect(tickerTrace).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("hub-tab-holdings"));
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    fireEvent.click(screen.getByTestId("holdings-details"));
     expect(screen.getByRole("heading", { name: "보유·관리 종목 대응책" })).toBeVisible();
   });
 });

@@ -46,7 +46,7 @@ function FlowDirection({ rows, basis, direction }: {
   const label = basis === "net-flow" ? incoming ? "유입" : "유출" : incoming ? "신호 강세" : "신호 약세";
   return <span className={incoming ? "signal-good" : "signal-risk"} data-testid={`global-flow-${direction}`}>
     <b>{label}</b>
-    {rows.length ? rows.slice(0, 3).map((row) => (
+    {rows.length ? rows.slice(0, 1).map((row) => (
       <span className="macro-sector" key={row.sectorKey} title={[
         row.labelKo, basis === "net-flow" && [row.metric, row.unit].filter((value) => value != null).join(" "),
         row.marketScope, row.investorScope, row.observedAt,
@@ -69,14 +69,15 @@ export function GlobalMoneyFlowStrip({ model, currentDateKst, onOpenSituation }:
       <button type="button" className="macro-regime" data-testid="global-macro-regime" onClick={onOpenSituation}
         title={[model.headlineKo, model.asOf].filter(Boolean).join(" · ")}>
         <strong>{model.regime ? REGIME_LABEL[model.regime] : "전세계 정세 확인 중"}</strong>
-        {model.headlineKo && <span>{model.headlineKo}</span>}
+        <span>1H 정세</span>
       </button>
       <div className="money-directions">
         <FlowDirection rows={model.inflow} basis={model.basis} direction="inflow" />
         <FlowDirection rows={model.outflow} basis={model.basis} direction="outflow" />
       </div>
       <span className="macro-basis" title={[basisLabel, model.asOf, `관측 ${model.coveredWindows.length}/10개 창`].filter(Boolean).join(" · ")}>
-        {basisLabel}
+        {basisLabel}{model.asOf && Number.isFinite(Date.parse(model.asOf)) &&
+          <> · {new Date(model.asOf).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour12: false, hour: "2-digit", minute: "2-digit" })}</>}
       </span>
     </section>
   );

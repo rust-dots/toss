@@ -126,6 +126,22 @@ const defaultDeps: ApiDeps = {
   wsFactory: (url) => new WebSocket(url) as unknown as WebSocketLike,
 };
 
+// Failed reads carry only the public connection state. A caller never receives the error body.
+class AccountReadFailure extends Error {
+  constructor(readonly account: AccountSummaryView) {
+    super(account.connectionIssue ?? "account_read_failed");
+  }
+}
+
+function failedAccount(raw: unknown): AccountSummaryView {
+  const root = isRecord(raw) ? raw : {};
+  const record = isRecord(root.readiness) ? { ...root, ...root.readiness } : root;
+  const account = normalizeAccountSummary(record);
+  const missing = record.error === "toss_keys_missing" || record.reason === "toss_keys_missing" || raw === "toss_keys_missing";
+  return { ...EMPTY_ACCOUNT, status: missing ? "unconfigured" : "error", keysConfigured: account.keysConfigured ?? (missing ? false : undefined),
+    missingNames: account.missingNames, connectionIssue: account.connectionIssue ?? normalizeTossConnectionIssue(raw) };
+}
+
 export class ApiClient {
   private readonly d: ApiDeps;
 
@@ -155,7 +171,14 @@ export class ApiClient {
     });
     if (!res.ok) {
       const body: unknown = await res.json().catch(() => null);
-      if (path === "/api/v1/toss/credentials" || path === "/api/v1/account/summary") {
+      const pathname = path.split("?")[0];
+      if (pathname === "/api/v1/account/summary" || pathname === "/api/toss/order-readiness") {
+        const account = failedAccount(body);
+        if (account.keysConfigured !== undefined || account.connectionIssue || account.missingNames?.length)
+          throw new AccountReadFailure(account);
+        throw new Error("REST " + pathname + " → HTTP " + res.status);
+      }
+      if (path === "/api/v1/toss/credentials") {
         const issue = normalizeTossConnectionIssue(body);
         if (issue) throw new Error(issue);
       }
@@ -205,18 +228,23 @@ export class ApiClient {
       ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname));
   }
 
-  async getAccountSummary(): Promise<AccountSummaryView> {
+  async getAccountSummary(refresh = false): Promise<AccountSummaryView> {
     try {
-      const raw = await this.sectorTransport("get_account_summary", {}, "/api/v1/account/summary", { cache: "no-store" });
-      return normalizeAccountSummary(raw);
+      const path = refresh ? "/api/v1/account/summary?refresh=1" : "/api/v1/account/summary";
+      const raw = await this.sectorTransport("get_account_summary", refresh ? { refresh: true } : {}, path, { cache: "no-store" });
+      return isRecord(raw) && raw.ok === false ? failedAccount(raw) : normalizeAccountSummary(raw);
     } catch (error) {
+      if (error instanceof AccountReadFailure) return error.account;
+      if (isRecord(error) && !(error instanceof Error)) return failedAccount(error);
       if (String(error).endsWith("toss_keys_missing")) return normalizeAccountSummary({ error: "toss_keys_missing" });
       const issue = normalizeTossConnectionIssue(error);
       if (issue) return normalizeAccountSummary({ connection_error_code: issue });
       if (!/HTTP (?:404|405|501)$/.test(String(error))) throw error;
       const readiness = await this.getTossOrderReadiness();
       return readiness.account_summary ?? normalizeAccountSummary({
-        status: readiness.missing_env_keys.length ? "unconfigured" : "limited",
+        status: readiness.connection_error_code ? "error" : readiness.missing_env_keys.length ? "unconfigured" : "limited",
+        keys_configured: readiness.keys_configured,
+        connection_error_code: readiness.connection_error_code,
         missing_env_keys: readiness.missing_env_keys,
         regular_session_open: readiness.regular_session_open,
       });
@@ -250,17 +278,31 @@ export class ApiClient {
 
   async getTossOrderReadiness(symbol?: string): Promise<TossOrderReadiness> {
     const path = symbol ? `/api/toss/order-readiness?symbol=${encodeURIComponent(symbol)}` : "/api/toss/order-readiness";
-    const raw = await this.sectorTransport("get_toss_order_readiness", { symbol }, path);
-    assertResponseOk(raw, "readiness_failed");
+    let raw: unknown;
+    try {
+      raw = await this.sectorTransport("get_toss_order_readiness", { symbol }, path);
+      if (isRecord(raw) && raw.ok === false) throw new AccountReadFailure(failedAccount(raw));
+    } catch (error) {
+      const account = error instanceof AccountReadFailure ? error.account : failedAccount(error);
+      if (account.keysConfigured === undefined && !account.connectionIssue && !account.missingNames?.length) throw new Error("readiness_failed");
+      return { enabled: false, account_bound: false, has_trading_scope: false, keys_configured: account.keysConfigured,
+        reason: account.connectionIssue ?? "readiness_failed", missing_env_keys: account.missingNames ?? [],
+        connection_error_code: account.connectionIssue, account_summary: account };
+    }
     const r = orderRecord(raw, "readiness");
     return {
+      keys_configured: savedKeys(r, isRecord(raw) ? raw : {}),
+      connection_error_code: normalizeTossConnectionIssue(r) ?? normalizeTossConnectionIssue(raw),
       enabled: (r.enabled ?? r.ready) === true,
       has_trading_scope: r.has_trading_scope === true,
       account_bound: r.account_bound === true,
       reason: str(r.reason ?? r.status) ?? "",
       missing_env_keys: strArray(r.missing_env_keys ?? r.missing_keys) ?? [],
       ...(typeof r.regular_session_open === "boolean" ? { regular_session_open: r.regular_session_open } : {}),
-      ...(isRecord(r.account_summary) ? { account_summary: normalizeAccountSummary(r) } : {}),
+      ...(isRecord(r.account_summary) ? { account_summary: normalizeAccountSummary({
+        ...r, keys_configured: savedKeys(r, isRecord(raw) ? raw : {}),
+        connection_error_code: normalizeTossConnectionIssue(r) ?? normalizeTossConnectionIssue(raw),
+      }) } : {}),
       cash_buying_power: optionalIntegerText(r.cash_buying_power),
       sellable_quantity: optionalIntegerText(r.sellable_quantity),
     };
@@ -777,7 +819,7 @@ function accountDecimal(value: unknown): string | null {
 export const TOSS_CONNECTION_GUIDANCE: Record<TossConnectionIssue, { label: string; detail: string }> = {
   toss_ip_not_allowed: {
     label: "허용 IP 확인",
-    detail: "토스증권 WTS > 설정 > Open API > 허용 IP 관리에서 현재 PC 공인 IP를 등록하세요",
+    detail: "토스증권 WTS > 설정 > Open API > 허용 IP 관리에서 현재 PC 공인 IP를 등록한 후 [연결 재확인]을 클릭하세요",
   },
   toss_auth_failed: {
     label: "API 키 확인",
@@ -820,13 +862,18 @@ export function isPositiveAccountSeq(value: string): boolean {
   return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 }
 
+function savedKeys(inner: Record<string, unknown>, root: Record<string, unknown>): boolean | undefined {
+  return [inner.keys_configured, inner.keysConfigured, root.keys_configured, root.keysConfigured]
+    .find((value): value is boolean => typeof value === "boolean");
+}
+
 export function normalizeAccountSummary(raw: unknown): AccountSummaryView {
   const root = isRecord(raw) ? raw : {};
   const account = root.account_summary ?? root.summary ?? root.account;
   const r = isRecord(account) ? account : root;
   const statusText = str(r.status ?? r.connection_status ?? root.connection_status)?.toLowerCase();
   const missing = strArray(r.missingNames ?? r.missing_env_keys ?? root.missing_env_keys ?? root.missing_keys) ?? [];
-  const connectionIssue = normalizeTossConnectionIssue(root);
+  const connectionIssue = normalizeTossConnectionIssue(root) ?? normalizeTossConnectionIssue(r.reason);
   const connected = bool(r.connected ?? root.connected);
   const mode = str(r.mode ?? root.mode)?.toUpperCase();
   const status = connected === true && mode === "DEGRADED" ? "limited"
@@ -839,6 +886,7 @@ export function normalizeAccountSummary(raw: unknown): AccountSummaryView {
   const showValues = status === "connected" || status === "limited";
   return {
     status,
+    keysConfigured: savedKeys(r, root) ?? (root.error === "toss_keys_missing" ? false : undefined),
     asOf: str(r.asOf ?? r.as_of ?? root.account_as_of),
     cashBalanceKrw: showValues ? accountDecimal(r.cashBalanceKrw ?? r.cash_balance_krw ?? r.cash_krw) : null,
     totalValuationKrw: showValues ? accountDecimal(r.totalValuationKrw ?? r.total_valuation_krw ?? r.total_eval_krw) : null,
@@ -925,8 +973,10 @@ export function normalizeCell(raw: Record<string, unknown>, prev?: CellView): Ce
     : status === "VERIFIED_LIVE" || status === "VERIFIED" ? "VERIFIED_LIVE"
     : status === "ERROR" ? "ERROR" : undefined;
   const sameStatus = collectionStatus === prev?.collection_status && (!("collection_status" in raw) || collectionStatus !== undefined);
-  const textField = (key: "error_reason_code" | "collection_error" | "error_reason_ko" | "error_detail_ko" | "last_verified_at") =>
-    key in raw ? str(raw[key])?.trim().slice(0, 240) || null : sameStatus ? prev?.[key] : undefined;
+  const textField = (key: "error_reason_code" | "collection_error" | "error_reason_ko" | "error_detail_ko" | "last_verified_at", alias?: string) => {
+    const name = key in raw ? key : alias && alias in raw ? alias : undefined;
+    return name ? str(raw[name])?.trim().slice(0, 240) || null : sameStatus ? prev?.[key] : undefined;
+  };
   return {
     cell_id: str(raw.cell_id) ?? prev?.cell_id ?? "",
     u,
@@ -937,8 +987,8 @@ export function normalizeCell(raw: Record<string, unknown>, prev?: CellView): Ce
     w_pin: wPin,
     active,
     collection_status: collectionStatus,
-    error_reason_code: textField("error_reason_code"),
-    collection_error: textField("collection_error"),
+    error_reason_code: textField("error_reason_code", "collection_reason_code"),
+    collection_error: textField("collection_error", "collection_reason_ko"),
     error_reason_ko: textField("error_reason_ko"),
     error_detail_ko: textField("error_detail_ko"),
     verified_sources: "verified_sources" in raw ? strArray(raw.verified_sources) ?? undefined
@@ -968,6 +1018,9 @@ export function normalizePick(raw: unknown): PicksResponse["picks"][number] {
     ticker: str(raw.ticker) ?? "",
     name_ko: str(raw.name_ko) ?? "",
     jev_verdict: jevAction(raw.jev_verdict ?? raw.jev_action),
+    mine_cells_clear: raw.mine_cells_clear === 0 ? false : bool(raw.mine_cells_clear) ?? undefined,
+    dart_fresh: raw.dart_fresh === 0 ? false : bool(raw.dart_fresh) ?? undefined,
+    evidence_mode: str(raw.evidence_mode) ?? undefined,
     cause_cells: strArray(raw.cause_cells) ?? strArray(raw.trace_cells) ?? [],
     risk_cells: strArray(raw.risk_cells) ?? [],
     ref_entry: num(raw.ref_entry) ?? num(raw.entry_price_guide) ?? null,
@@ -1233,7 +1286,7 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
     phase: normalizeMarketPhase(raw.phase ?? raw.kst_phase) ?? "PRE_OPEN",
     kst_phase: str(raw.kst_phase) ?? str(raw.phase) ?? "pre_open",
     dart_fresh_sec: num(raw.dart_age_sec) ?? num(raw.dart_fresh_sec),
-    dart_fail_closed: Boolean(raw.dart_fail_closed),
+    dart_fail_closed: raw.dart_fail_closed !== false,
     dart_fresh: bool(raw.dart_fresh) ?? undefined,
     market_data_mode: marketDataMode(raw.market_data_mode),
     picks_revision: num(raw.picks_revision) ?? str(raw.picks_revision) ?? undefined,
@@ -1712,7 +1765,7 @@ export function normalizeTick(raw: unknown): TickMessage | null {
     tick_seq: num(raw.tick_seq) ?? 0,
     ts_ms: num(raw.ts_ms) ?? Date.now(),
     kst_phase: str(raw.kst_phase) ?? "PRE_OPEN",
-    dart_fail_closed: Boolean(raw.dart_fail_closed),
+    dart_fail_closed: bool(raw.dart_fail_closed) ?? undefined,
     market_data_mode: marketDataMode(raw.market_data_mode),
     dart_fresh: bool(raw.dart_fresh) ?? undefined,
     dart_age_sec: raw.dart_age_sec === undefined ? undefined : num(raw.dart_age_sec),
