@@ -20,6 +20,9 @@
 //!    shifts and holding alerts.
 //! 8. [`playbook`] — read-only holding playbook engine: action, urgency,
 //!    price guides and a 3-step Korean action guide per registered holding.
+//! 9. [`sector_desk`] — promising sector brain (`오늘 전망 섹터`),
+//!    `PRIME_VALUE_VOLUME` valuation+volume highlight, per-ticker mine
+//!    isolation, and KRX tick-aligned `DownsideShieldPlan` (`max_loss <= 3%`).
 //!
 //! **Zero order surface**: this crate never builds, simulates, or transmits
 //! orders. Every output is a recommendation or a reference price guide only
@@ -32,6 +35,7 @@ pub mod openbot;
 pub mod playbook;
 pub mod recommender;
 pub mod scoring;
+pub mod sector_desk;
 pub mod situation;
 pub mod timeline;
 pub mod watchlist;
@@ -52,6 +56,17 @@ pub use recommender::{
     RecommendedPickDraft, TickerMapEntry, TickerTraceResult, TraceFlowArc,
 };
 pub use scoring::{score_picks, ForwardScoreSummary, PickScoreInput, ScoredRecord};
+pub use sector_desk::{
+    build_downside_shield_plan, evaluate_promising_sector_desk,
+    evaluate_stock_value_volume_and_shield, evaluate_ticker_mine_block,
+    is_ticker_mine_blocked_for_buy, is_valid_krx_tick, krx_tick_krw, preview_shield_risk,
+    round_krx_tick_down, round_krx_tick_up, DeskSellAlertItem, DownsideShieldPlan, HighlightTier,
+    MineBlockVerdict, PromisingSectorDeskReport, QuoteMetricInput, SectorCandidateScore,
+    SectorDeskInput, SectorMembership, SectorProspectSummary, SectorQuoteSnapshot,
+    SectorStockDeskItem, ShieldBudgetPreview, TickerMineState, TickerQuoteMetrics,
+    DEFAULT_MAX_LOSS_CAP_PCT, MIN_RISK_REWARD_RATIO, RISK_BUDGET_KRW,
+    SECTOR_DESK_READ_ONLY_NOTICE_KO,
+};
 pub use situation::{
     classify_heatmap_regime, compute_hourly_situation, CellDeltaItem, CellSnapshotEntry,
     EvidenceHeadline, HourlySituationReport, MarketRegime, SectorShift,
