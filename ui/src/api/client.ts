@@ -9,10 +9,8 @@
  * 여기서 한 곳에만 산다(normalize*). 컴포넌트는 정규화된 타입만 본다.
  */
 
-import type {
-  CockpitTick,
-  MarketPhase,
-} from "../data/cells";
+import type { MarketPhase } from "../data/cells";
+import { WATCHLIST_ALERT_LEVELS } from "./types";
 import type {
   CellDeltaItem,
   CellView,
@@ -20,11 +18,13 @@ import type {
   ConnectorsSummary,
   EvidenceHeadline,
   FocusHoldingResponse,
+  HoldingInput,
   HoldingPlaybook,
   HourlyCheckResponse,
   HourlySituationResponse,
   HourlySituationSnapshot,
   MarketRegime,
+  MarketDataMode,
   PicksResponse,
   PinResponse,
   PlaybookAction,
@@ -108,10 +108,6 @@ const defaultDeps: ApiDeps = {
 
 export class ApiClient {
   private readonly d: ApiDeps;
-  private ws: WebSocketLike | null = null;
-  private wsRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  private wsRetryDelayMs = 3000;
-  private closed = false;
 
   constructor(deps: Partial<ApiDeps> = {}) {
     this.d = { ...defaultDeps, ...deps };
@@ -137,7 +133,11 @@ export class ApiClient {
       headers: { Accept: "application/json" },
       ...init,
     });
-    if (!res.ok) throw new Error(`REST ${path} → HTTP ${res.status}`);
+    if (!res.ok) {
+      const body: unknown = await res.json().catch(() => null);
+      if (isRecord(body) && typeof body.error === "string") throw new Error(body.error);
+      throw new Error(`REST ${path} → HTTP ${res.status}`);
+    }
     return (await res.json()) as T;
   }
 
@@ -166,16 +166,25 @@ export class ApiClient {
   }
 
   async traceTicker(code: string): Promise<TraceResponse> {
-    if (this.isTauri()) return this.invoke<TraceResponse>("trace_ticker", { code });
-    return this.rest<TraceResponse>(`/api/trace/${encodeURIComponent(code)}`);
+    const raw = this.isTauri()
+      ? await this.invoke<TraceResponse>("trace_ticker", { code, ticker: code })
+      : await this.rest<TraceResponse>(`/api/trace/${encodeURIComponent(code)}`);
+    assertResponseOk(raw, "trace_failed");
+    return raw;
   }
 
   async setCellPin(cellId: string, weight: number): Promise<PinResponse> {
-    return this.both<PinResponse>("set_cell_pin", "/api/pin", {
+    const raw = await this.both<Omit<PinResponse, "cells" | "picks"> & { cells?: unknown[]; picks?: unknown[] }>("set_cell_pin", "/api/pin", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cell_id: cellId, weight }),
     });
+    assertResponseOk(raw, "pin_failed");
+    return {
+      ...raw,
+      cells: raw.cells?.filter(isRecord).map((cell) => normalizeCell(cell)),
+      picks: raw.picks?.map(normalizePick),
+    };
   }
 
   async setFocusHolding(code: string): Promise<FocusHoldingResponse> {
@@ -199,41 +208,25 @@ export class ApiClient {
   }
 
   async upsertWatchlistHolding(
-    holding: Pick<WatchlistHoldingView, "ticker" | "name_ko"> & {
-      kind?: string;
-      avg_price?: number;
-      quantity?: number;
-    },
+    holding: HoldingInput,
   ): Promise<UpsertHoldingResponse> {
-    if (this.isTauri()) {
-      const raw = await this.invoke<unknown>("upsert_watchlist_holding", {
-        ticker: holding.ticker,
-        name_ko: holding.name_ko,
-        kind: holding.kind ?? "HOLDING",
-        avg_price: holding.avg_price,
-        quantity: holding.quantity,
-      });
-      return normalizeUpsertHolding(raw, holding.name_ko);
-    }
-    const raw = await this.rest<unknown>("/api/watchlist", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ticker: holding.ticker,
-        name_ko: holding.name_ko,
-        kind: holding.kind ?? "HOLDING",
-        avg_price: holding.avg_price,
-        quantity: holding.quantity,
-      }),
-    });
+    const raw = this.isTauri()
+      ? await this.invoke<unknown>("upsert_watchlist_holding", { ...holding })
+      : await this.rest<unknown>("/api/watchlist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(holding),
+        });
+    assertResponseOk(raw, "upsert_failed");
     return normalizeUpsertHolding(raw, holding.name_ko);
   }
 
   async removeWatchlistHolding(id: string): Promise<RemoveHoldingResponse> {
-    if (this.isTauri()) return this.invoke<RemoveHoldingResponse>("remove_watchlist_holding", { id });
-    return this.rest<RemoveHoldingResponse>(`/api/watchlist/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
+    const raw = this.isTauri()
+      ? await this.invoke<RemoveHoldingResponse>("remove_watchlist_holding", { id })
+      : await this.rest<RemoveHoldingResponse>(`/api/watchlist/${encodeURIComponent(id)}`, { method: "DELETE" });
+    assertResponseOk(raw, "remove_failed");
+    return { ...raw, id: String(raw.id) };
   }
 
   async getConnectorHealth(): Promise<ConnectorHealthResponse> {
@@ -277,21 +270,23 @@ export class ApiClient {
       situation: isRecord(r.situation) || isRecord(r.latest)
         ? normalizeSituationSnapshot(r.situation ?? r.latest)
         : null,
+      history: Array.isArray(r.history) ? r.history as HourlySituationResponse["history"] : undefined,
     };
   }
 
   /** GET /api/holdings/playbooks | get_holding_playbooks */
   async getHoldingPlaybooks(): Promise<HoldingPlaybook[]> {
     const raw = await this.both<unknown>("get_holding_playbooks", "/api/holdings/playbooks");
+    assertResponseOk(raw, "playbooks_failed");
     return normalizePlaybooks(raw);
   }
 
   /** GET /api/cells/:cellId/evidence | get_cell_evidence */
   async getCellEvidence(cellId: string): Promise<EvidenceHeadline[]> {
-    const raw = await this.both<unknown>(
-      "get_cell_evidence",
-      `/api/cells/${encodeURIComponent(cellId)}/evidence`,
-    );
+    const raw = this.isTauri()
+      ? await this.invoke<unknown>("get_cell_evidence", { cellId, cell_id: cellId })
+      : await this.rest<unknown>(`/api/cells/${encodeURIComponent(cellId)}/evidence`);
+    assertResponseOk(raw, "cell_evidence_failed");
     return normalizeEvidenceList(raw);
   }
 
@@ -308,13 +303,13 @@ export class ApiClient {
       this.d
         .tauriListen(TAURI_TICK_EVENT, (ev) => {
           const t = normalizeTick(ev.payload);
-          if (t) onTick(t);
+          if (!cancelled && t) onTick(t);
         })
         .then((u) => {
           if (cancelled) u();
           else unsub = u;
         })
-        .catch(() => onOffline());
+        .catch(() => { if (!cancelled) onOffline(); });
       return () => {
         cancelled = true;
         unsub?.();
@@ -322,52 +317,58 @@ export class ApiClient {
     }
 
     // REST 모드: WS 폴백
+    let closed = false;
+    let socket: WebSocketLike | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryDelayMs = 3000;
+    const retry = (): void => {
+      if (closed || retryTimer) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        connect();
+      }, retryDelayMs);
+      retryDelayMs = Math.min(retryDelayMs * 2, 30000);
+    };
     const connect = (): void => {
-      if (this.closed) return;
+      if (closed) return;
       let ws: WebSocketLike;
       try {
         ws = this.d.wsFactory(WS_URL);
       } catch {
         onOffline();
-        this.scheduleWsRetry(connect);
+        retry();
         return;
       }
-      this.ws = ws;
+      socket = ws;
       ws.onopen = () => {
-        this.wsRetryDelayMs = 3000;
+        if (!closed && socket === ws) retryDelayMs = 3000;
       };
       ws.onmessage = (ev) => {
+        if (closed || socket !== ws) return;
+        let parsed: unknown;
         try {
-          const parsed: unknown = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
-          const t = normalizeTick(parsed);
-          if (t) onTick(t);
+          parsed = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
         } catch {
-          // malformed frame 무시
+          return;
         }
+        const tick = normalizeTick(parsed);
+        if (tick) onTick(tick);
       };
-      ws.onerror = () => onOffline();
+      ws.onerror = () => { if (!closed && socket === ws) onOffline(); };
       ws.onclose = () => {
-        this.ws = null;
+        if (closed || socket !== ws) return;
+        socket = null;
         onOffline();
-        this.scheduleWsRetry(connect);
+        retry();
       };
     };
     connect();
     return () => {
-      this.closed = true;
-      if (this.wsRetryTimer) clearTimeout(this.wsRetryTimer);
-      this.ws?.close();
-      this.ws = null;
+      closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      socket?.close();
+      socket = null;
     };
-  }
-
-  private scheduleWsRetry(connect: () => void): void {
-    if (this.closed || this.wsRetryTimer) return;
-    this.wsRetryTimer = setTimeout(() => {
-      this.wsRetryTimer = null;
-      connect();
-    }, this.wsRetryDelayMs);
-    this.wsRetryDelayMs = Math.min(this.wsRetryDelayMs * 2, 30000);
   }
 
   /** 틱의 dirty_cells를 현재 셀 상태에 병합한다(4Hz 미만 diff, 설계서 §5.6-5). */
@@ -425,6 +426,19 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return v != null && typeof v === "object" && !Array.isArray(v);
 }
 
+function assertResponseOk(raw: unknown, fallback: string): void {
+  if (isRecord(raw) && raw.ok === false) throw new Error(str(raw.error) ?? fallback);
+}
+
+function marketDataMode(value: unknown): MarketDataMode | undefined {
+  return (["LIVE_TOSS", "PUBLIC_DELAYED", "PUBLIC_KRX", "SHADOW"] as const).find((mode) => mode === value);
+}
+
+function jevAction(value: unknown): PicksResponse["picks"][number]["jev_verdict"] {
+  return (["BUY", "ROTATE", "HOLD", "NEUTRAL", "RISK_OFF", "SELL"] as const)
+    .find((action) => action === value) ?? "NEUTRAL";
+}
+
 /** 서버 셀(Canonical/Dual-Schema) → UI CellView. */
 export function normalizeCell(raw: Record<string, unknown>, prev?: CellView): CellView {
   const u = num(raw.u) ?? num(raw.independent_sources) ?? num(raw.u_independent) ?? prev?.u ?? 0;
@@ -464,14 +478,11 @@ export function normalizePick(raw: unknown): PicksResponse["picks"][number] {
       score: 0,
     };
   }
-  const jev = str(raw.jev_verdict) ?? str(raw.jev_action) ?? "NEUTRAL";
   return {
     rank: num(raw.rank) ?? num(raw.rank_no) ?? 0,
     ticker: str(raw.ticker) ?? "",
     name_ko: str(raw.name_ko) ?? "",
-    jev_verdict: (
-      ["BUY", "ROTATE", "HOLD", "NEUTRAL", "RISK_OFF"] as const
-    ).find((v) => v === jev) ?? "NEUTRAL",
+    jev_verdict: jevAction(raw.jev_verdict ?? raw.jev_action),
     cause_cells: strArray(raw.cause_cells) ?? strArray(raw.trace_cells) ?? [],
     risk_cells: strArray(raw.risk_cells) ?? [],
     ref_entry: num(raw.ref_entry) ?? num(raw.entry_price_guide) ?? null,
@@ -532,7 +543,11 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
     .filter(isRecord)
     .map((c) => normalizeCell(c));
   const picks = (Array.isArray(raw.picks) ? raw.picks : []).map(normalizePick);
-  const holdings = normalizeHoldings(raw.holdings);
+  const focusTickers = new Set(
+    (Array.isArray(raw.cells) ? raw.cells : []).filter(isRecord)
+      .flatMap((cell) => readFocusTickers(cell.focus_tickers)),
+  );
+  const holdings = normalizeHoldings(raw.holdings, focusTickers);
   const summary = raw.connectors_summary;
   // Wave 4 optional payload: 서버가 실어 보내면 그대로 전달, 아니면 생략.
   const qualitySummary = isRecord(raw.quality_summary)
@@ -543,17 +558,20 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
         avg_score: num(raw.quality_summary.avg_score) ?? 0,
       }
     : undefined;
-  const playbooks = Array.isArray(raw.playbooks) && raw.playbooks.length > 0
+  const playbooks = Array.isArray(raw.playbooks)
     ? raw.playbooks.map(normalizePlaybook)
     : undefined;
   const liveItems = num(raw.live_items_ingested);
   return {
     ok: raw.ok !== false,
     ts_ms: num(raw.ts_ms) ?? Date.now(),
-    phase: (str(raw.phase) as MarketPhase | null) ?? "PRE_OPEN",
+    phase: normalizeMarketPhase(raw.phase ?? raw.kst_phase) ?? "PRE_OPEN",
     kst_phase: str(raw.kst_phase) ?? str(raw.phase) ?? "pre_open",
-    dart_fresh_sec: num(raw.dart_fresh_sec),
+    dart_fresh_sec: num(raw.dart_age_sec) ?? num(raw.dart_fresh_sec),
     dart_fail_closed: Boolean(raw.dart_fail_closed),
+    dart_fresh: bool(raw.dart_fresh) ?? undefined,
+    market_data_mode: marketDataMode(raw.market_data_mode),
+    picks_revision: num(raw.picks_revision) ?? str(raw.picks_revision) ?? undefined,
     cells,
     picks,
     holdings,
@@ -570,20 +588,21 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
 }
 
 /** 서버 보유·감시 행 → UI WatchlistHoldingView. */
-function normalizeHolding(raw: Record<string, unknown>): WatchlistHoldingView {
-  const alert = str(raw.alert_level) ?? "NONE";
-  const level = (
-    ["NONE", "WATCH", "ALERT", "ROTATE"] as const
-  ).find((v) => v === alert) ?? "NONE";
+function normalizeHolding(raw: Record<string, unknown>, focusTickers: ReadonlySet<string>): WatchlistHoldingView {
+  const ticker = str(raw.ticker) ?? "";
   const id = raw.id;
   return {
     id: String(id ?? ""),
-    ticker: str(raw.ticker) ?? "",
+    ticker,
     name_ko: str(raw.name_ko) ?? "",
-    is_focus: bool(raw.is_focus) ?? Boolean(raw.focus_tickers),
-    active: bool(raw.active) ?? true,
+    is_focus: bool(raw.is_focus) ?? (focusTickers.has(ticker) || readFocusTickers(raw.focus_tickers).includes(ticker)),
+    active: bool(raw.active) ?? (raw.active !== 0),
+    kind: raw.kind === "WATCH" ? "WATCH" : "HOLDING",
+    avg_price: num(raw.avg_price) ?? num(raw.avg_entry_price),
+    quantity: num(raw.quantity),
+    notes: str(raw.notes),
     risk_cells: strArray(raw.risk_cells) ?? [],
-    alert_level: level,
+    alert_level: WATCHLIST_ALERT_LEVELS.find((v) => v === raw.alert_level) ?? "NONE",
     alert_message_ko:
       str(raw.alert_message_ko) ??
       str(raw.last_alert_cell) ??
@@ -591,8 +610,17 @@ function normalizeHolding(raw: Record<string, unknown>): WatchlistHoldingView {
   };
 }
 
-function normalizeHoldings(v: unknown): WatchlistHoldingView[] {
-  return (Array.isArray(v) ? v : []).filter(isRecord).map(normalizeHolding);
+function readFocusTickers(value: unknown): string[] {
+  if (typeof value !== "string") return strArray(value) ?? [];
+  try {
+    return strArray(JSON.parse(value)) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeHoldings(v: unknown, focusTickers: ReadonlySet<string> = new Set()): WatchlistHoldingView[] {
+  return (Array.isArray(v) ? v : []).filter(isRecord).map((row) => normalizeHolding(row, focusTickers));
 }
 
 /** GET /api/watchlist | get_watchlist 응답 → WatchlistResponse. */
@@ -610,16 +638,12 @@ function normalizeUpsertHolding(
   nameKo: string,
 ): UpsertHoldingResponse {
   const r = isRecord(raw) ? raw : {};
-  const alert = str(r.alert_level) ?? "NONE";
-  const level = (
-    ["NONE", "WATCH", "ALERT", "ROTATE"] as const
-  ).find((v) => v === alert) ?? "NONE";
   return {
     ok: r.ok !== false,
     id: String(r.id ?? ""),
     ticker: str(r.ticker) ?? "",
     risk_cells: strArray(r.risk_cells) ?? [],
-    alert_level: level,
+    alert_level: WATCHLIST_ALERT_LEVELS.find((v) => v === r.alert_level) ?? "NONE",
     name_ko: str(r.name_ko) ?? nameKo,
   };
 }
@@ -692,51 +716,66 @@ export function normalizeScorecard(raw: unknown): ScorecardResponse {
     return { ok: false, summary: emptySummary(), daily_records: [] };
   }
   const daily: ScorecardResponse["daily_records"] = [];
-  const rows = Array.isArray(raw.daily_records) ? raw.daily_records : [];
+  const rows = (Array.isArray(raw.daily_records) ? raw.daily_records : []).filter(isRecord);
+  const s = isRecord(raw.summary) ? raw.summary : null;
+  const explicitScored = num(s?.scored_count) ?? num(s?.total_scored) ?? num(raw.scored_count);
+  const scoredRows: NonNullable<ScorecardResponse["scored_rows"]> = [];
+  const isPickList = rows.some((row) => "ticker" in row || "forward_return_pct" in row || "hit" in row);
+  const rowHits = emptyCounts();
+  const rowMisses = emptyCounts();
 
-  if (
-    rows.length > 0 &&
-    rows.every(
-      (r) => isRecord(r) && ("pick_date" in r || "forward_return_pct" in r || "hit" in r),
-    ) &&
-    rows.some((r) => isRecord(r) && ("forward_return_pct" in r || "ticker" in r))
-  ) {
-    // 종목별 scored row → 일자별 집계로 변환.
+  if (isPickList) {
     const byDate = new Map<string, { picks: number; hits: number; misses: number; sum: number; cum: number }>();
     let cumulative = 0;
     for (const r of rows) {
-      if (!isRecord(r)) continue;
       const date = str(r.pick_date) ?? str(r.date) ?? "";
+      const action = jevAction(r.jev_action ?? r.jev_verdict ?? r.verdict);
+      const key = action.toLowerCase() as keyof ReturnType<typeof emptyCounts>;
+      const status = str(r.status)?.toUpperCase();
+      const declaredHit = bool(r.hit);
+      const pending = explicitScored === 0 || r.scored_count === 0 ||
+        (declaredHit === null && status !== undefined && status !== "SCORED") ||
+        (status !== undefined && ["PROPOSED", "SHOWN", "LOCKED", "PENDING", "PENDING_SCORE"].includes(status));
+      const hit = pending ? null : declaredHit ?? (num(r.hits) === null ? null : r.hits === 1);
       const ret = num(r.forward_return_pct) ?? 0;
-      const hit = bool(r.hit) ?? false;
-      cumulative += ret;
+      scoredRows.push({ date, ticker: str(r.ticker) ?? "", jev_action: action, hit });
       const agg = byDate.get(date) ?? { picks: 0, hits: 0, misses: 0, sum: 0, cum: 0 };
       agg.picks += 1;
-      if (hit) agg.hits += 1;
-      else agg.misses += 1;
-      agg.sum += ret;
+      if (hit !== null) {
+        if (hit) {
+          agg.hits += 1;
+          rowHits[key] += 1;
+        } else {
+          agg.misses += 1;
+          rowMisses[key] += 1;
+        }
+        agg.sum += ret;
+        cumulative += ret;
+      }
       agg.cum = cumulative;
       byDate.set(date, agg);
     }
     for (const [date, agg] of byDate) {
+      const scored = agg.hits + agg.misses;
       daily.push({
         date,
         picks_count: agg.picks,
+        scored_count: scored,
         hits: agg.hits,
         misses: agg.misses,
-        hit_rate_pct: agg.picks > 0 ? (agg.hits / agg.picks) * 100 : 0,
-        avg_return_pct: agg.picks > 0 ? agg.sum / agg.picks : 0,
+        hit_rate_pct: scored > 0 ? (agg.hits / scored) * 100 : 0,
+        avg_return_pct: scored > 0 ? agg.sum / scored : 0,
         cumulative_return_pct: agg.cum,
       });
     }
   } else {
     // 이미 일자별 집계형이면 그대로 매핑.
     for (const r of rows) {
-      if (!isRecord(r)) continue;
       const date = str(r.date) ?? str(r.pick_date) ?? "";
       daily.push({
         date,
         picks_count: num(r.picks_count) ?? 0,
+        scored_count: num(r.scored_count) ?? (explicitScored === 0 ? 0 : (num(r.hits) ?? 0) + (num(r.misses) ?? 0)),
         hits: num(r.hits) ?? 0,
         misses: num(r.misses) ?? 0,
         hit_rate_pct: num(r.hit_rate_pct) ?? 0,
@@ -746,42 +785,47 @@ export function normalizeScorecard(raw: unknown): ScorecardResponse {
     }
   }
 
-  // summary: 서버가 주면 정규화, 없으면 daily에서 재계산.
-  const s = isRecord(raw.summary) ? raw.summary : null;
-  const totalScored =
-    num(s?.total_scored) ?? daily.reduce((acc, d) => acc + d.picks_count, 0);
-  const totalHits = num(s?.hits) ?? daily.reduce((acc, d) => acc + d.hits, 0);
-  const totalMisses = num(s?.misses) ?? daily.reduce((acc, d) => acc + d.misses, 0);
-  const hitRate =
-    num(s?.hit_rate_pct) ??
-    (totalScored > 0 ? (totalHits / totalScored) * 100 : 0);
-  const avgReturn =
-    num(s?.avg_return_pct) ??
-    (daily.length > 0
-      ? daily.reduce((acc, d) => acc + d.avg_return_pct, 0) / daily.length
-      : 0);
-  const cumReturn =
-    num(s?.cumulative_return_pct) ??
-    (daily.length > 0 ? daily[daily.length - 1].cumulative_return_pct : 0);
+  const counts = (value: unknown, fallback: number): ReturnType<typeof emptyCounts> => {
+    const out = emptyCounts();
+    if (isRecord(value)) {
+      for (const key of Object.keys(out) as (keyof typeof out)[]) {
+        out[key] = num(value[key] ?? value[key.toUpperCase()]) ?? 0;
+      }
+    } else {
+      out.buy = num(value) ?? fallback;
+    }
+    return out;
+  };
+  const hits = isPickList ? rowHits : counts(s?.hits, daily.reduce((sum, row) => sum + row.hits, 0));
+  const misses = isPickList ? rowMisses : counts(s?.misses, daily.reduce((sum, row) => sum + row.misses, 0));
+  const totalHits = Object.values(hits).reduce((sum, count) => sum + count, 0);
+  const totalMisses = Object.values(misses).reduce((sum, count) => sum + count, 0);
+  const totalScored = isPickList ? totalHits + totalMisses : explicitScored ?? totalHits + totalMisses;
+  const sumReturns = daily.reduce((sum, row) => sum + row.avg_return_pct * (row.scored_count ?? 0), 0);
   return {
     ok: raw.ok !== false,
     summary: {
       total_scored: totalScored,
-      hits: { buy: totalHits, rotate: 0, risk_off: 0 },
-      misses: { buy: totalMisses, rotate: 0, risk_off: 0 },
-      hit_rate_pct: hitRate,
-      avg_return_pct: avgReturn,
-      cumulative_return_pct: cumReturn,
+      hits,
+      misses,
+      hit_rate_pct: (isPickList ? null : num(s?.hit_rate_pct)) ?? (totalScored > 0 ? totalHits / totalScored * 100 : 0),
+      avg_return_pct: (isPickList ? null : num(s?.avg_return_pct)) ?? (totalScored > 0 ? sumReturns / totalScored : 0),
+      cumulative_return_pct: (isPickList ? null : num(s?.cumulative_return_pct)) ?? sumReturns,
     },
     daily_records: daily,
+    scored_rows: isPickList ? scoredRows : undefined,
   };
+}
+
+function emptyCounts() {
+  return { buy: 0, rotate: 0, risk_off: 0, sell: 0, hold: 0, neutral: 0 };
 }
 
 function emptySummary(): ScorecardResponse["summary"] {
   return {
     total_scored: 0,
-    hits: { buy: 0, rotate: 0, risk_off: 0 },
-    misses: { buy: 0, rotate: 0, risk_off: 0 },
+    hits: emptyCounts(),
+    misses: emptyCounts(),
     hit_rate_pct: 0,
     avg_return_pct: 0,
     cumulative_return_pct: 0,
@@ -796,6 +840,7 @@ function normalizeShadowCycle(raw: unknown): ShadowCycleResponse {
     ingested_items: num(r.ingested_items) ?? 0,
     dirty_count: num(r.dirty_count) ?? 0,
     picks_count: num(r.picks_count) ?? 0,
+    snapshot: isRecord(r.snapshot) ? normalizeSnapshot(r.snapshot) : undefined,
   };
 }
 
@@ -875,9 +920,11 @@ export function normalizeSituationSnapshot(raw: unknown): HourlySituationSnapsho
     regime_changed: bool(r.regime_changed) ?? false,
     lit_cells_count: num(r.lit_cells_count) ?? 0,
     avg_quality_score: num(r.avg_quality_score) ?? 0,
-    newly_lit: (Array.isArray(r.newly_lit) ? r.newly_lit : []).map(normalizeCellDelta),
+    newly_lit: (Array.isArray(r.newly_lit) ? r.newly_lit
+      : Array.isArray(r.newly_lit_cells) ? r.newly_lit_cells : []).map(normalizeCellDelta),
     cooled_cells: (Array.isArray(r.cooled_cells) ? r.cooled_cells : []).map(normalizeCellDelta),
-    polarity_flipped: (Array.isArray(r.polarity_flipped) ? r.polarity_flipped : []).map(
+    polarity_flipped: (Array.isArray(r.polarity_flipped) ? r.polarity_flipped
+      : Array.isArray(r.polarity_flips) ? r.polarity_flips : []).map(
       normalizeCellDelta,
     ),
     sector_shifts: (Array.isArray(r.sector_shifts) ? r.sector_shifts : []).map(normalizeSectorShift),
@@ -967,6 +1014,7 @@ export function normalizePlaybook(raw: unknown): HoldingPlaybook {
           ticker: str(rc.ticker) ?? "",
           name_ko: str(rc.name_ko) ?? "",
           reason_ko: str(rc.reason_ko) ?? "",
+          confidence: num(rc.confidence) ?? undefined,
         }
       : null,
     read_only_notice_ko: str(r.read_only_notice_ko) ?? "",
@@ -987,24 +1035,25 @@ function normalizePlaybooks(raw: unknown): HoldingPlaybook[] {
 }
 
 export function normalizeTick(raw: unknown): TickMessage | null {
-  if (raw == null || typeof raw !== "object") return null;
-  const r = raw as Record<string, unknown>;
-  if (r.type !== "cockpit:tick") return null;
-  const tick = r as unknown as CockpitTick;
+  if (!isRecord(raw) || raw.type !== "cockpit:tick") return null;
+  const ref = isRecord(raw.picks_ref) ? raw.picks_ref : null;
   return {
     type: "cockpit:tick",
-    tick_seq: num(tick.tick_seq) ?? 0,
-    ts_ms: num(tick.ts_ms) ?? Date.now(),
-    kst_phase: str(tick.kst_phase) ?? "PRE_OPEN",
-    dart_fail_closed: Boolean(tick.dart_fail_closed),
-    dirty_cells: Array.isArray(tick.dirty_cells)
-      ? (tick.dirty_cells as TickMessage["dirty_cells"])
+    tick_seq: num(raw.tick_seq) ?? 0,
+    ts_ms: num(raw.ts_ms) ?? Date.now(),
+    kst_phase: str(raw.kst_phase) ?? "PRE_OPEN",
+    dart_fail_closed: Boolean(raw.dart_fail_closed),
+    market_data_mode: marketDataMode(raw.market_data_mode),
+    dart_fresh: bool(raw.dart_fresh) ?? undefined,
+    dart_age_sec: raw.dart_age_sec === undefined ? undefined : num(raw.dart_age_sec),
+    picks_revision: num(raw.picks_revision) ?? str(raw.picks_revision) ?? undefined,
+    ingested_count: num(raw.ingested_count) ?? undefined,
+    dirty_cells: Array.isArray(raw.dirty_cells)
+      ? raw.dirty_cells.filter((cell): cell is TickMessage["dirty_cells"][number] => typeof cell === "string" || isRecord(cell))
       : [],
-    watchlist_alert: normalizeWatchlistAlert(tick.watchlist_alert),
-    picks_ref:
-      typeof tick.picks_ref === "object" && tick.picks_ref != null
-        ? str((tick.picks_ref as Record<string, unknown>).date) ?? ""
-        : str(tick.picks_ref) ?? "",
+    watchlist_alert: normalizeWatchlistAlert(raw.watchlist_alert),
+    picks_ref: str(ref?.date) ?? str(raw.picks_ref) ?? "",
+    picks_count: num(ref?.count) ?? undefined,
   };
 }
 
@@ -1012,13 +1061,14 @@ export function normalizeTick(raw: unknown): TickMessage | null {
 function normalizeWatchlistAlert(
   v: unknown,
 ): TickMessage["watchlist_alert"] {
-  if (!isRecord(v)) return null;
-  const ticker = str(v.ticker);
+  const item = Array.isArray(v) ? v.find(isRecord) : v;
+  if (!isRecord(item)) return null;
+  const ticker = str(item.ticker);
   if (!ticker) return null;
   return {
     ticker,
-    level: str(v.level) ?? "NONE",
-    message_ko: str(v.message_ko) ?? null,
+    level: str(item.level) ?? str(item.alert_level) ?? "NONE",
+    message_ko: str(item.message_ko) ?? null,
   };
 }
 
@@ -1039,10 +1089,20 @@ export function kstClock(tsMs: number): string {
 }
 
 /** 현재 KST 시각 → 시장 페이즈 추정 (오프라인 폴백용). */
-export function phaseFromKstClock(clock: string): MarketPhase {
+export function normalizeMarketPhase(value: unknown): MarketPhase | undefined {
+  const phase = str(value)?.toUpperCase();
+  return (["PRE_OPEN", "ACTIVE", "LOCKED", "EOD_FLAT", "SCORED", "CLOSED"] as const).find((v) => v === phase);
+}
+
+export function kstDayOfWeek(tsMs: number): number {
+  return new Date(tsMs + 9 * 3600 * 1000).getUTCDay();
+}
+
+export function phaseFromKstClock(clock: string, day = kstDayOfWeek(Date.now())): MarketPhase {
   const [h, m] = clock.split(":").map((x) => parseInt(x, 10));
   const mins = h * 60 + (m || 0);
-  if (mins < 8 * 60 + 45) return "PRE_OPEN";
+  if (mins < 7 * 60 + 45) return "PRE_OPEN";
+  if (day === 0 || day === 6) return "CLOSED";
   if (mins < 15 * 60 + 10) return "ACTIVE";
   if (mins < 15 * 60 + 20) return "LOCKED";
   if (mins < 15 * 60 + 35) return "EOD_FLAT";

@@ -549,8 +549,10 @@ function extractStrings(line) {
 // ---------------------------------------------------------------- 메인 스캔
 
 /** 파일을 한 줄씩 텍스트로 스캔 (rs/mjs/js/ts/tsx/sql/toml/md) */
-function scanTextFile(absPath, relPath, violations) {
+function scanTextFile(absPath, relPath, violations, scanned) {
+  if (/(^|[\\/])tests?[\\/]/i.test(relPath)) return;
   const text = fs.readFileSync(absPath, "utf8");
+  if (text.length === 0) return;
   const ext = path.extname(relPath).toLowerCase();
   const lang = ext === ".sql" ? "sql" : ext === ".toml" ? "toml" : ext === ".md" ? "md" : "code";
 
@@ -560,17 +562,14 @@ function scanTextFile(absPath, relPath, violations) {
   } else {
     lines = text.split(/\r?\n/).map((l, i) => ({ line: l, lineno: i + 1 }));
   }
+  if (text.endsWith("\n")) lines.pop();
 
   for (const { line, lineno } of lines) {
     if (line == null) continue; // 테스트 블록 제외분
 
-    const isTestPath = /(^|[\\/])tests?[\\/]/i.test(relPath);
-
-    // -- 테스트 파일 전체 제외 (tests/ 디렉터리)
-    if (isTestPath) continue;
-
     // -- assert_read_only 거부 테스트 문자열 제외
     if (line.includes("assert_read_only")) continue;
+    scanned.lines++;
 
     // ---- SQL: CREATE TABLE shadow_orders 검사
     if (lang === "sql" || ext === ".sql") {
@@ -671,13 +670,13 @@ function scanTextFile(absPath, relPath, violations) {
 }
 
 /** JSON 파일 스캔 (키 경로 판정) */
-function scanJsonFile(absPath, relPath, violations) {
+function scanJsonFile(absPath, relPath, violations, scanned) {
   let data;
   try {
     data = JSON.parse(fs.readFileSync(absPath, "utf8"));
   } catch (err) {
     // JSON 파싱 실패 시 텍스트 폴백(엄격 모드 아님): 문서 키가 없는 일반 텍스트 검사
-    scanTextFile(absPath, relPath, violations);
+    scanTextFile(absPath, relPath, violations, scanned);
     return;
   }
   scanJson(data, "", relPath, violations, null);
@@ -758,11 +757,11 @@ function main() {
     const ext = path.extname(rel).toLowerCase();
     if (ext === ".json") {
       scanned.json++;
-      scanJsonFile(abs, rel, violations);
+      scanJsonFile(abs, rel, violations, scanned);
     } else {
       scanned.text++;
       const before = violations.length;
-      scanTextFile(abs, rel, violations);
+      scanTextFile(abs, rel, violations, scanned);
       if (violations.length > before) break; // 첫 위반 시 즉시 중단 — exit 1
     }
     if (violations.length > 0) break; // 즉시 exit 1 (파일·줄 출력 후)

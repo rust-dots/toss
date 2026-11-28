@@ -5,7 +5,8 @@
  * - 100개 셀 DOM에는 전혀 개입하지 않고, 하나의 캔버스만 매 프레임 다시 그린다.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import type { TraceResponse } from "../api/types";
 import { MINE_CELLS } from "../data/cells";
 
 export interface FlowArc {
@@ -21,16 +22,24 @@ export interface FlowArc {
 
 interface FlowCanvasProps {
   arcs: FlowArc[];
+  trace?: TraceResponse | null;
   /** 디버그/테스트용: rAF 정지 플래그. */
   paused?: boolean;
 }
 
 const HUB_ANCHOR_BIAS = 0.5; // 허브 중심 앵커
 
-export function FlowCanvas({ arcs, paused = false }: FlowCanvasProps): JSX.Element {
+export function FlowCanvas({ arcs, trace, paused = false }: FlowCanvasProps): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const arcsRef = useRef<FlowArc[]>(arcs);
-  arcsRef.current = arcs;
+  const flows = useMemo(() => trace ? trace.flows.map((flow): FlowArc => ({
+    fromCellId: flow.from_cell,
+    weight: flow.weight,
+    speedMs: flow.speed_ms,
+    polarity: flow.polarity,
+    trace: true,
+  })) : arcs, [trace, arcs]);
+  const arcsRef = useRef(flows);
+  arcsRef.current = flows;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -95,7 +104,9 @@ export function FlowCanvas({ arcs, paused = false }: FlowCanvasProps): JSX.Eleme
         const cy = my + (ny / len) * curve;
 
         // Phase 진행 (속도 ∝ V5m)
-        const phase = ((t / Math.max(300, arc.speedMs)) % 1000) / 1000;
+        const progress = t / Math.max(1, arc.speedMs);
+        const phase = progress % 1;
+        const direction = isTrace ? -1 : 1;
 
         ctx.beginPath();
         ctx.moveTo(from.x, from.y);
@@ -103,13 +114,14 @@ export function FlowCanvas({ arcs, paused = false }: FlowCanvasProps): JSX.Eleme
         ctx.lineWidth = width;
         ctx.strokeStyle = `rgba(${baseColor}, ${isTrace ? 0.85 : 0.4})`;
         ctx.setLineDash([10 + width * 2, 12]);
-        ctx.lineDashOffset = isTrace ? -(t / 12) : -((t * (Math.max(250, arc.speedMs) / 60000)) % 24);
+        ctx.lineDashOffset = -direction * phase * (22 + width * 2);
         ctx.stroke();
         ctx.setLineDash([]);
 
         // 흐름 입자 — 진행 방향(수렴) 또는 역방향(TRACE)
-        const pt = qPoint(from, { x: cx, y: cy }, hub, phase);
-        const pt2 = qPoint(from, { x: cx, y: cy }, hub, (phase + 0.5) % 1);
+        const particlePhase = isTrace ? 1 - phase : phase;
+        const pt = qPoint(from, { x: cx, y: cy }, hub, particlePhase);
+        const pt2 = qPoint(from, { x: cx, y: cy }, hub, (particlePhase + 0.5) % 1);
         const glow = isTrace ? 4 : 3;
         for (const p of [pt, pt2]) {
           ctx.beginPath();

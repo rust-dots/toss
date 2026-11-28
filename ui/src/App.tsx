@@ -3,9 +3,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiClient, kstClock, kstDateToday, phaseFromKstClock } from "./api/client";
+import { ApiClient, kstClock, kstDateToday, kstDayOfWeek, normalizeCell, normalizeMarketPhase, phaseFromKstClock } from "./api/client";
 import {
-  demoCellEvidence,
   demoConnectorsFallback,
   demoHoldingPlaybooks,
   demoHourlySituation,
@@ -13,17 +12,19 @@ import {
   demoScorecardFallback,
   demoSnapshot,
   demoTick,
-  demoTraceFallback,
 } from "./api/demo";
 import type {
   CellView,
   ConnectorHealthResponse,
   EvidenceHeadline,
+  HoldingInput,
   HoldingPlaybook,
   HourlySituationResponse,
+  MarketDataMode,
   PicksResponse,
   ScorecardResponse,
   SnapshotResponse,
+  TickMessage,
   TraceResponse,
   WatchlistHoldingView,
 } from "./api/types";
@@ -39,456 +40,469 @@ import type { HubTab } from "./components/HubTabs";
 import { CockpitTab, HealthTab, ScorecardTab, SituationTab } from "./components/HubTabs";
 import { FlowCanvas, type FlowArc } from "./components/FlowCanvas";
 import { RadialWindow } from "./components/RadialWindow";
-import type { ShadowScenario } from "./data/cells";
+import type { MarketPhase, ShadowScenario } from "./data/cells";
 
 const client = new ApiClient();
 
 /** 평시(!traceMode) 대기 흐름선 최대 표시 수 — 중앙 픽 텍스트 가독성 보호. */
 const MAX_IDLE_ARCS = 8;
 
+const MARKET_MODE_LABEL: Record<MarketDataMode, string> = {
+  LIVE_TOSS: "LIVE",
+  PUBLIC_DELAYED: "PUBLIC 시세",
+  PUBLIC_KRX: "PUBLIC 시세",
+  SHADOW: "SHADOW",
+};
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function tickStateKey(tick: TickMessage): string {
+  return JSON.stringify([
+    tick.picks_revision, tick.picks_ref, tick.picks_count, tick.market_data_mode,
+    tick.kst_phase, tick.dart_fail_closed, tick.dart_fresh, tick.ingested_count, tick.watchlist_alert,
+  ]);
+}
+
 export default function App(): JSX.Element {
-  // ── 데이터 상태 ──
   const [cells, setCells] = useState<Map<string, CellView>>(new Map());
   const [picks, setPicks] = useState<PicksResponse["picks"]>([]);
   const [holdings, setHoldings] = useState<WatchlistHoldingView[]>([]);
   const [scorecard, setScorecard] = useState<ScorecardResponse | null>(null);
   const [health, setHealth] = useState<ConnectorHealthResponse | null>(null);
   const [trace, setTrace] = useState<TraceResponse | null>(null);
+  const [traceTicker, setTraceTicker] = useState<string | null>(null);
+  const [traceError, setTraceError] = useState<string | null>(null);
   const [situation, setSituation] = useState<HourlySituationResponse | null>(null);
   const [playbooks, setPlaybooks] = useState<HoldingPlaybook[]>([]);
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
   const [cellEvidence, setCellEvidence] = useState<EvidenceHeadline[]>([]);
+  const [evidenceStatus, setEvidenceStatus] = useState<string | null>(null);
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [holdingError, setHoldingError] = useState<string | null>(null);
+  const [hourlyError, setHourlyError] = useState<string | null>(null);
+  const [tabError, setTabError] = useState<string | null>(null);
   const [hourlyChecking, setHourlyChecking] = useState(false);
   const [liveItemsIngested, setLiveItemsIngested] = useState<number | null>(null);
   const [avgQuality, setAvgQuality] = useState<number | null>(null);
-  const [transport, setTransport] = useState<"tauri" | "rest" | "offline">(
-    () => (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window ? "tauri" : "rest"),
-  );
-  const [offline, setOffline] = useState(true);
+  const [offline, setOffline] = useState(false);
+  const [demo, setDemo] = useState(false);
+  const [marketMode, setMarketMode] = useState<MarketDataMode>();
+  const [serverPhase, setServerPhase] = useState<MarketPhase>();
 
-  // ── UI 상태 ──
   const [tab, setTab] = useState<HubTab>("cockpit");
   const [scenario, setScenario] = useState<string>("normal");
   const [shadowRunning, setShadowRunning] = useState(false);
-  const [traceMode, setTraceMode] = useState(false);
-  const [pins, setPins] = useState<Map<string, number>>(new Map());
   const [tickSeq, setTickSeq] = useState(0);
-  const [kstClock_, setKstClock_] = useState(() => kstClock(Date.now()));
-  const [rotateAlert, setRotateAlert] = useState<string | null>(null);
-  const [dartFailClosed, setDartFailClosed] = useState(false);
+  const [clockTime, setClockTime] = useState(Date.now);
+  const [watchAlert, setWatchAlert] = useState<TickMessage["watchlist_alert"]>(null);
+  const [pickFocusRisk, setPickFocusRisk] = useState<string[]>([]);
+  const [dartFailClosed, setDartFailClosed] = useState<boolean | null>(null);
+  const [dartFresh, setDartFresh] = useState<boolean>();
   const [dartFreshSec, setDartFreshSec] = useState<number | null>(null);
-  const [focusTicker, setFocusTicker] = useState<string | null>(null);
+  const [holdingBusy, setHoldingBusy] = useState(false);
 
   const scenarioRef = useRef(scenario);
   scenarioRef.current = scenario;
+  const connectedRef = useRef(false);
+  const demoRef = useRef(false);
+  const refreshKey = useRef<string>();
+  const evidenceRequest = useRef(0);
+  const traceRequest = useRef(0);
+  const picksRequest = useRef(0);
+  const playbooksRequest = useRef(0);
+  const situationRequest = useRef(0);
+  const pinPending = useRef(new Set<string>());
+  const holdingPending = useRef(false);
 
-  // ── 초기 스냅샷 로드 ──
+  const applySnapshot = useCallback((snap: SnapshotResponse): void => {
+    setCells(new Map(snap.cells.map((cell) => [cell.cell_id, cell])));
+    setPicks(snap.picks);
+    setHoldings(snap.holdings.filter((holding) => holding.active));
+    setMarketMode(snap.market_data_mode);
+    setServerPhase(snap.phase);
+    setDartFailClosed(snap.dart_fail_closed);
+    setDartFresh(snap.dart_fresh);
+    setDartFreshSec(snap.dart_fresh_sec);
+    setLiveItemsIngested(snap.live_items_ingested ?? null);
+    setAvgQuality(snap.quality_summary?.avg_score ?? null);
+    if (snap.playbooks) setPlaybooks(snap.playbooks);
+  }, []);
+
+  const refreshPicks = useCallback(async (date = kstDateToday()): Promise<void> => {
+    const request = ++picksRequest.current;
+    const result = await client.getRecommendedPicks(date);
+    if (!result.ok) throw new Error("picks_failed");
+    if (request === picksRequest.current) setPicks(result.picks);
+  }, []);
+
+  const refreshPlaybooks = useCallback(async (): Promise<void> => {
+    const request = ++playbooksRequest.current;
+    const result = await client.getHoldingPlaybooks();
+    if (request === playbooksRequest.current) setPlaybooks(result);
+  }, []);
+
+  const refreshSituation = useCallback(async (): Promise<void> => {
+    const request = ++situationRequest.current;
+    const result = await client.getHourlySituation();
+    if (!result.ok) throw new Error("hourly_situation_failed");
+    if (request === situationRequest.current) setSituation(result);
+  }, []);
+
+  const [dataRevision, setDataRevision] = useState(0);
+
   useEffect(() => {
     let disposed = false;
-    (async () => {
-      try {
-        const snap = await client.getInitialSnapshot();
-        if (disposed) return;
-        applySnapshot(snap, false);
-      } catch {
-        if (disposed) return;
-        // 오프라인 데모 폴백
-        setTransport("offline");
-        applySnapshot(demoSnapshot(scenarioRef.current as ShadowScenario, new Map()), true);
-      }
-    })();
-    return () => {
-      disposed = true;
-    };
-  }, []);
-
-  function applySnapshot(snap: SnapshotResponse, isDemo: boolean): void {
-    const map = new Map<string, CellView>();
-    for (const c of snap.cells) map.set(c.cell_id, c);
-    setCells(map);
-    setPicks(snap.picks ?? []);
-    setHoldings(snap.holdings ?? []);
-    setDartFailClosed(snap.dart_fail_closed);
-    setDartFreshSec(snap.dart_fresh_sec);
-    setOffline(isDemo);
-    // Wave 4: 스냅샷에 실려온 품질 요약 · 플레이북 병합 (optional)
-    if (snap.live_items_ingested != null) setLiveItemsIngested(snap.live_items_ingested);
-    if (snap.quality_summary) setAvgQuality(snap.quality_summary.avg_score);
-    if (snap.playbooks && snap.playbooks.length > 0) setPlaybooks(snap.playbooks);
-  }
-
-  // ── 1H 정세 · 플레이북 로드 (오프라인이면 데모 폴백) ──
-  const loadSituationData = useCallback(async (fallbackScenario: ShadowScenario): Promise<void> => {
-    try {
-      const s = await client.getHourlySituation();
-      setSituation(s);
-      if (!s.latest) {
-        setSituation(demoHourlySituation(fallbackScenario));
-      }
-    } catch {
-      setSituation(demoHourlySituation(fallbackScenario));
-    }
-    try {
-      const pb = await client.getHoldingPlaybooks();
-      setPlaybooks(pb);
-    } catch {
+    client.getInitialSnapshot().then((snap) => {
+      if (!snap.ok) throw new Error("snapshot_failed");
+      if (disposed) return;
+      applySnapshot(snap);
+      connectedRef.current = true;
+      demoRef.current = false;
+      setOffline(false);
+      setDemo(false);
+    }).catch(() => {
+      if (disposed || connectedRef.current) return;
+      const fallback = scenarioRef.current as ShadowScenario;
+      applySnapshot(demoSnapshot(fallback, new Map()));
+      setSituation(demoHourlySituation(fallback));
       setPlaybooks(demoHoldingPlaybooks());
-    }
-  }, []);
+      setOffline(true);
+      demoRef.current = true;
+      setDemo(true);
+    });
+    return () => { disposed = true; };
+  }, [applySnapshot]);
 
   useEffect(() => {
-    void loadSituationData(scenarioRef.current as ShadowScenario);
-  }, [loadSituationData, offline]);
+    if (!demo) void refreshPlaybooks().catch(() => undefined);
+  }, [demo, refreshPlaybooks]);
 
-  // ── 실시간 틱 구독 (Tauri cockpit:tick | WS /ws 폴백) ──
-  useEffect(() => {
-    const unsub = client.subscribeTick(
-      (tick) => {
-        setTickSeq(tick.tick_seq);
-        setCells((prev) => client.mergeDirtyCells(prev, tick));
-        if (tick.watchlist_alert) {
-          setRotateAlert(
-            `${tick.watchlist_alert.ticker} — ${tick.watchlist_alert.message_ko ?? ""}`,
-          );
-        }
-      },
-      () => setOffline(true),
-    );
-    return unsub;
-  }, []);
+  useEffect(() => client.subscribeTick(
+    (tick) => {
+      const wasDisconnected = !connectedRef.current;
+      const wasDemo = demoRef.current;
+      connectedRef.current = true;
+      demoRef.current = false;
+      setOffline(false);
+      setDemo(false);
+      if (wasDemo) {
+        setPicks([]);
+        setHoldings([]);
+        ++playbooksRequest.current;
+        setPlaybooks([]);
+        setSituation(null);
+        setScorecard(null);
+        setHealth(null);
+        setAvgQuality(null);
+        void client.getInitialSnapshot().then((snapshot) => {
+          if (!snapshot.ok || !connectedRef.current) return;
+          setHoldings(snapshot.holdings.filter((holding) => holding.active));
+          setCells((previous) => {
+            const recovered = new Map(snapshot.cells.map((cell) => [cell.cell_id, cell]));
+            for (const [id, cell] of previous) recovered.set(id, cell);
+            return recovered;
+          });
+        }).catch(() => undefined);
+      }
+      setTickSeq(tick.tick_seq);
+      setCells((prev) => client.mergeDirtyCells(wasDemo ? new Map() : prev, tick));
+      setServerPhase(normalizeMarketPhase(tick.kst_phase));
+      if (tick.market_data_mode) setMarketMode(tick.market_data_mode);
+      setDartFailClosed(tick.dart_fail_closed);
+      if (tick.dart_fresh !== undefined) setDartFresh(tick.dart_fresh);
+      if (tick.dart_age_sec !== undefined) setDartFreshSec(tick.dart_age_sec);
+      if (tick.ingested_count !== undefined) setLiveItemsIngested(tick.ingested_count);
+      setWatchAlert(tick.watchlist_alert?.level === "NONE" ? null : tick.watchlist_alert);
+      const key = tickStateKey(tick);
+      if (wasDisconnected || key !== refreshKey.current) {
+        refreshKey.current = key;
+        setDataRevision((n) => n + 1);
+        void refreshPicks(tick.picks_ref || undefined).catch(() => undefined);
+        void refreshPlaybooks().catch(() => undefined);
+      }
+    },
+    () => {
+      connectedRef.current = false;
+      setOffline(true);
+    },
+  ), [refreshPicks, refreshPlaybooks]);
 
-  // ── KST 시계 (1초) + 페이즈 추정 ──
   useEffect(() => {
-    const iv = setInterval(() => {
-      const now = Date.now();
-      setKstClock_(kstClock(now));
-    }, 1000);
+    const iv = setInterval(() => setClockTime(Date.now()), 1000);
     return () => clearInterval(iv);
   }, []);
 
-  // ── 오프라인 데모 틱 (2초) ──
   useEffect(() => {
-    if (!offline) return;
-    let seq = tickSeq;
+    if (!demo) return;
     const iv = setInterval(() => {
-      seq += 1;
-      const t = demoTick(seq, scenarioRef.current as ShadowScenario, phaseFromKstClock(kstClock(Date.now())));
+      const seq = tickSeq + 1;
+      const now = Date.now();
+      const phase = phaseFromKstClock(kstClock(now), kstDayOfWeek(now));
+      const tick = demoTick(seq, scenario as ShadowScenario, phase);
       setTickSeq(seq);
-      setCells((prev) => client.mergeDirtyCells(prev, t));
+      setCells((prev) => client.mergeDirtyCells(prev, tick));
     }, 2000);
     return () => clearInterval(iv);
-  }, [offline, tickSeq, scenario]);
+  }, [demo, scenario, tickSeq]);
 
-  // ── 탭 데이터 로드 ──
   useEffect(() => {
+    if (tab !== "scorecard" && tab !== "health" && tab !== "situation") return;
     let disposed = false;
-    (async () => {
-      try {
-        if (tab === "scorecard") {
-          const s = await client.getForwardScorecard();
-          if (!disposed) setScorecard(s);
-        } else if (tab === "health") {
-          const h = await client.getConnectorHealth();
-          if (!disposed) setHealth(h);
-        }
-      } catch {
-        if (!disposed) {
-          if (tab === "scorecard") setScorecard(demoScorecardFallback());
-          if (tab === "health") setHealth(demoConnectorsFallback());
-        }
-      }
-    })();
-    return () => {
-      disposed = true;
-    };
-  }, [tab, offline]);
+    setTabError(null);
+    if (demo) {
+      if (tab === "scorecard") setScorecard(demoScorecardFallback());
+      if (tab === "health") setHealth(demoConnectorsFallback());
+    } else if (tab === "situation") {
+      void refreshSituation().catch((error) => {
+        if (!disposed) setTabError(`1H 정세 조회 실패 — ${errorMessage(error)}`);
+      });
+    } else {
+      const load = tab === "health"
+        ? client.getConnectorHealth().then((result) => { if (!disposed) setHealth(result); })
+        : client.getForwardScorecard().then((result) => { if (!disposed) setScorecard(result); });
+      void load.catch((error) => { if (!disposed) setTabError(`조회 실패 — ${errorMessage(error)}`); });
+    }
+    return () => { disposed = true; };
+  }, [tab, demo, dataRevision, refreshSituation]);
 
-  // ── 셀 클릭: w_pin 순환 (1.0 → 2.0 → 0.0 → 1.0) + 선택 셀 근거 로드 ──
-  const handleCellClick = useCallback((cellId: string): void => {
-    setPins((prev) => {
-      const cur = prev.get(cellId) ?? 1.0;
-      const next = nextPinWeight(cur);
-      const nextMap = new Map(prev);
-      nextMap.set(cellId, next);
-      // 낙관적 갱신 + 백엔드 반영 (실패해도 UI 유지)
-      client
-        .setCellPin(cellId, next)
-        .then((r) => {
-          if (r.recalculated_picks_count > 0 && !offline) {
-            void refreshPicks();
-          }
-        })
-        .catch(() => undefined);
-      return nextMap;
-    });
+  function handleCellClick(cellId: string): void {
+    const request = ++evidenceRequest.current;
     setSelectedCell(cellId);
     setCellEvidence([]);
-    client
-      .getCellEvidence(cellId)
-      .then((ev) => setCellEvidence(ev))
-      .catch(() => setCellEvidence(demoCellEvidence(cellId)));
-  }, [offline]);
+    setEvidenceStatus("원천 근거 조회 중…");
+    void client.getCellEvidence(cellId).then((evidence) => {
+      if (request !== evidenceRequest.current) return;
+      setCellEvidence(evidence);
+      setEvidenceStatus(null);
+    }).catch((error) => {
+      if (request === evidenceRequest.current) setEvidenceStatus(`원천 근거 조회 실패 — ${errorMessage(error)}`);
+    });
 
-  async function refreshPicks(): Promise<void> {
+    if (pinPending.current.has(cellId)) return;
+    pinPending.current.add(cellId);
+    setPinError(null);
+    const weight = nextPinWeight(cells.get(cellId)?.w_pin ?? 1);
+    void applyPin(cellId, weight).finally(() => pinPending.current.delete(cellId));
+  }
+
+  async function applyPin(cellId: string, weight: number): Promise<void> {
     try {
-      const p = await client.getRecommendedPicks(kstDateToday());
-      setPicks(p.picks);
-    } catch {
-      setPicks(demoPicksFallback(scenarioRef.current as ShadowScenario));
+      const result = await client.setCellPin(cellId, weight);
+      if (!result.ok) throw new Error("pin_failed");
+      setCells((prev) => {
+        const next = new Map(prev);
+        next.set(cellId, normalizeCell({ cell_id: cellId, w_pin: result.w_pin }, prev.get(cellId)));
+        return next;
+      });
+      if (result.picks) {
+        ++picksRequest.current;
+        setPicks(result.picks);
+      }
+      const loadPicks = result.picks ? Promise.resolve() : refreshPicks();
+      const loadCells = result.cells ? Promise.resolve(result.cells) : client.getInitialSnapshot().then((snap) => {
+        if (!snap.ok) throw new Error("snapshot_failed");
+        return snap.cells;
+      });
+      await Promise.all([loadPicks, loadCells.then((updates) => {
+        const pending = new Set(pinPending.current);
+        setCells((prev) => {
+          const next = new Map(prev);
+          for (const cell of updates) {
+            if (cell.cell_id !== cellId && pending.has(cell.cell_id)) continue;
+            const current = prev.get(cell.cell_id);
+            next.set(cell.cell_id, {
+              ...cell,
+              w_pin: cell.cell_id === cellId ? result.w_pin : current?.w_pin ?? cell.w_pin,
+            });
+          }
+          return next;
+        });
+      })]);
+    } catch (error) {
+      setPinError(`${cellId} 핀 반영 실패 — ${errorMessage(error)}`);
     }
   }
 
-  // ── TRACE FLOW: 픽 1순위 원인 셀 역추적 ──
-  const toggleTrace = useCallback(async () => {
-    if (traceMode) {
-      setTraceMode(false);
-      setTrace(null);
+  async function toggleTrace(ticker: string): Promise<void> {
+    const request = ++traceRequest.current;
+    setTrace(null);
+    setTraceError(null);
+    if (traceTicker === ticker) {
+      setTraceTicker(null);
       return;
     }
-    const target = picks[0]?.ticker;
-    if (!target) {
-      setTraceMode(true);
-      return;
-    }
+    setTraceTicker(ticker);
     try {
-      const t = await client.traceTicker(target);
-      setTrace(t);
-    } catch {
-      setTrace(demoTraceFallback(scenarioRef.current as ShadowScenario, target));
+      const result = await client.traceTicker(ticker);
+      if (!result.ok) throw new Error("trace_failed");
+      if (request === traceRequest.current) setTrace(result);
+    } catch (error) {
+      if (request === traceRequest.current) setTraceError(`TRACE FLOW 조회 실패 — ${errorMessage(error)}`);
     }
-    setTraceMode(true);
-  }, [traceMode, picks]);
+  }
 
-  const traceLitCells = useMemo(() => {
-    const set = new Set<string>();
-    if (!traceMode) return set;
-    for (const c of trace?.cause_cells ?? picks[0]?.cause_cells ?? []) set.add(c);
-    return set;
-  }, [traceMode, trace, picks]);
+  const traceLitCells = useMemo(() => new Set(trace?.cause_cells ?? []), [trace]);
+  const riskCells = useMemo(() => new Set([
+    ...holdings.filter((h) => h.is_focus).flatMap((h) => h.risk_cells),
+    ...pickFocusRisk,
+    ...(trace?.risk_cells ?? []),
+  ]), [holdings, pickFocusRisk, trace]);
 
-  const riskCells = useMemo(() => {
-    const set = new Set<string>();
-    for (const h of holdings) {
-      if (h.is_focus || focusTicker === h.ticker) {
-        for (const c of h.risk_cells) set.add(c);
-      }
-    }
-    if (trace?.risk_cells) for (const c of trace.risk_cells) set.add(c);
-    return set;
-  }, [holdings, focusTicker, trace]);
-
-  // ── 흐름선 아크 계산 ──
   const arcs = useMemo<FlowArc[]>(() => {
-    const out: FlowArc[] = [];
-    for (const c of cells.values()) {
-      if (!c.active) continue;
-      if (traceMode && traceLitCells.size > 0 && !traceLitCells.has(c.cell_id)) continue;
-      out.push({
-        fromCellId: c.cell_id,
-        weight: c.u,
-        speedMs: Math.max(400, 1800 - c.v5m * 220),
-        polarity: c.polarity,
-        trace: traceMode && traceLitCells.has(c.cell_id),
-      });
-    }
-    if (!traceMode && out.length > MAX_IDLE_ARCS) {
-      // 평시 대기 모드: 과도한 점선이 중앙 픽 텍스트를 덮지 않게 상위 N개만 표시
-      // (attention_score 내림차순, 동점 시 u 내림차순, 다음 cell_id 오름차순)
-      out.sort((a, b) => {
-        const ca = cells.get(a.fromCellId);
-        const cb = cells.get(b.fromCellId);
-        const sa = ca?.attention_score ?? 0;
-        const sb = cb?.attention_score ?? 0;
-        if (sa !== sb) return sb - sa;
-        const ua = ca?.u ?? 0;
-        const ub = cb?.u ?? 0;
-        if (ua !== ub) return ub - ua;
-        return a.fromCellId < b.fromCellId ? -1 : a.fromCellId > b.fromCellId ? 1 : 0;
-      });
-      out.length = MAX_IDLE_ARCS;
-    }
-    // TRACE 모드 아크가 역방향으로 명확히 보이도록 앞에 배치
-    return out.sort((a, b) => Number(b.trace ?? false) - Number(a.trace ?? false));
-  }, [cells, traceMode, traceLitCells]);
+    if (traceTicker) return [];
+    return [...cells.values()].filter((cell) => cell.active)
+      .sort((a, b) => b.attention_score - a.attention_score || b.u - a.u || a.cell_id.localeCompare(b.cell_id))
+      .slice(0, MAX_IDLE_ARCS)
+      .map((cell) => ({
+        fromCellId: cell.cell_id,
+        weight: cell.u,
+        speedMs: Math.max(400, 1800 - cell.v5m * 220),
+        polarity: cell.polarity,
+      }));
+  }, [cells, traceTicker]);
 
-  // ── Shadow 사이클 실행 ──
-  const runShadowCycle = useCallback(async () => {
+  async function runShadowCycle(): Promise<void> {
     setShadowRunning(true);
     try {
-      const r = await client.triggerShadowCycle(scenario === "normal" ? undefined : scenario);
-      setTickSeq((s) => s + 1);
-      void refreshPicks();
-      if (r.picks_count > 0) setOffline(false);
+      const result = await client.triggerShadowCycle(scenario === "normal" ? undefined : scenario);
+      if (!result.ok) throw new Error("shadow_cycle_failed");
+      if (result.snapshot) applySnapshot(result.snapshot);
+      else await refreshPicks();
+      setTickSeq((seq) => seq + 1);
+      setOffline(false);
+      demoRef.current = false;
+      setDemo(false);
     } catch {
-      // 오프라인 데모: 시나리오 전환만 시각 반영
-      setCells(new Map(demoSnapshot(scenario as ShadowScenario, pins).cells.map((c) => [c.cell_id, c])));
-      setPicks(demoPicksFallback(scenario as ShadowScenario));
-    } finally {
-      setTimeout(() => setShadowRunning(false), 600);
-    }
-  }, [scenario, pins]);
-
-  // ── [1H 정세 체크] — trigger_hourly_check 후 정세·플레이북 즉시 갱신 ──
-  const runHourlyCheck = useCallback(async () => {
-    setHourlyChecking(true);
-    try {
-      const r = await client.triggerHourlyCheck();
-      if (r.situation) {
-        setSituation({ ok: true, latest: r.situation, history: [] });
-      } else {
-        try {
-          const s = await client.getHourlySituation();
-          setSituation(s.latest ? s : demoHourlySituation(scenario as ShadowScenario));
-        } catch {
-          setSituation(demoHourlySituation(scenario as ShadowScenario));
-        }
+      if (demo) {
+        const fallback = scenario as ShadowScenario;
+        const pins = new Map([...cells].map(([id, cell]) => [id, cell.w_pin]));
+        setCells(new Map(demoSnapshot(fallback, pins).cells.map((cell) => [cell.cell_id, cell])));
+        setPicks(demoPicksFallback(fallback));
       }
-    } catch {
-      setSituation(demoHourlySituation(scenario as ShadowScenario));
+    } finally {
+      setShadowRunning(false);
     }
+  }
+
+  async function runHourlyCheck(): Promise<void> {
+    setHourlyChecking(true);
+    setHourlyError(null);
     try {
-      const pb = await client.getHoldingPlaybooks();
-      setPlaybooks(pb);
-    } catch {
-      setPlaybooks(demoHoldingPlaybooks());
+      const result = await client.triggerHourlyCheck();
+      if (!result.ok) throw new Error("hourly_check_failed");
+      ++situationRequest.current;
+      setSituation((prev) => ({
+        ok: true,
+        latest: result.situation,
+        history: result.history ?? prev?.history ?? [],
+      }));
+      await refreshPlaybooks();
+    } catch (error) {
+      setHourlyError(`1H 정세 체크 실패 — ${errorMessage(error)}`);
+    } finally {
+      setHourlyChecking(false);
     }
-    setTimeout(() => setHourlyChecking(false), 400);
-  }, [scenario]);
+  }
 
-  // ── [매수 기록] — 토스 앱/WTS 체결의 수동 기록 (주문 기능 없음, 읽기 전용 등록) ──
-  const recordPurchase = useCallback(
-    (ticker: string, nameKo: string, avgPrice: number | null, quantity: number | null) => {
-      client
-        .upsertWatchlistHolding({
-          ticker,
-          name_ko: nameKo,
-          kind: "HOLDING",
-          avg_price: avgPrice ?? undefined,
-          quantity: quantity ?? undefined,
-        })
-        .then((r) => {
-          setHoldings((prev) => [
-            ...prev.filter((h) => h.ticker !== r.ticker),
-            {
-              id: r.id,
-              ticker: r.ticker,
-              name_ko: nameKo,
-              is_focus: false,
-              active: true,
-              risk_cells: r.risk_cells,
-              alert_level: r.alert_level,
-              alert_message_ko: null,
-            },
-          ]);
-          // 보유가 바뀌었으니 플레이북 재조회 (실패해도 데모 유지)
-          client
-            .getHoldingPlaybooks()
-            .then((pb) => setPlaybooks(pb))
-            .catch(() => setPlaybooks(demoHoldingPlaybooks()));
-        })
-        .catch(() => {
-          // 오프라인 데모: 로컬 추가
-          setHoldings((prev) => [
-            ...prev.filter((h) => h.ticker !== ticker),
-            {
-              id: `demo-${ticker}`,
-              ticker,
-              name_ko: nameKo,
-              is_focus: false,
-              active: true,
-              risk_cells: [],
-              alert_level: "NONE",
-              alert_message_ko: null,
-            },
-          ]);
-          setPlaybooks(demoHoldingPlaybooks());
-        });
-    },
-    [],
-  );
+  async function mutateHolding(action: string, mutate: () => Promise<void>): Promise<boolean> {
+    if (holdingPending.current) return false;
+    holdingPending.current = true;
+    setHoldingBusy(true);
+    setHoldingError(null);
+    try {
+      await mutate();
+      return true;
+    } catch (error) {
+      setHoldingError(`${action} 실패 — ${errorMessage(error)}`);
+      return false;
+    } finally {
+      holdingPending.current = false;
+      setHoldingBusy(false);
+    }
+  }
 
-  // ── 감시 종목 ──
-  const addHolding = useCallback(
-    (ticker: string, nameKo: string) => {
-      client
-        .upsertWatchlistHolding({ ticker, name_ko: nameKo })
-        .then((r) => {
-          setHoldings((prev) => [
-            ...prev.filter((h) => h.ticker !== r.ticker),
-            {
-              id: r.id,
-              ticker: r.ticker,
-              name_ko: nameKo,
-              is_focus: false,
-              active: true,
-              risk_cells: r.risk_cells,
-              alert_level: r.alert_level,
-              alert_message_ko: null,
-            },
-          ]);
-        })
-        .catch(() => {
-          // 오프라인 데모: 로컬 추가
-          setHoldings((prev) => [
-            ...prev,
-            {
-              id: `demo-${ticker}`,
-              ticker,
-              name_ko: nameKo,
-              is_focus: false,
-              active: true,
-              risk_cells: [],
-              alert_level: "NONE",
-              alert_message_ko: null,
-            },
-          ]);
-        });
-    },
-    [],
-  );
+  async function refreshAfterHoldingChange(): Promise<void> {
+    try {
+      await refreshPlaybooks();
+    } catch (error) {
+      setHoldingError(`플레이북 조회 실패 — ${errorMessage(error)}`);
+    }
+  }
 
-  const removeHolding = useCallback((id: string) => {
-    client
-      .removeWatchlistHolding(id)
-      .then(() => setHoldings((prev) => prev.filter((h) => h.id !== id)))
-      .catch(() => setHoldings((prev) => prev.filter((h) => h.id !== id)));
-  }, []);
+  function saveHolding(holding: HoldingInput): Promise<boolean> {
+    return mutateHolding("보유·감시 기록 저장", async () => {
+      const result = await client.upsertWatchlistHolding(holding);
+      if (!result.ok || !result.id) throw new Error("upsert_failed");
+      setHoldings((prev) => {
+        const old = prev.find((row) => row.id === result.id);
+        const saved: WatchlistHoldingView = {
+          ...holding,
+          id: result.id,
+          ticker: result.ticker,
+          name_ko: result.name_ko ?? holding.name_ko,
+          is_focus: prev.some((row) => row.ticker === result.ticker && row.is_focus),
+          active: true,
+          risk_cells: result.risk_cells,
+          alert_level: result.alert_level,
+          alert_message_ko: old?.alert_message_ko ?? null,
+        };
+        return old ? prev.map((row) => row.id === saved.id ? saved : row) : [...prev, saved];
+      });
+      await refreshAfterHoldingChange();
+    });
+  }
 
-  const setFocus = useCallback(
-    (ticker: string) => {
-      setFocusTicker(ticker);
-      client
-        .setFocusHolding(ticker)
-        .then((r) => {
-          setHoldings((prev) =>
-            prev.map((h) => (h.ticker === r.ticker ? { ...h, is_focus: true, risk_cells: r.risk_cells } : h)),
-          );
-        })
-        .catch(() => {
-          setHoldings((prev) => prev.map((h) => ({ ...h, is_focus: h.ticker === ticker })));
-        });
-    },
-    [],
-  );
+  function removeHolding(id: string): Promise<boolean> {
+    return mutateHolding("기록 삭제", async () => {
+      const result = await client.removeWatchlistHolding(id);
+      if (!result.ok || result.active) throw new Error("remove_failed");
+      const removed = holdings.find((row) => row.id === id);
+      ++playbooksRequest.current;
+      setHoldings((prev) => prev.filter((row) => row.id !== id));
+      setPlaybooks((prev) => prev.filter((pb) => pb.holding_id ? pb.holding_id !== id
+        : !(pb.ticker === removed?.ticker && pb.kind === (removed.kind ?? "HOLDING"))));
+      await refreshAfterHoldingChange();
+    });
+  }
 
-  // ── 렌더 ──
-  const phase = phaseFromKstClock(kstClock_);
-  const phaseLabel = offline
-    ? PHASE_LABEL_KO[phase]
-    : PHASE_LABEL_KO[phase] ?? phase;
+  function setFocus(ticker: string): Promise<boolean> {
+    return mutateHolding("포커스 변경", async () => {
+      const result = await client.setFocusHolding(ticker);
+      if (!result.ok) throw new Error("focus_failed");
+      setPickFocusRisk(holdings.some((row) => row.ticker === result.ticker) ? [] : result.risk_cells);
+      setHoldings((prev) => prev.map((row) => ({
+        ...row,
+        is_focus: row.ticker === result.ticker,
+        risk_cells: row.ticker === result.ticker ? result.risk_cells : row.risk_cells,
+      })));
+    });
+  }
+
+  const traceMode = traceTicker !== null;
+  const kstClock_ = kstClock(clockTime);
+  const day = kstDayOfWeek(clockTime);
+  const localPhase = phaseFromKstClock(kstClock_, day);
+  const phase = day === 0 || day === 6 ? localPhase : serverPhase ?? localPhase;
+  const dartStatus = dartFailClosed ? "FAIL-CLOSED"
+    : dartFresh === false || (dartFreshSec !== null && dartFreshSec > 60) ? "지연"
+      : dartFresh === true || dartFreshSec !== null ? "최신" : "신선도 미확인";
+  const modeLabel = offline ? (demo ? "OFFLINE DEMO (읽기 전용)" : "연결 끊김")
+    : marketMode ? MARKET_MODE_LABEL[marketMode] : "시세 모드 미확인";
 
   return (
     <div className="radial-root" data-testid="radial-root">
       {/* 상단 상태바 */}
       <header className="top-bar" data-testid="top-bar">
         <span className="tb-item" data-testid="kst-clock">{kstClock_} KST</span>
-        <span className="tb-item" data-testid="phase-badge">{phaseLabel}</span>
-        <span className="tb-item" title="Open DART 60초 Fail-Closed 신선도">
-          <span className={`dart-dot${dartFailClosed || (dartFreshSec !== null && dartFreshSec > 60) ? " stale" : ""}`} />
-          DART {dartFailClosed ? "FAIL-CLOSED" : `${dartFreshSec ?? "—"}s`}
+        <span className="tb-item" data-testid="phase-badge">{PHASE_LABEL_KO[phase]}</span>
+        <span className="tb-item" data-testid="dart-status" title="Open DART 60초 Fail-Closed 신선도">
+          <span className={`dart-dot${dartStatus === "최신" ? "" : " stale"}`} />
+          DART {dartStatus}{dartFreshSec !== null ? ` · ${dartFreshSec}초` : ""}
         </span>
-        <span className={`tb-badge ${offline ? "offline" : transport === "tauri" ? "shadow" : "shadow"}`}>
-          {offline ? "OFFLINE DEMO (읽기 전용)" : transport === "tauri" ? "LIVE" : "SHADOW"}
+        <span className={`tb-badge ${offline ? "offline" : "shadow"}`} data-testid="market-mode">
+          {modeLabel}
         </span>
         {liveItemsIngested != null || avgQuality != null ? (
           <span
@@ -534,7 +548,7 @@ export default function App(): JSX.Element {
       </header>
 
       {/* 단일 canvas 흐름선 오버레이 */}
-      <FlowCanvas arcs={tab === "cockpit" ? arcs : []} />
+      <FlowCanvas arcs={tab === "cockpit" ? arcs : []} trace={tab === "cockpit" ? trace : null} />
 
       {/* 외곽 10개 창 */}
       {WINDOWS.map((w) => (
@@ -545,7 +559,6 @@ export default function App(): JSX.Element {
           gridArea={w.gridArea}
           cells={CELL_CATALOG.filter((c) => c.windowId === w.windowId)}
           cellState={cells}
-          pins={pins}
           riskCells={riskCells}
           traceLitCells={traceLitCells}
           traceMode={traceMode}
@@ -572,21 +585,27 @@ export default function App(): JSX.Element {
           ))}
         </nav>
         <div className="hub-body">
+          {hourlyError && <div role="alert" className="empty-hint">{hourlyError}</div>}
+          {tabError && tab !== "cockpit" && <div role="alert" className="empty-hint">{tabError}</div>}
           {tab === "cockpit" && (
             <CockpitTab
               picks={picks}
-              traceMode={traceMode}
-              onToggleTrace={() => void toggleTrace()}
+              traceTicker={traceTicker}
+              traceError={traceError}
+              onToggleTrace={(ticker) => void toggleTrace(ticker)}
               holdings={holdings}
-              onAddHolding={addHolding}
-              onRecordPurchase={recordPurchase}
+              onSaveHolding={saveHolding}
               onRemoveHolding={removeHolding}
               onSetFocus={setFocus}
-              rotateAlert={rotateAlert}
-              offline={offline}
+              holdingBusy={holdingBusy}
+              holdingError={holdingError}
+              watchAlert={watchAlert}
+              offline={demo}
               playbooks={playbooks}
               selectedCell={selectedCell}
               cellEvidence={cellEvidence}
+              evidenceStatus={evidenceStatus}
+              pinError={pinError}
             />
           )}
           {tab === "situation" && <SituationTab situation={situation} />}

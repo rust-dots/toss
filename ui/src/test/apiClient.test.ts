@@ -21,6 +21,7 @@ import {
   normalizeEvidence,
 } from "../api/client";
 import type { CellView, TickMessage } from "../api/types";
+import type { WebSocketLike } from "../api/client";
 
 function mkCell(id: string, over: Partial<CellView> = {}): CellView {
   return {
@@ -107,6 +108,44 @@ describe("트랜스포트 분기", () => {
     await client.getRecommendedPicks("20261127");
     expect(invoke).toHaveBeenCalledWith("get_recommended_picks", { date: "20261127" });
   });
+
+  it("Tauri TRACE FLOW와 셀 근거 요청에 두 가지 IPC 키를 모두 전달한다", async () => {
+    const flows = [{ from_cell: "C02-03", weight: 2.6, speed_ms: 735, polarity: -0.4 }];
+    const invoke = vi.fn(async (cmd: string) => cmd === "trace_ticker"
+      ? { ok: true, ticker: "000660", flows }
+      : { ok: true, evidence: [{ title: "공시 원문" }] });
+    const client = new ApiClient({ hasTauri: () => true, tauriInvoke: invoke as never });
+    expect((await client.traceTicker("000660")).flows).toEqual(flows);
+    expect((await client.getCellEvidence("C02-03"))[0].title).toBe("공시 원문");
+    expect(invoke.mock.calls).toEqual([
+      ["trace_ticker", { code: "000660", ticker: "000660" }],
+      ["get_cell_evidence", { cellId: "C02-03", cell_id: "C02-03" }],
+    ]);
+  });
+
+  it("StrictMode 구독 해제 이후 같은 API 클라이언트로 소켓을 다시 연결한다", () => {
+    const sockets: WebSocketLike[] = [];
+    const onOffline = vi.fn();
+    const onTick = vi.fn();
+    const client = mkClient({
+      wsFactory: () => {
+        const socket: WebSocketLike = {
+          readyState: 0, close: () => socket.onclose?.(), onopen: null, onerror: null, onclose: null, onmessage: null,
+        };
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    client.subscribeTick(onTick, onOffline)();
+    const stop = client.subscribeTick(onTick, onOffline);
+    expect(sockets).toHaveLength(2);
+    sockets[0].onmessage?.({ data: { type: "cockpit:tick", tick_seq: 1 } });
+    sockets[1].onmessage?.({ data: { type: "cockpit:tick", tick_seq: 2 } });
+    stop();
+    expect(onOffline).not.toHaveBeenCalled();
+    expect(onTick).toHaveBeenCalledTimes(1);
+    expect(onTick).toHaveBeenCalledWith(expect.objectContaining({ tick_seq: 2 }));
+  });
 });
 
 describe("normalizeTick", () => {
@@ -125,6 +164,16 @@ describe("normalizeTick", () => {
     expect(normalizeTick({ type: "other" })).toBeNull();
     expect(normalizeTick(null)).toBeNull();
     expect(normalizeTick("junk")).toBeNull();
+  });
+
+  it("시장 모드, DART 신선도, 픽과 수집 변경, WARN 경보 메타데이터를 보존한다", () => {
+    const meta = {
+      market_data_mode: "PUBLIC_KRX", dart_fresh: false, dart_age_sec: 61, picks_revision: 8, ingested_count: 19,
+    };
+    expect(normalizeTick({
+      type: "cockpit:tick", ...meta,
+      watchlist_alert: [{ ticker: "005930", level: "WARN", message_ko: "공시 확인" }],
+    })).toMatchObject({ ...meta, watchlist_alert: { ticker: "005930", level: "WARN", message_ko: "공시 확인" } });
   });
 
   it("DirtyCellDto(객체) dirty_cells를 서버 실측값으로 병합한다", () => {
@@ -184,13 +233,15 @@ describe("KST 시간 유틸", () => {
   });
 
   it("phaseFromKstClock 페이즈 경계", () => {
-    expect(phaseFromKstClock("08:44:59")).toBe("PRE_OPEN");
-    expect(phaseFromKstClock("09:00:00")).toBe("ACTIVE");
-    expect(phaseFromKstClock("15:09:59")).toBe("ACTIVE");
-    expect(phaseFromKstClock("15:10:00")).toBe("LOCKED");
-    expect(phaseFromKstClock("15:19:59")).toBe("LOCKED");
-    expect(phaseFromKstClock("15:20:00")).toBe("EOD_FLAT");
-    expect(phaseFromKstClock("15:35:00")).toBe("SCORED");
+    expect(phaseFromKstClock("07:44:59", 1)).toBe("PRE_OPEN");
+    expect(phaseFromKstClock("07:45:00", 1)).toBe("ACTIVE");
+    expect(phaseFromKstClock("15:09:59", 1)).toBe("ACTIVE");
+    expect(phaseFromKstClock("15:10:00", 1)).toBe("LOCKED");
+    expect(phaseFromKstClock("15:19:59", 1)).toBe("LOCKED");
+    expect(phaseFromKstClock("15:20:00", 1)).toBe("EOD_FLAT");
+    expect(phaseFromKstClock("15:35:00", 1)).toBe("SCORED");
+    expect(phaseFromKstClock("08:00:00", 6)).toBe("CLOSED");
+    expect(phaseFromKstClock("15:40:00", 0)).toBe("CLOSED");
   });
 });
 
@@ -298,6 +349,27 @@ describe("Dual-Schema 정규화 어댑터", () => {
     expect(d27.cumulative_return_pct).toBeCloseTo(1.0);
     expect(s.summary.total_scored).toBe(3);
     expect(s.summary.hit_rate_pct).toBeCloseTo(66.66666666666666);
+  });
+
+  it("SELL의 hit를 집계하고 0건은 채점 대기로 보존한다", () => {
+    const sell = { pick_date: "20261127", ticker: "005930", jev_action: "SELL", hit: true, forward_return_pct: -2 };
+    const miss = { pick_date: "20261127", ticker: "035720", jev_action: "ROTATE", hit: false, forward_return_pct: -1 };
+    const scored = normalizeScorecard({ daily_records: [sell, miss] });
+    expect(scored.summary).toMatchObject({ total_scored: 2, hits: { sell: 1 }, misses: { rotate: 1 }, hit_rate_pct: 50 });
+    expect(scored.scored_rows?.map((row) => row.hit)).toEqual([true, false]);
+    const pending = normalizeScorecard({ summary: { scored_count: 0 }, daily_records: [miss] });
+    expect(pending.summary.total_scored).toBe(0);
+    expect(pending.daily_records[0]).toMatchObject({ scored_count: 0, hits: 0, misses: 0 });
+    expect(pending.scored_rows?.[0].hit).toBeNull();
+  });
+
+  it("픽의 SELL과 감시·저장 응답의 WARN을 보존한다", async () => {
+    const holding = { id: 7, ticker: "005930", name_ko: "삼성전자", kind: "WATCH" as const, alert_level: "WARN" };
+    const invoke = vi.fn(async (cmd: string) => cmd === "get_watchlist" ? { holdings: [holding] } : holding);
+    const client = new ApiClient({ hasTauri: () => true, tauriInvoke: invoke as never });
+    expect(normalizePick({ jev_action: "SELL" }).jev_verdict).toBe("SELL");
+    expect((await client.getWatchlist()).holdings[0]).toMatchObject({ id: "7", kind: "WATCH", alert_level: "WARN" });
+    expect(await client.upsertWatchlistHolding(holding)).toMatchObject({ alert_level: "WARN" });
   });
 
   it("normalizePick은 백엔드 품질 메타(quality_score 등 5종)를 전달한다", () => {
@@ -439,16 +511,18 @@ describe("Wave 4: 종합상황실 API 계약", () => {
   });
 
   it("triggerHourlyCheck은 { ok, latest } 래퍼도 situation으로 파싱한다", async () => {
+    const history = [{ checked_at: "x", regime: "NEUTRAL", summary_ko: "이전 정세" }];
     const fetchFn = vi.fn(async (_path: string, _init?: RequestInit) =>
       ({
         ok: true,
-        json: async () => ({ ok: true, latest: { checked_at: "y", regime: "RISK_OFF", regime_changed: true } }),
+        json: async () => ({ ok: true, latest: { checked_at: "y", regime: "RISK_OFF", regime_changed: true }, history }),
       }) as never,
     );
     const client = mkClient({ fetchFn: fetchFn as never });
     const r = await client.triggerHourlyCheck();
     expect(r.ok).toBe(true);
     expect(r.situation?.regime).toBe("RISK_OFF");
+    expect(r.history).toEqual(history);
   });
 
   it("triggerHourlyCheck은 situation과 latest가 모두 없으면 null을 반환한다", async () => {

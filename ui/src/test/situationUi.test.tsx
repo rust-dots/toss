@@ -62,18 +62,22 @@ function renderCockpit(over: Partial<Parameters<typeof CockpitTab>[0]> = {}): vo
   render(
     <CockpitTab
       picks={[mkPick()]}
-      traceMode={false}
+      traceTicker={null}
+      traceError={null}
       onToggleTrace={() => undefined}
       holdings={[]}
-      onAddHolding={() => undefined}
-      onRecordPurchase={() => undefined}
-      onRemoveHolding={() => undefined}
-      onSetFocus={() => undefined}
-      rotateAlert={null}
+      onSaveHolding={async () => true}
+      onRemoveHolding={async () => true}
+      onSetFocus={async () => true}
+      holdingBusy={false}
+      holdingError={null}
+      watchAlert={null}
       offline={true}
       playbooks={[]}
       selectedCell={null}
       cellEvidence={[]}
+      evidenceStatus={null}
+      pinError={null}
       {...over}
     />,
   );
@@ -105,15 +109,17 @@ describe("[매수 기록] 읽기 전용 기록 폼", () => {
   });
 
   it("버튼 클릭 시 평균매수가/수량 폼이 열리고 기록을 제출한다", () => {
-    const onRecordPurchase = vi.fn();
-    renderCockpit({ onRecordPurchase });
+    const onSaveHolding = vi.fn(async () => false);
+    renderCockpit({ onSaveHolding });
     fireEvent.click(screen.getByTestId("record-btn-005930"));
     const price = screen.getByLabelText("평균매수가(원)") as HTMLInputElement;
     const qty = screen.getByLabelText("수량") as HTMLInputElement;
     fireEvent.change(price, { target: { value: "71500" } });
     fireEvent.change(qty, { target: { value: "10" } });
     fireEvent.click(screen.getByTestId("record-submit-005930"));
-    expect(onRecordPurchase).toHaveBeenCalledWith("005930", "삼성전자", 71500, 10);
+    expect(onSaveHolding).toHaveBeenCalledWith({
+      ticker: "005930", name_ko: "삼성전자", kind: "HOLDING", avg_price: 71500, quantity: 10, notes: "",
+    });
   });
 });
 
