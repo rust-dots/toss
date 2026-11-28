@@ -1,1117 +1,416 @@
-/**
- * 단일 <canvas> 홀로그램 Skyway Cubic Bezier 흐름선 오버레이 (Wave 10).
- * - 외곽 VERIFIED/VERIFIED_LIVE 셀에서 출발해 중앙 [data-testid="convergence-orb"] 단 하나의 코어로 수렴한다.
- * - ERROR 셀 및 미검증 스트림은 Dual-Layer 게이트로 도관·입자·에미터·충격파를 0개 차단한다.
- * - Vivid Green(0, 230, 118) / Vivid Red(255, 23, 68) 4레이어 발광 도관 + 5~8개 테이퍼 혜성 패킷 + 오프셋 충격파 + 양반구 강착 글로우.
- * - Stage A(source-over clearRect) + Stage B(destination-out 0.76 스크림) 외과적 가독성 마스크로 Zone 2 하늘길을 보존한다.
- */
-
-import { useEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import type { TraceResponse } from "../api/types";
 import { MINE_CELLS } from "../data/cells";
 
-export type CellCollectionStatus = "VERIFIED_LIVE" | "VERIFIED" | "ERROR";
-
-export function isVerifiedStatus(status?: string | null): boolean {
-  return status === "VERIFIED_LIVE" || status === "VERIFIED";
-}
-
 export interface FlowArc {
   fromCellId: string;
-  /** 굵기 배율 (∝ U). */
   weight: number;
-  /** 지속시간 ms (∝ 1/V5m). */
-  speedMs: number;
-  /** 극성 [-1.0, +1.0]. */
+  speed: number;
   polarity: number;
-  /** 서버/클라이언트 검증 상태: "VERIFIED_LIVE" | "VERIFIED" 이외의 오류 상태는 0 FX 차단. */
-  collectionStatus?: CellCollectionStatus;
-  /** 명시적 검증 불리언 (false이면 0 FX 차단). */
-  verified?: boolean;
-  /** 역추적 아크 여부. */
-  trace?: boolean;
-  /** 버스트 강도 [0..1]. */
-  burst?: number;
-  /** 버스트 발생 시각 ms. */
-  burstAtMs?: number;
+  attention: number;
+  burst: boolean;
 }
 
 export interface FlowCanvasProps {
-  arcs?: FlowArc[];
-  signalFlows?: FlowArc[];
+  arcs: readonly FlowArc[];
+  eligibleCellIds: ReadonlySet<string>;
   trace?: TraceResponse | null;
-  /** 디버그/테스트용: rAF 정지 플래그. */
   paused?: boolean;
 }
 
-interface Point2D {
-  x: number;
-  y: number;
+interface Point { x: number; y: number }
+interface Box { left: number; top: number; right: number; bottom: number }
+interface Frame extends Box { id: string }
+interface Geometry {
+  gutters: [Box, Box];
+  crossbar: Box;
+  aperture: Box;
+  orb: Box;
+  readout: Box;
+  frames: Frame[];
 }
 
-interface ConvergenceTarget {
-  x: number;
-  y: number;
-  radius: number;
-  isFallback: boolean;
+type Segment =
+  | { start: Point; end: Point }
+  | { start: Point; control: Point; end: Point };
+
+interface TravelLeg {
+  start: Point;
+  end: Point;
+  through: number;
 }
 
-interface BurstState {
-  strength: number;
-  anchorMs: number;
+interface Tap {
+  arc: FlowArc;
+  wire: Segment[];
+  travel: TravelLeg[];
+  length: number;
+  sharedAfter: number;
+  traced: boolean;
 }
 
-interface ShockwaveRing {
-  bornMs: number;
-  durationMs: number;
-  polarity: "bull" | "bear";
-  strength: number;
-  maxRadius: number;
+interface Conduit {
+  trunk: Segment[];
+  taps: Tap[];
+  traced: boolean;
 }
 
-interface GeometryCache {
-  dirty: boolean;
-  lastMeasureMs: number;
-  hubEl: HTMLElement | null;
-  hubRect: DOMRect | null;
-  coreEl: HTMLElement | null;
-  coreRect: DOMRect | null;
-  orbEl: HTMLElement | null;
-  orbReadoutEl: HTMLElement | null;
-  orbReadoutRect: DOMRect | null;
-  target: ConvergenceTarget | null;
-  hasConvergenceCore: boolean;
-  topBarEl: HTMLElement | null;
-  topBarRect: DOMRect | null;
-  shieldEls: HTMLElement[];
-  shieldRects: DOMRect[];
-  textMaskEls: HTMLElement[];
-  textMaskRects: DOMRect[];
-  cellEls: Map<string, HTMLElement>;
-  cellRects: Map<string, DOMRect>;
-  cellErrorFlags: Map<string, boolean>;
-}
-
-const HUB_ANCHOR_BIAS = 0.5;
-const GEOMETRY_REFRESH_MS = 500;
-const BURST_DECAY_MS = 4500;
-const MAX_SHOCKWAVES = 24;
-
-const BULL_CORE_RGB = "0, 230, 118";
-const BULL_GLOW_RGB = "0, 230, 118";
-const BEAR_CORE_RGB = "255, 23, 68";
-const BEAR_GLOW_RGB = "255, 23, 68";
-const NEUTRAL_WHITE_RGB = "255, 255, 255";
-const LOCKED_BLUE_RGB = "41, 121, 255";
-
-const SHIELD_SELECTORS = [
-  '[data-testid="account-summary-strip"]',
-  '[data-testid="global-money-flow-strip"]',
-  '[data-testid="hub-mode-switcher"]',
-  '[data-testid="decision-desk"]',
-  '[data-testid="kospi-prime-picks"]',
-  '[data-testid="manual-order-window"]',
-  ".jarvis-card",
-  ".hub-tabs",
-  ".sector-banner",
-  ".sector-candidates",
-  ".cockpit-lower-grid",
-  '[data-testid="tab-situation"]',
-  '[data-testid="tab-scorecard"]',
-  '[data-testid="tab-health"]',
-  '[data-testid="tab-breaking"]',
-  '[data-testid="tab-holdings"]',
+const protectedSelector = [
+  ".window-frame", "[data-window-id]", "[data-cell-id]", "[data-flow-mask='text']",
+  "[data-testid='top-bar']", ".hub-zone--overview", "[data-testid='zone1-strip']",
+  "[data-testid='account-summary-strip']", "[data-testid='global-money-flow-strip']",
+  "[data-testid='hub-mode-switcher']", ".scc-header", ".scc-col", ".scc-item",
+  "[data-testid^='scc-card-']", "[data-testid='convergence-orb-readout']",
+  "[data-testid='signal-evidence-content']", ".hub-zone--work", "[data-testid='decision-desk']",
+  "[data-testid='zone3-picks']", "[data-testid='kospi-prime-picks']", "[data-testid='manual-order-window']",
+  "[data-testid='tab-situation']", "[data-testid='tab-scorecard']", "[data-testid='tab-health']",
+  "[data-testid='tab-breaking']", "[data-testid='tab-holdings']", ".fixed-overlay",
+  ".toss-connect-modal[open]", "dialog[open]",
 ].join(", ");
 
-/** 사각형 중심에서 목표 지점을 향한 광선이 외곽 경계(inset 포함)와 만나는 도킹 좌표를 계산한다. */
-export function dockPointOnRect(
-  rect: DOMRect,
-  toward: Point2D,
-  inset = 0,
-): Point2D {
-  const cx = rect.left + rect.width * HUB_ANCHOR_BIAS;
-  const cy = rect.top + rect.height * HUB_ANCHOR_BIAS;
-  const dx = toward.x - cx;
-  const dy = toward.y - cy;
-  const hw = Math.max(1, rect.width / 2 + inset);
-  const hh = Math.max(1, rect.height / 2 + inset);
-  const scale = 1 / Math.max(Math.abs(dx) / hw, Math.abs(dy) / hh, 1e-4);
-  return { x: cx + dx * scale, y: cy + dy * scale };
-}
-
-/** 3차 베지어 곡선 위의 좌표를 계산한다. */
-function cubicPoint(
-  p0: Point2D,
-  c1: Point2D,
-  c2: Point2D,
-  p3: Point2D,
-  t: number,
-): Point2D {
-  const u = 1 - t;
-  const uu = u * u;
-  const tt = t * t;
-  const uuu = uu * u;
-  const ttt = tt * t;
-  return {
-    x: uuu * p0.x + 3 * uu * t * c1.x + 3 * u * tt * c2.x + ttt * p3.x,
-    y: uuu * p0.y + 3 * uu * t * c1.y + 3 * u * tt * c2.y + ttt * p3.y,
-  };
-}
-
-/** CSS.escape 폴백을 포함한 속성 선택자 이스케이프. */
-function escapeSelector(id: string): string {
-  return typeof CSS !== "undefined" && typeof CSS.escape === "function"
-    ? CSS.escape(id)
-    : id.replace(/["\\]/g, "\\$&");
-}
-
-/** FNV-1a 해시 기반 [0, 1) 결정론적 시드 — 첫 프레임부터 패킷이 분산 비행하도록 한다. */
-function fnvSeed(cellId: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < cellId.length; i++) {
-    h ^= cellId.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return ((h >>> 0) % 10000) / 10000;
-}
-
-/** 셀 ID 뒤 번호로 같은 창의 아크 도착 각도와 곡률 팬(fan)을 결정론적으로 분산한다. */
-function cellSlotIndex(cellId: string): number {
-  const match = /-(\d+)$/.exec(cellId);
-  if (match) return Number.parseInt(match[1], 10);
-  return Math.max(1, Math.min(10, Math.round(fnvSeed(cellId) * 10)));
-}
-
-/** 사각형 외곽 둘레를 시계 방향(0..1)으로 순회하는 점을 반환한다. */
-function pointOnRectPerimeter(
-  left: number,
-  top: number,
-  right: number,
-  bottom: number,
-  progress: number,
-): Point2D {
-  const w = Math.max(1, right - left);
-  const h = Math.max(1, bottom - top);
-  const perimeter = 2 * (w + h);
-  let dist = (((progress % 1) + 1) % 1) * perimeter;
-  if (dist <= w) return { x: left + dist, y: top };
-  dist -= w;
-  if (dist <= h) return { x: right, y: top + dist };
-  dist -= h;
-  if (dist <= w) return { x: right - dist, y: bottom };
-  dist -= w;
-  return { x: left, y: bottom - dist };
-}
-
-/** 허브 L자 타겟팅 코너 브래킷 경로를 생성한다. */
-function traceHubCornerBrackets(
-  ctx: CanvasRenderingContext2D,
-  bx0: number,
-  by0: number,
-  bx1: number,
-  by1: number,
-  arm: number,
-): void {
-  ctx.beginPath();
-  // 좌상
-  ctx.moveTo(bx0, by0 + arm);
-  ctx.lineTo(bx0, by0);
-  ctx.lineTo(bx0 + arm, by0);
-  // 우상
-  ctx.moveTo(bx1 - arm, by0);
-  ctx.lineTo(bx1, by0);
-  ctx.lineTo(bx1, by0 + arm);
-  // 우하
-  ctx.moveTo(bx1, by1 - arm);
-  ctx.lineTo(bx1, by1);
-  ctx.lineTo(bx1 - arm, by1);
-  // 좌하
-  ctx.moveTo(bx0 + arm, by1);
-  ctx.lineTo(bx0, by1);
-  ctx.lineTo(bx0, by1 - arm);
-}
-
-/** 허브 외곽 프레임: 평시 중립 화이트(0.28) / TRACE FLOW 잠금 시 Electric Blue(41, 121, 255) 스캐너. */
-function drawHubTargetingFrame(
-  ctx: CanvasRenderingContext2D,
-  hubRect: DOMRect,
-  isLocked: boolean,
-  t: number,
-): void {
-  const offset = 4;
-  const bx0 = hubRect.left - offset;
-  const by0 = hubRect.top - offset;
-  const bx1 = hubRect.right + offset;
-  const by1 = hubRect.bottom + offset;
-  const arm = Math.min(20, hubRect.width * 0.2, hubRect.height * 0.2);
-
-  ctx.save();
-  if (!isLocked) {
-    ctx.lineWidth = 1.25;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
-    traceHubCornerBrackets(ctx, bx0, by0, bx1, by1, arm);
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-
-  ctx.strokeStyle = `rgba(${LOCKED_BLUE_RGB}, 0.16)`;
-  ctx.lineWidth = 5;
-  ctx.strokeRect(bx0, by0, bx1 - bx0, by1 - by0);
-
-  ctx.strokeStyle = `rgba(${LOCKED_BLUE_RGB}, 0.34)`;
-  ctx.lineWidth = 1.2;
-  ctx.strokeRect(bx0, by0, bx1 - bx0, by1 - by0);
-
-  ctx.lineWidth = 2.2;
-  ctx.strokeStyle = `rgba(${LOCKED_BLUE_RGB}, 0.88)`;
-  traceHubCornerBrackets(ctx, bx0, by0, bx1, by1, arm);
-  ctx.stroke();
-
-  // 고속 오비탈 스캐너 2기 (Electric Blue)
-  const baseSweep = (((t * 0.00042) % 1) + 1) % 1;
-  const sweepSegs = 10;
-  const sweepSpan = 0.065;
-  for (const offsetPhase of [0, 0.5]) {
-    const head = (baseSweep + offsetPhase) % 1;
-    for (let seg = 0; seg < sweepSegs; seg++) {
-      const p0 = pointOnRectPerimeter(bx0, by0, bx1, by1, head - (seg / sweepSegs) * sweepSpan);
-      const p1 = pointOnRectPerimeter(bx0, by0, bx1, by1, head - ((seg + 1) / sweepSegs) * sweepSpan);
-      const alpha = 0.82 * (1 - seg / sweepSegs);
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.lineWidth = 2.0;
-      ctx.strokeStyle = `rgba(${LOCKED_BLUE_RGB}, ${alpha.toFixed(3)})`;
-      ctx.stroke();
-    }
-    const headPt = pointOnRectPerimeter(bx0, by0, bx1, by1, head);
-    ctx.beginPath();
-    ctx.arc(headPt.x, headPt.y, 2.2, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(${LOCKED_BLUE_RGB}, 0.95)`;
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-/** 단일 수렴 오브 중심 타깃 좌표를 결정한다. */
-function resolveConvergenceTarget(
-  orbRect: DOMRect | null,
-  coreRect: DOMRect | null,
-  hubRect: DOMRect,
-): ConvergenceTarget {
-  if (orbRect && orbRect.width >= 16 && orbRect.height >= 16) {
-    return {
-      x: orbRect.left + orbRect.width * 0.5,
-      y: orbRect.top + orbRect.height * 0.5,
-      radius: Math.min(orbRect.width, orbRect.height) * 0.5,
-      isFallback: false,
-    };
-  }
-  if (coreRect && coreRect.width >= 16 && coreRect.height >= 16) {
-    return {
-      x: coreRect.left + coreRect.width * 0.5,
-      y: coreRect.top + coreRect.height * 0.5,
-      radius: Math.min(74, Math.max(36, Math.min(coreRect.width, coreRect.height) * 0.38)),
-      isFallback: false,
-    };
-  }
-  return {
-    x: hubRect.left + hubRect.width * 0.5,
-    y: hubRect.top + Math.min(210, Math.max(120, hubRect.height * 0.23)),
-    radius: 44,
-    isFallback: true,
-  };
-}
-
-/** Zone 3 카드 마스크에 잘리지 않도록 레일-허브 거터와 Zone 2 하늘길을 경유하는 3차 베지어 제어점을 계산한다. */
-function computeSkywayCubic(
-  arc: FlowArc,
-  cellRect: DOMRect,
-  hubRect: DOMRect,
-  target: ConvergenceTarget,
-): { p0: Point2D; c1: Point2D; c2: Point2D; p3: Point2D } {
-  const p0 = dockPointOnRect(cellRect, target, 1);
-  const cellCenterX = cellRect.left + cellRect.width * 0.5;
-  const sideSign = cellCenterX < target.x ? -1 : 1;
-
-  const slotIdx = cellSlotIndex(arc.fromCellId);
-  const slotNorm = (slotIdx - 5.5) / 4.5;
-
-  const entryAngle = sideSign < 0
-    ? Math.PI + slotNorm * 0.52
-    : -slotNorm * 0.52;
-  const coreAttachR = 6;
-  const p3: Point2D = {
-    x: target.x + Math.cos(entryAngle) * coreAttachR,
-    y: target.y + Math.sin(entryAngle) * coreAttachR,
-  };
-
-  const gutterX = sideSign < 0 ? hubRect.left - 8 : hubRect.right + 8;
-  const verticalLift = Math.max(0, p0.y - (target.y + 36));
-  const downwardDrop = Math.max(0, target.y - 36 - p0.y);
-  const c1: Point2D = {
-    x: p0.x + (gutterX - p0.x) * 0.86 + sideSign * slotNorm * 16,
-    y: p0.y - verticalLift * 0.64 + downwardDrop * 0.64 + slotNorm * 20,
-  };
-  const c2: Point2D = {
-    x: target.x + sideSign * Math.max(92, Math.abs(p0.x - target.x) * 0.34),
-    y: target.y + slotNorm * 32 - (verticalLift > 80 ? 22 : 0) + (downwardDrop > 80 ? 18 : 0),
-  };
-
-  return { p0, c1, c2, p3 };
-}
-
-/** 60fps 지오메트리 캐시를 갱신한다. 변경/만료가 없으면 DOM 조회를 전혀 수행하지 않는다. */
-function syncGeometryCache(
-  cache: GeometryCache,
-  currentArcs: FlowArc[],
-  t: number,
-): boolean {
-  const needsCell = currentArcs.some((arc) => !cache.cellRects.has(arc.fromCellId));
-  if (
-    !cache.dirty &&
-    !needsCell &&
-    cache.hubRect &&
-    cache.target &&
-    t - cache.lastMeasureMs < GEOMETRY_REFRESH_MS
-  ) {
-    return true;
-  }
-
-  if (!cache.hubEl || !cache.hubEl.isConnected) {
-    cache.hubEl = document.querySelector<HTMLElement>("[data-hub-anchor]");
-  }
-  if (!cache.hubEl) {
-    cache.hubRect = null;
-    cache.target = null;
-    return false;
-  }
-  const nextHubRect = cache.hubEl.getBoundingClientRect();
-  if (nextHubRect.width < 10 || nextHubRect.height < 10) {
-    cache.hubRect = null;
-    cache.target = null;
-    return false;
-  }
-  cache.hubRect = nextHubRect;
-
-  if (!cache.coreEl || !cache.coreEl.isConnected) {
-    cache.coreEl = document.querySelector<HTMLElement>('[data-testid="signal-convergence-core"]');
-  }
-  cache.coreRect = cache.coreEl ? cache.coreEl.getBoundingClientRect() : null;
-
-  if (!cache.orbEl || !cache.orbEl.isConnected) {
-    cache.orbEl = document.querySelector<HTMLElement>('[data-testid="convergence-orb"]');
-  }
-  const orbRect = cache.orbEl ? cache.orbEl.getBoundingClientRect() : null;
-
-  if (!cache.orbReadoutEl || !cache.orbReadoutEl.isConnected) {
-    cache.orbReadoutEl = document.querySelector<HTMLElement>('[data-testid="convergence-orb-readout"]');
-  }
-  cache.orbReadoutRect = cache.orbReadoutEl ? cache.orbReadoutEl.getBoundingClientRect() : null;
-
-  cache.hasConvergenceCore = Boolean(
-    (cache.coreEl && cache.coreEl.isConnected) || (cache.orbEl && cache.orbEl.isConnected),
-  );
-  cache.target = resolveConvergenceTarget(orbRect, cache.coreRect, nextHubRect);
-
-  if (!cache.topBarEl || !cache.topBarEl.isConnected) {
-    cache.topBarEl = document.querySelector<HTMLElement>('[data-testid="top-bar"]');
-  }
-  cache.topBarRect = cache.topBarEl ? cache.topBarEl.getBoundingClientRect() : null;
-
-  cache.shieldEls = Array.from(document.querySelectorAll<HTMLElement>(SHIELD_SELECTORS));
-  cache.shieldRects = cache.shieldEls.map((el) => el.getBoundingClientRect());
-
-  cache.textMaskEls = Array.from(document.querySelectorAll<HTMLElement>('[data-flow-mask="text"]'));
-  cache.textMaskRects = cache.textMaskEls.map((el) => el.getBoundingClientRect());
-
-  for (const arc of currentArcs) {
-    let el = cache.cellEls.get(arc.fromCellId);
-    if (!el || !el.isConnected) {
-      el =
-        document.querySelector<HTMLElement>(
-          `[data-cell-id="${escapeSelector(arc.fromCellId)}"]`,
-        ) ?? undefined;
-      if (el) {
-        cache.cellEls.set(arc.fromCellId, el);
-      } else {
-        cache.cellEls.delete(arc.fromCellId);
-        cache.cellRects.delete(arc.fromCellId);
-        cache.cellErrorFlags.delete(arc.fromCellId);
-        continue;
-      }
-    }
-    cache.cellRects.set(arc.fromCellId, el.getBoundingClientRect());
-    cache.cellErrorFlags.set(arc.fromCellId, el.getAttribute("data-cell-status") === "error");
-  }
-
-  cache.dirty = false;
-  cache.lastMeasureMs = t;
-  return true;
-}
-
-/** 아크의 버스트 강도를 계산하고 셀별 감쇠 버스트 적분기를 갱신한다. */
-function resolveArcBurst(
-  arc: FlowArc,
-  t: number,
-  dt: number,
-  burstByCell: Map<string, BurstState>,
-): number {
-  const prev = burstByCell.get(arc.fromCellId);
-  const decayedPrev = prev
-    ? Math.max(0, prev.strength - dt / BURST_DECAY_MS)
-    : 0;
-
-  let incoming = 0;
-  const rawBurst = arc.burst !== undefined && Number.isFinite(arc.burst)
-    ? Math.min(1, Math.max(0, arc.burst))
-    : 0;
-
-  if (rawBurst > 0) {
-    if (arc.burstAtMs !== undefined && Number.isFinite(arc.burstAtMs)) {
-      const clockRef = Math.abs(t - arc.burstAtMs) < 60_000 ? t : Date.now();
-      const ageMs = Math.max(0, clockRef - arc.burstAtMs);
-      incoming = rawBurst * Math.max(0, 1 - ageMs / BURST_DECAY_MS);
-    } else if (prev) {
-      const ageMs = Math.max(0, t - prev.anchorMs);
-      incoming = rawBurst * Math.max(0, 1 - ageMs / BURST_DECAY_MS);
-    } else {
-      incoming = rawBurst;
-    }
-  }
-
-  const strength = Math.max(decayedPrev, incoming);
-  if (strength > 0.001) {
-    burstByCell.set(arc.fromCellId, {
-      strength,
-      anchorMs: prev?.anchorMs ?? t,
-    });
-  } else {
-    burstByCell.delete(arc.fromCellId);
-  }
-  return strength;
-}
-
-interface PolarityStyle {
-  kind: "bull" | "bear" | "neutral";
-  coreRgb: string;
-  glowRgb: string;
-  energyScale: number;
-  isSubtleMacro: boolean;
-}
-
-function classifyArcPolarity(arc: FlowArc): PolarityStyle {
-  const isMine = MINE_CELLS.has(arc.fromCellId);
-  if (isMine || arc.polarity <= -0.15) {
-    return {
-      kind: "bear",
-      coreRgb: BEAR_CORE_RGB,
-      glowRgb: BEAR_GLOW_RGB,
-      energyScale: 1.0,
-      isSubtleMacro: false,
-    };
-  }
-  if (arc.polarity >= 0.15) {
-    return {
-      kind: "bull",
-      coreRgb: BULL_CORE_RGB,
-      glowRgb: BULL_GLOW_RGB,
-      energyScale: 1.0,
-      isSubtleMacro: false,
-    };
-  }
-  if (arc.polarity > 0.02) {
-    return {
-      kind: "bull",
-      coreRgb: BULL_CORE_RGB,
-      glowRgb: BULL_GLOW_RGB,
-      energyScale: 0.42,
-      isSubtleMacro: true,
-    };
-  }
-  if (arc.polarity < -0.02) {
-    return {
-      kind: "bear",
-      coreRgb: BEAR_CORE_RGB,
-      glowRgb: BEAR_GLOW_RGB,
-      energyScale: 0.42,
-      isSubtleMacro: true,
-    };
-  }
-  return {
-    kind: "neutral",
-    coreRgb: NEUTRAL_WHITE_RGB,
-    glowRgb: NEUTRAL_WHITE_RGB,
-    energyScale: 0.26,
-    isSubtleMacro: true,
-  };
-}
-
-/** 3차 베지어 경로를 Canvas2D 패스에 기록한다. */
-function traceCubicPath(
-  ctx: CanvasRenderingContext2D,
-  p0: Point2D,
-  c1: Point2D,
-  c2: Point2D,
-  p3: Point2D,
-): void {
-  ctx.beginPath();
-  ctx.moveTo(p0.x, p0.y);
-  ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, p3.x, p3.y);
-}
-
-/** White-hot 방사형 그라데이션 플라즈마 혜성 + 9단 테이퍼 꼬리를 그린다. */
-function drawPlasmaComet(
-  ctx: CanvasRenderingContext2D,
-  p0: Point2D,
-  c1: Point2D,
-  c2: Point2D,
-  p3: Point2D,
-  headU: number,
-  travelSign: number,
-  style: PolarityStyle,
-  isTrace: boolean,
-  burst: number,
-): void {
-  const tailSegments = 9;
-  const headR = (isTrace ? 3.6 : 2.9) * (1 + burst * 0.4) * (style.isSubtleMacro ? 0.6 : 1.0);
-
-  for (let seg = tailSegments; seg >= 1; seg--) {
-    const uSeg = headU - travelSign * seg * 0.021;
-    if (uSeg < 0 || uSeg > 1) continue;
-    const pt = cubicPoint(p0, c1, c2, p3, uSeg);
-    const ratio = 1 - seg / 10;
-    const rSeg = Math.max(0.75, headR * ratio * 0.92);
-    const alphaSeg = (0.78 + burst * 0.18) * Math.pow(ratio, 1.35) * style.energyScale;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, rSeg, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(${style.glowRgb}, ${alphaSeg.toFixed(3)})`;
-    ctx.fill();
-  }
-
-  const headPt = cubicPoint(p0, c1, c2, p3, headU);
-  const haloR = headR * (3.2 + burst * 0.9);
-  if (typeof ctx.createRadialGradient === "function") {
-    const grad = ctx.createRadialGradient(headPt.x, headPt.y, 0, headPt.x, headPt.y, haloR);
-    grad.addColorStop(0, `rgba(255, 255, 255, ${(0.98 * (style.isSubtleMacro ? 0.65 : 1)).toFixed(3)})`);
-    grad.addColorStop(0.3, `rgba(${style.coreRgb}, ${(0.92 * style.energyScale).toFixed(3)})`);
-    grad.addColorStop(0.68, `rgba(${style.glowRgb}, ${(0.34 * style.energyScale).toFixed(3)})`);
-    grad.addColorStop(1, `rgba(${style.glowRgb}, 0)`);
-    ctx.beginPath();
-    ctx.arc(headPt.x, headPt.y, haloR, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
-  } else {
-    ctx.beginPath();
-    ctx.arc(headPt.x, headPt.y, headR, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(${style.coreRgb}, 0.9)`;
-    ctx.fill();
-  }
-}
-
-/** 단일 아크의 4-Layer 도관 + 5~8개 혜성 패킷 + 출발 에미터 비콘을 그린다. */
-function drawSkywayFlowArc(
-  ctx: CanvasRenderingContext2D,
-  arc: FlowArc,
-  cellRect: DOMRect,
-  hubRect: DOMRect,
-  target: ConvergenceTarget,
-  phase: number,
-  burst: number,
-  style: PolarityStyle,
-): void {
-  if (cellRect.width < 2 || cellRect.height < 2) return;
-
-  const { p0, c1, c2, p3 } = computeSkywayCubic(arc, cellRect, hubRect, target);
-  const isTrace = arc.trace === true;
-  const safeWeight = Math.max(0, Number.isFinite(arc.weight) ? arc.weight : 0);
-  const w =
-    Math.max(1.8, Math.min(4.8, 1.6 + safeWeight * 0.42 + burst * 1.2)) *
-    (isTrace ? 1.22 : 1.0) *
-    (style.isSubtleMacro ? 0.62 : 1.0);
-  const direction = isTrace ? -1 : 1;
-
-  // Layer 1A: Wide Outer Plasma Aura
-  traceCubicPath(ctx, p0, c1, c2, p3);
-  ctx.lineWidth = w * 4.2 + burst * 6.0;
-  ctx.strokeStyle = `rgba(${style.glowRgb}, ${Math.min(0.46, (0.16 + burst * 0.18 + (isTrace ? 0.08 : 0)) * style.energyScale).toFixed(3)})`;
-  ctx.stroke();
-
-  // Layer 1B: Energized Mid-Sheath
-  traceCubicPath(ctx, p0, c1, c2, p3);
-  ctx.lineWidth = w * 2.1 + burst * 2.4;
-  ctx.strokeStyle = `rgba(${style.coreRgb}, ${Math.min(0.78, (0.38 + burst * 0.24 + (isTrace ? 0.1 : 0)) * style.energyScale).toFixed(3)})`;
-  ctx.stroke();
-
-  // Layer 1C: Crisp Core Filament
-  traceCubicPath(ctx, p0, c1, c2, p3);
-  ctx.lineWidth = w;
-  ctx.strokeStyle = `rgba(${style.coreRgb}, ${Math.min(0.98, (0.86 + burst * 0.12) * style.energyScale).toFixed(3)})`;
-  ctx.stroke();
-
-  // Layer 1D: White-Hot Current Shimmer
-  traceCubicPath(ctx, p0, c1, c2, p3);
-  ctx.lineWidth = Math.max(1.1, w * 0.52);
-  ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(0.88, (0.52 + burst * 0.32) * style.energyScale).toFixed(3)})`;
-  ctx.setLineDash([14, 10]);
-  ctx.lineDashOffset = -direction * phase * 72;
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Layer 2: 5~8개 고에너지 플라즈마 혜성 (미세 매크로/중립은 2개)
-  const packetCount = style.isSubtleMacro
-    ? 2
-    : Math.min(8, Math.max(5, 5 + Math.floor(safeWeight / 2) + (burst > 0.3 ? 2 : 0) + (isTrace ? 1 : 0)));
-  for (let p = 0; p < packetCount; p++) {
-    const pPhase = (phase + p / packetCount) % 1;
-    const headU = isTrace ? 1 - pPhase : pPhase;
-    drawPlasmaComet(ctx, p0, c1, c2, p3, headU, direction, style, isTrace, burst);
-  }
-
-  // Layer 3: 출발 셀 에미터 + 확장 펄스 비콘 + 지뢰 이중 링
-  ctx.beginPath();
-  ctx.arc(p0.x, p0.y, 2.4, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(${style.coreRgb}, ${(0.92 * style.energyScale).toFixed(3)})`;
-  ctx.fill();
-
-  const beaconWave = (phase * 2) % 1;
-  const beaconRadius = 3.2 + beaconWave * (9.5 + burst * 6.0);
-  const beaconAlpha = (1 - beaconWave) * (0.58 + burst * 0.28) * style.energyScale;
-  ctx.beginPath();
-  ctx.arc(p0.x, p0.y, beaconRadius, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(${style.glowRgb}, ${beaconAlpha.toFixed(3)})`;
-  ctx.lineWidth = 1.35;
-  ctx.stroke();
-
-  if (MINE_CELLS.has(arc.fromCellId)) {
-    ctx.beginPath();
-    ctx.arc(p0.x, p0.y, 8.0, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(${BEAR_CORE_RGB}, 0.92)`;
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-  }
-}
-
-/** Layer 4: 단일 수렴 오브 중심 충격파 링 & 좌(Green)/우(Red) 반구 강착 글로우를 그린다. */
-function drawOrbShockwavesAndAccretion(
-  ctx: CanvasRenderingContext2D,
-  target: ConvergenceTarget,
-  shockwaves: ShockwaveRing[],
-  bullEnergy: number,
-  bearEnergy: number,
-  t: number,
-): void {
-  for (let i = shockwaves.length - 1; i >= 0; i--) {
-    const ring = shockwaves[i];
-    const progress = (t - ring.bornMs) / ring.durationMs;
-    if (progress >= 1) {
-      shockwaves.splice(i, 1);
-      continue;
-    }
-    if (progress < 0) continue;
-
-    const ease = 1 - Math.pow(1 - progress, 3);
-    const r = 8 + ease * Math.max(4, ring.maxRadius - 8);
-    const alpha = Math.pow(1 - progress, 1.35) * 0.78 * ring.strength;
-    const lineWidth = Math.max(0.8, (3.4 - 2.1 * progress) * (0.8 + 0.5 * ring.strength));
-    const rgb = ring.polarity === "bull" ? BULL_CORE_RGB : BEAR_CORE_RGB;
-
-    ctx.beginPath();
-    ctx.arc(target.x, target.y, r, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
-    ctx.lineWidth = lineWidth;
-    ctx.stroke();
-  }
-
-  const accretionR = Math.max(18, target.radius * 0.96);
-  const drawHemisphere = (
-    rgb: string,
-    energy: number,
-    startAngle: number,
-    endAngle: number,
-  ): void => {
-    const scale = Math.min(1, energy);
-    if (scale <= 0.01) return;
-
-    if (typeof ctx.createRadialGradient === "function") {
-      const grad = ctx.createRadialGradient(
-        target.x,
-        target.y,
-        accretionR * 0.3,
-        target.x,
-        target.y,
-        accretionR * 1.15,
-      );
-      grad.addColorStop(0, `rgba(${rgb}, ${(0.24 * scale).toFixed(3)})`);
-      grad.addColorStop(0.65, `rgba(${rgb}, ${(0.14 * scale).toFixed(3)})`);
-      grad.addColorStop(1, `rgba(${rgb}, 0)`);
-      ctx.beginPath();
-      ctx.moveTo(target.x, target.y);
-      ctx.arc(target.x, target.y, accretionR * 1.15, startAngle, endAngle);
-      ctx.closePath();
-      ctx.fillStyle = grad;
-      ctx.fill();
-    }
-
-    ctx.beginPath();
-    ctx.arc(target.x, target.y, accretionR, startAngle, endAngle);
-    ctx.strokeStyle = `rgba(${rgb}, ${(0.72 * scale).toFixed(3)})`;
-    ctx.lineWidth = 2.6 * (0.65 + 0.35 * scale);
-    ctx.stroke();
-  };
-
-  drawHemisphere(BULL_CORE_RGB, bullEnergy, 0.55 * Math.PI, 1.45 * Math.PI);
-  drawHemisphere(BEAR_CORE_RGB, bearEnergy, -0.45 * Math.PI, 0.45 * Math.PI);
-}
-
-/** Stage A (source-over clearRect) + Stage B (destination-out 0.76 스크림) 외과적 가독성 마스크. */
-function applySurgicalReadabilityMasks(
-  ctx: CanvasRenderingContext2D,
-  geometry: GeometryCache,
-): void {
-  ctx.globalCompositeOperation = "source-over";
-
-  const tb = geometry.topBarRect;
-  if (tb && tb.width > 0 && tb.height > 0) {
-    ctx.clearRect(tb.left, tb.top, tb.width, tb.height);
-  }
-
-  if (!geometry.hasConvergenceCore && geometry.hubRect) {
-    const hub = geometry.hubRect;
-    ctx.clearRect(
-      hub.left + 1,
-      hub.top + 1,
-      Math.max(0, hub.width - 2),
-      Math.max(0, hub.height - 2),
-    );
-    return;
-  }
-
-  const inset = 2;
-  for (const r of geometry.shieldRects) {
-    const cw = Math.max(0, r.width - inset * 2);
-    const ch = Math.max(0, r.height - inset * 2);
-    if (cw > 0 && ch > 0) {
-      ctx.clearRect(r.left + inset, r.top + inset, cw, ch);
-    }
-  }
-
-  if (geometry.textMaskRects.length > 0 || geometry.orbReadoutRect) {
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.fillStyle = "rgba(0, 0, 0, 0.76)";
-
-    for (const r of geometry.textMaskRects) {
-      if (r.width > 0 && r.height > 0 && typeof ctx.fillRect === "function") {
-        ctx.fillRect(r.left, r.top, r.width, r.height);
-      }
-    }
-
-    const rr = geometry.orbReadoutRect;
-    if (rr && rr.width > 0 && rr.height > 0) {
-      const cx = rr.left + rr.width * 0.5;
-      const cy = rr.top + rr.height * 0.5;
-      const rad = Math.min(28, Math.min(rr.width, rr.height) * 0.42);
-      ctx.beginPath();
-      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.globalCompositeOperation = "source-over";
-  }
-}
-
-type OptionalTraceFlowTruthKeys = "collection_status" | "collectionStatus" | "verified";
-
-type TraceFlowWithTruth = Omit<
-  TraceResponse["flows"][number],
-  Extract<keyof TraceResponse["flows"][number], OptionalTraceFlowTruthKeys>
-> & {
-  collection_status?: CellCollectionStatus | string | null;
-  collectionStatus?: CellCollectionStatus | string | null;
-  verified?: boolean;
+const geometrySelectors = {
+  left: "[data-flow-gutter='left']",
+  right: "[data-flow-gutter='right']",
+  hub: ".center-hub",
+  crossbar: "[data-flow-crossbar]",
+  aperture: "[data-flow-aperture]",
+  orb: "[data-testid='convergence-orb']",
+  readout: "[data-testid='convergence-orb-readout']",
 };
+const watchedSelector = [protectedSelector, ...Object.values(geometrySelectors)].join(", ");
+const motionQuery = "(prefers-reduced-motion: reduce)";
+const mineCells = new Set<string>(MINE_CELLS);
 
-function normalizeFlowStatus(
-  status?: string | null,
-): CellCollectionStatus | undefined {
-  if (status == null || status === "") return undefined;
-  if (status === "VERIFIED_LIVE" || status === "VERIFIED") return status;
-  return "ERROR";
+function middleX(box: Box): number { return (box.left + box.right) / 2; }
+function middleY(box: Box): number { return (box.top + box.bottom) / 2; }
+function distance(a: Point, b: Point): number { return Math.hypot(b.x - a.x, b.y - a.y); }
+function interpolate(a: Point, b: Point, t: number): Point {
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+}
+function hasArea(box: Box): boolean { return box.right > box.left && box.bottom > box.top; }
+function contains(box: Box, x: number, y: number, margin = 0): boolean {
+  return x >= box.left + margin && x <= box.right - margin && y >= box.top + margin && y <= box.bottom - margin;
 }
 
-export function FlowCanvas({ arcs, signalFlows, trace, paused = false }: FlowCanvasProps): JSX.Element {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const drawStaticRef = useRef<(() => void) | null>(null);
-  const geometryDirtyRef = useRef<(() => void) | null>(null);
+/** Keep the corner radius inside the adjacent straight sections, even for very short taps. */
+function roundedPath(points: readonly Point[]): Segment[] {
+  const unique = points.filter((point, index) => index === 0 || distance(point, points[index - 1]) > 0);
+  const segments: Segment[] = [];
+  let start = unique[0];
+  for (let index = 1; index < unique.length; index++) {
+    const corner = unique[index];
+    const next = unique[index + 1];
+    if (!next) {
+      if (distance(start, corner) > 0) segments.push({ start, end: corner });
+      break;
+    }
+    const incoming = distance(start, corner);
+    const outgoing = distance(corner, next);
+    const radius = Math.min(4, incoming / 2, outgoing / 2);
+    const entry = interpolate(corner, start, radius / incoming);
+    const exit = interpolate(corner, next, radius / outgoing);
+    segments.push({ start, end: entry }, { start: entry, control: corner, end: exit });
+    start = exit;
+  }
+  return segments;
+}
 
-  const flows = useMemo(() => {
-    const baseArcs = signalFlows ?? arcs ?? [];
-    if (!trace) return baseArcs;
-    const inheritedLookup = new Map<
-      string,
-      Pick<FlowArc, "burst" | "burstAtMs" | "collectionStatus" | "verified">
-    >();
-    for (const arc of baseArcs) {
-      inheritedLookup.set(arc.fromCellId, {
-        burst: arc.burst,
-        burstAtMs: arc.burstAtMs,
-        collectionStatus: arc.collectionStatus,
-        verified: arc.verified,
+function buildTravel(path: Segment[]): TravelLeg[] {
+  const legs: TravelLeg[] = [];
+  let through = 0;
+  for (const segment of path) {
+    let start = segment.start;
+    const steps = "control" in segment ? 8 : 1;
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps;
+      const end = "control" in segment
+        ? interpolate(interpolate(segment.start, segment.control, t), interpolate(segment.control, segment.end, t), t)
+        : segment.end;
+      through += distance(start, end);
+      legs.push({ start, end, through });
+      start = end;
+    }
+  }
+  return legs;
+}
+
+export function pointAtDistance(tap: Tap, distanceFromStart: number): Point {
+  const offset = tap.traced ? tap.length - distanceFromStart : distanceFromStart;
+  const index = tap.travel.findIndex(({ through }) => through >= offset);
+  const leg = index < 0 ? tap.travel[tap.travel.length - 1] : tap.travel[index];
+  const before = index > 0 ? tap.travel[index - 1].through : 0;
+  return interpolate(leg.start, leg.end, Math.min(1, Math.max(0, (offset - before) / (leg.through - before))));
+}
+
+export function buildConduits(geometry: Geometry, arcs: readonly FlowArc[], traceArcs: ReadonlyMap<string, FlowArc>) {
+  const { gutters, crossbar, aperture, orb, readout, frames } = geometry;
+  const crossY = middleY(crossbar);
+  const cross = { ...crossbar, left: middleX(gutters[0]), right: middleX(gutters[1]) };
+  const opening = { ...aperture, top: cross.bottom };
+  const allowedCorridors = [...gutters, cross, opening];
+  const input = [...arcs.map((arc) => traceArcs.get(arc.fromCellId) ?? arc)].sort((a, b) =>
+    Number(traceArcs.has(b.fromCellId)) - Number(traceArcs.has(a.fromCellId)) ||
+    Number(b.burst) - Number(a.burst) || b.attention - a.attention ||
+    b.weight - a.weight || a.fromCellId.localeCompare(b.fromCellId));
+  const conduits: Conduit[] = [];
+
+  for (const [index, gutter] of gutters.entries()) {
+    const left = index === 0;
+    const x = middleX(gutter);
+    const portX = left ? readout.left - 6 : readout.right + 6;
+    const portY = middleY(orb) - (readout.bottom - readout.top) * 0.16;
+    const towardOrb = left ? 1 : -1;
+    if (!contains(gutter, x, crossY, 4) || cross.bottom - cross.top < 8 ||
+        towardOrb * (portX - x) < 8 || portY - crossY < 8 ||
+        !contains(opening, portX, portY, 2) ||
+        portX < aperture.left + 4 || portX > aperture.right - 4 ||
+        Math.hypot(portX - middleX(orb), portY - middleY(orb)) + 2 > (orb.right - orb.left) / 2) continue;
+
+    const crossStart = { x, y: crossY };
+    const toOrb = roundedPath([crossStart, { x: portX, y: crossY }, { x: portX, y: portY }]);
+    const taps: Tap[] = [];
+    const usedFrames = new Set<string>();
+    for (const arc of input) {
+      const windowId = arc.fromCellId.split("-")[0];
+      if (usedFrames.has(windowId)) continue;
+      const frame = frames.find((entry) => entry.id === windowId);
+      if (!frame || (left ? frame.right > gutter.right : frame.left < gutter.left)) continue;
+      const y = middleY(frame);
+      const tapX = left ? frame.right + 5 : frame.left - 5;
+      if (!contains(gutter, tapX, y, 2) || towardOrb * (x - tapX) < 2) continue;
+      const tapStart = { x: tapX, y };
+      const tapBend = { x, y };
+      const tapPath = roundedPath([tapStart, tapBend, crossStart]);
+      const travel = buildTravel([...tapPath, ...toOrb]);
+      const length = travel[travel.length - 1].through;
+      const lastTapCurve = tapPath.findIndex((segment) => "control" in segment);
+      const wire = lastTapCurve < 0 ? tapPath : tapPath.slice(0, lastTapCurve + 1);
+      const wireTravel = buildTravel(wire);
+      taps.push({
+        arc, wire, travel, length, sharedAfter: wireTravel[wireTravel.length - 1].through,
+        traced: traceArcs.has(arc.fromCellId),
       });
+      usedFrames.add(windowId);
     }
-    return trace.flows.map((flow): FlowArc => {
-      const rawFlow = flow as TraceFlowWithTruth;
-      const inherited = inheritedLookup.get(flow.from_cell);
-      const rawStatus = rawFlow.collectionStatus ?? rawFlow.collection_status;
-      return {
-        fromCellId: flow.from_cell,
-        weight: flow.weight,
-        speedMs: flow.speed_ms,
-        polarity: flow.polarity,
-        trace: true,
-        burst: inherited?.burst,
-        burstAtMs: inherited?.burstAtMs,
-        collectionStatus: normalizeFlowStatus(rawStatus) ?? inherited?.collectionStatus,
-        verified: rawFlow.verified ?? inherited?.verified,
-      };
+    if (!taps.length) continue;
+    const ys = [crossY, ...taps.map(({ wire }) => wire[wire.length - 1].end.y)];
+    const top = Math.min(...ys);
+    const bottom = Math.max(...ys);
+    conduits.push({
+      trunk: [{ start: { x, y: top }, end: { x, y: bottom } }, ...toOrb],
+      taps, traced: taps.some((tap) => tap.traced),
     });
-  }, [trace, arcs, signalFlows]);
+  }
+  return { allowedCorridors, conduits };
+}
 
-  const arcsRef = useRef(flows);
-  arcsRef.current = flows;
+function readGeometry(root: Element, origin: DOMRect): Geometry | null {
+  const relative = (rect: DOMRect): Box => ({
+    left: rect.left - origin.left, top: rect.top - origin.top,
+    right: rect.right - origin.left, bottom: rect.bottom - origin.top,
+  });
+  const [left, right, hub, crossbar, aperture, orb, readout] = Object.values(geometrySelectors).map((selector) => {
+    const element = root.querySelector(selector);
+    if (!element?.isConnected) return null;
+    const box = relative(element.getBoundingClientRect());
+    return hasArea(box) ? box : null;
+  });
+  if (!left || !right || !hub || !crossbar || !aperture || !orb || !readout) return null;
+  if (!(left.right <= hub.left && hub.right <= right.left && left.right < right.left) ||
+      !contains(hub, middleX(crossbar), middleY(crossbar)) ||
+      Math.abs(aperture.top - crossbar.bottom) > 1 ||
+      !contains(aperture, middleX(orb), middleY(orb)) ||
+      !contains(orb, readout.left, readout.top) || !contains(orb, readout.right, readout.bottom)) return null;
+  const frames = [...root.querySelectorAll<HTMLElement>("[data-window-id]")].map((element) => ({
+    ...relative(element.getBoundingClientRect()), id: element.dataset.windowId ?? "",
+  }));
+  if (frames.length !== 10 || new Set(frames.map(({ id }) => id)).size !== 10 ||
+      !frames.every((frame) => /^C(?:0[1-9]|10)$/.test(frame.id) && hasArea(frame))) return null;
+  return { gutters: [left, right], crossbar, aperture, orb, readout, frames };
+}
 
-  useEffect(() => {
-    geometryDirtyRef.current?.();
-    if (!paused) {
-      drawStaticRef.current?.();
+function stroke(ctx: CanvasRenderingContext2D, path: Segment[], color: string, width: number, alpha: number): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  let previous: Point | undefined;
+  for (const { start, end, ...corner } of path) {
+    if (!previous || distance(previous, start) > 0) ctx.moveTo(start.x, start.y);
+    if ("control" in corner) ctx.quadraticCurveTo(corner.control.x, corner.control.y, end.x, end.y);
+    else ctx.lineTo(end.x, end.y);
+    previous = end;
+  }
+  ctx.stroke();
+}
+
+function tapColor(tap: Tap): string {
+  if (mineCells.has(tap.arc.fromCellId) || tap.arc.polarity <= -0.25) return "#FF1744";
+  if (tap.traced) return "#76ABFF";
+  return tap.arc.polarity >= 0.25 ? "#00E676" : "#B7C8DD";
+}
+
+function drawConduits(ctx: CanvasRenderingContext2D, conduits: Conduit[], time: number, staticOnly: boolean): void {
+  for (const { trunk, taps, traced } of conduits) {
+    stroke(ctx, trunk, traced ? "#76ABFF" : "#47586D", traced ? 1.5 : 1, 0.82);
+    let sharedPulses = 0;
+    for (const [index, tap] of taps.entries()) {
+      const color = tapColor(tap);
+      stroke(ctx, tap.wire, color, 1.25, 1);
+      const port = tap.wire[0].start;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(port.x, port.y, 1.6, 0, 2 * Math.PI);
+      ctx.fill();
+      if (staticOnly) continue;
+      const offset = (time * tap.arc.speed / 1000 + index * 43) % tap.length;
+      const onShared = (tap.traced ? tap.length - offset : offset) >= tap.sharedAfter;
+      if (onShared && sharedPulses >= 2) continue;
+      if (onShared) sharedPulses++;
+      const point = pointAtDistance(tap, offset);
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, tap.traced ? 2 : 1.6, 0, 2 * Math.PI);
+      ctx.fill();
     }
-  }, [flows, paused]);
+  }
+}
 
-  useEffect(() => {
+export function FlowCanvas({ arcs, eligibleCellIds, trace, paused = false }: FlowCanvasProps): JSX.Element {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const traceArcs = useMemo(() => {
+    const traced = new Map<string, FlowArc>();
+    const byId = new Map(arcs.map((arc) => [arc.fromCellId, arc]));
+    for (const flow of trace?.flows ?? []) {
+      const arc = byId.get(flow.from_cell);
+      const status = flow.collectionStatus ?? flow.collection_status;
+      if (!arc || !eligibleCellIds.has(flow.from_cell) || flow.verified === false ||
+          (status != null && status !== "VERIFIED" && status !== "VERIFIED_LIVE")) continue;
+      traced.set(flow.from_cell, { ...arc, polarity: Number.isFinite(flow.polarity) ? flow.polarity : arc.polarity });
+    }
+    return traced;
+  }, [arcs, eligibleCellIds, trace]);
+
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas?.parentElement) return;
+    const root = canvas.parentElement;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+    const motion = window.matchMedia?.(motionQuery);
+    let frame = 0;
+    let geometryKey = "";
+    let layout: ReturnType<typeof buildConduits> | undefined;
+    let clip: Path2D | undefined;
 
-    let raf = 0;
-    let disposed = false;
-    let lastFrameMs: number | null = null;
-    const phaseByCell = new Map<string, number>();
-    const burstByCell = new Map<string, BurstState>();
-    const prevReportedBurstByCell = new Map<string, number>();
-    const lastRippleAtByPolarity = { bull: -Infinity, bear: -Infinity };
-    const shockwaves: ShockwaveRing[] = [];
-
-    const geometry: GeometryCache = {
-      dirty: true,
-      lastMeasureMs: -Infinity,
-      hubEl: null,
-      hubRect: null,
-      coreEl: null,
-      coreRect: null,
-      orbEl: null,
-      orbReadoutEl: null,
-      orbReadoutRect: null,
-      target: null,
-      hasConvergenceCore: false,
-      topBarEl: null,
-      topBarRect: null,
-      shieldEls: [],
-      shieldRects: [],
-      textMaskEls: [],
-      textMaskRects: [],
-      cellEls: new Map(),
-      cellRects: new Map(),
-      cellErrorFlags: new Map(),
-    };
-
-    const pushShockwave = (ring: ShockwaveRing): void => {
-      if (shockwaves.length >= MAX_SHOCKWAVES) {
-        shockwaves.shift();
-      }
-      shockwaves.push(ring);
-    };
-
-    geometryDirtyRef.current = () => {
-      geometry.dirty = true;
-    };
-
-    const renderFrame = (t: number, staticSnapshot: boolean): void => {
-      if (disposed) return;
-      const dt = staticSnapshot
-        ? 0
-        : lastFrameMs === null
-          ? 0
-          : Math.min(64, Math.max(0, t - lastFrameMs));
-      lastFrameMs = t;
-
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      ctx.clearRect(0, 0, w, h);
-
-      const currentArcs = arcsRef.current;
-      if (!syncGeometryCache(geometry, currentArcs, t) || !geometry.hubRect || !geometry.target) {
-        if (!staticSnapshot && !reducedMotion) {
-          raf = requestAnimationFrame(drawLoop);
-        }
-        return;
-      }
-
-      const hubRect = geometry.hubRect;
-      const target = geometry.target;
-      const isLocked = currentArcs.some(
-        (arc) =>
-          arc.trace === true &&
-          (arc.collectionStatus === undefined || isVerifiedStatus(arc.collectionStatus)) &&
-          arc.verified !== false &&
-          geometry.cellErrorFlags.get(arc.fromCellId) !== true,
-      );
-
-      drawHubTargetingFrame(ctx, hubRect, isLocked, t);
-
-      let bullEnergy = 0;
-      let bearEnergy = 0;
-
+    function paint(time: number): void {
+      if (!canvas || !root || !ctx) return;
+      const bounds = canvas.getBoundingClientRect();
+      const geometry = bounds.width > 0 && bounds.height > 0 ? readGeometry(root, bounds) : null;
+      const protectedRects = [...document.querySelectorAll(protectedSelector)]
+        .map((element) => element.getBoundingClientRect()).filter(hasArea);
+      const modalOpen = document.querySelector(".toss-connect-modal[open], dialog[open], [aria-modal='true']:not(dialog)") !== null;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.round(bounds.width * dpr));
+      const height = Math.max(1, Math.round(bounds.height * dpr));
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      const sx = bounds.width > 0 ? width / bounds.width : 1;
+      const sy = bounds.height > 0 ? height / bounds.height : 1;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, width, height);
       ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      ctx.lineCap = "round";
-
-      for (const arc of currentArcs) {
-        // Dual-Layer ERROR Suppression Gate
-        if (
-          (arc.collectionStatus !== undefined && !isVerifiedStatus(arc.collectionStatus)) ||
-          arc.verified === false ||
-          geometry.cellErrorFlags.get(arc.fromCellId) === true
-        ) {
-          continue;
-        }
-
-        const cellRect = geometry.cellRects.get(arc.fromCellId);
-        if (!cellRect) continue;
-
-        const style = classifyArcPolarity(arc);
-        const burst = resolveArcBurst(arc, t, dt, burstByCell);
-        const baseSpeed = Math.max(
-          style.isSubtleMacro ? 380 : 260,
-          (arc.speedMs || (style.isSubtleMacro ? 950 : 820)) /
-            (style.isSubtleMacro ? 1.0 : 1.35 + burst * 0.75),
-        );
-        const prevPhase = phaseByCell.get(arc.fromCellId) ?? fnvSeed(arc.fromCellId);
-        const nextPhase = staticSnapshot ? 0.5 : (prevPhase + dt / baseSpeed) % 1;
-        if (!staticSnapshot) {
-          phaseByCell.set(arc.fromCellId, nextPhase);
-        }
-
-        if (!style.isSubtleMacro && (style.kind === "bull" || style.kind === "bear")) {
-          const prevReported = prevReportedBurstByCell.get(arc.fromCellId) ?? 0;
-          if (!staticSnapshot && burst > prevReported + 0.15) {
-            pushShockwave({
-              bornMs: t,
-              durationMs: 960,
-              polarity: style.kind,
-              strength: Math.max(0.65, burst),
-              maxRadius: target.radius * 1.95,
-            });
-            pushShockwave({
-              bornMs: t + 135,
-              durationMs: 960,
-              polarity: style.kind,
-              strength: Math.max(0.5, burst * 0.85),
-              maxRadius: target.radius * 1.55,
-            });
-          }
-          prevReportedBurstByCell.set(arc.fromCellId, burst);
-
-          if (!staticSnapshot && dt > 0 && nextPhase < prevPhase) {
-            if (t - lastRippleAtByPolarity[style.kind] >= 180) {
-              lastRippleAtByPolarity[style.kind] = t;
-              pushShockwave({
-                bornMs: t,
-                durationMs: 720,
-                polarity: style.kind,
-                strength: 0.52,
-                maxRadius: target.radius * 1.38,
-              });
-            }
+      if (geometry && !modalOpen) {
+        const key = JSON.stringify(geometry);
+        if (key !== geometryKey) {
+          geometryKey = key;
+          const visibleCells = new Set([...root.querySelectorAll<HTMLElement>(
+            '[data-cell-id][data-cell-state="live-active"]',
+          )].map(({ dataset }) => dataset.cellId));
+          const visibleArcs = arcs.filter(({ fromCellId }) => eligibleCellIds.has(fromCellId) && visibleCells.has(fromCellId));
+          layout = buildConduits(geometry, visibleArcs, traceArcs);
+          clip = new Path2D();
+          for (const box of layout.allowedCorridors) {
+            clip.rect(box.left, box.top, box.right - box.left, box.bottom - box.top);
           }
         }
-
-        if (style.kind === "bull") {
-          bullEnergy += (0.28 + burst * 0.45) * style.energyScale;
-        } else if (style.kind === "bear") {
-          bearEnergy += (0.28 + burst * 0.45) * style.energyScale;
+        if (layout && clip && layout.conduits.length) {
+          ctx.setTransform(sx, 0, 0, sy, 0, 0);
+          ctx.clip(clip, "nonzero");
+          ctx.globalCompositeOperation = "source-over";
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.shadowBlur = 0;
+          drawConduits(ctx, layout.conduits, time, paused || motion?.matches === true);
         }
-
-        drawSkywayFlowArc(ctx, arc, cellRect, hubRect, target, nextPhase, burst, style);
       }
-
-      drawOrbShockwavesAndAccretion(ctx, target, shockwaves, bullEnergy, bearEnergy, t);
       ctx.restore();
 
-      applySurgicalReadabilityMasks(ctx, geometry);
-
-      if (!staticSnapshot && !reducedMotion) {
-        raf = requestAnimationFrame(drawLoop);
+      // Integer backing-store rectangles erase every protected pixel, including antialiased edges.
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#000";
+      ctx.shadowBlur = 0;
+      ctx.filter = "none";
+      for (const rect of protectedRects) {
+        const left = Math.max(0, Math.floor((rect.left - bounds.left - 2) * sx) - 1);
+        const top = Math.max(0, Math.floor((rect.top - bounds.top - 2) * sy) - 1);
+        const right = Math.min(width, Math.ceil((rect.right - bounds.left + 2) * sx) + 1);
+        const bottom = Math.min(height, Math.ceil((rect.bottom - bounds.top + 2) * sy) + 1);
+        if (right > left && bottom > top) ctx.fillRect(left, top, right - left, bottom - top);
       }
-    };
-
-    const drawLoop = (t: number): void => {
-      renderFrame(t, false);
-    };
-
-    drawStaticRef.current = () => {
-      if (reducedMotion && !paused) {
-        renderFrame(performance.now(), true);
-      }
-    };
-
-    const applyCanvasSize = (redrawStatic: boolean): void => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      geometry.dirty = true;
-      if (redrawStatic && reducedMotion && !paused) {
-        renderFrame(performance.now(), true);
-      }
-    };
-    const handleWindowResize = (): void => applyCanvasSize(true);
-    applyCanvasSize(false);
-    window.addEventListener("resize", handleWindowResize);
-
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(() => {
-        geometry.dirty = true;
-        if (reducedMotion && !paused) {
-          renderFrame(performance.now(), true);
-        }
-      });
-      observer.observe(document.body);
+      ctx.restore();
     }
 
-    if (!paused) {
-      if (reducedMotion) {
-        renderFrame(performance.now(), true);
-      } else {
-        raf = requestAnimationFrame(drawLoop);
-      }
+    function animate(time: number): void {
+      paint(time);
+      frame = requestAnimationFrame(animate);
+    }
+    function refresh(): void {
+      geometryKey = "";
+      cancelAnimationFrame(frame);
+      paint(performance.now());
+      if (!paused && !motion?.matches && arcs.length) frame = requestAnimationFrame(animate);
     }
 
+    const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(refresh);
+    const observed = new Set<Element>();
+    function watchSurfaces(): void {
+      const surfaces = new Set([root, ...document.querySelectorAll(watchedSelector)]);
+      for (const old of observed) if (!surfaces.has(old)) { resize?.unobserve(old); observed.delete(old); }
+      for (const el of surfaces) if (!observed.has(el)) { resize?.observe(el); observed.add(el); }
+      refresh();
+    }
+    const mutations = new MutationObserver((records) => {
+      if (records.some((record) => record.type === "attributes" ||
+        [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element &&
+          (node.matches(watchedSelector) || !!node.querySelector(watchedSelector))))) watchSurfaces();
+    });
+    mutations.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+    let resolution: MediaQueryList | undefined;
+    function trackResolution(): void {
+      resolution?.removeEventListener("change", trackResolution);
+      resolution = window.matchMedia?.(`(resolution: ${window.devicePixelRatio}dppx)`);
+      resolution?.addEventListener("change", trackResolution);
+      refresh();
+    }
+    window.addEventListener("resize", refresh);
+    document.fonts?.addEventListener("loadingdone", refresh);
+    motion?.addEventListener("change", refresh);
+    watchSurfaces();
+    trackResolution();
     return () => {
-      disposed = true;
-      drawStaticRef.current = null;
-      geometryDirtyRef.current = null;
-      cancelAnimationFrame(raf);
-      observer?.disconnect();
-      window.removeEventListener("resize", handleWindowResize);
+      cancelAnimationFrame(frame);
+      resize?.disconnect();
+      mutations.disconnect();
+      window.removeEventListener("resize", refresh);
+      document.fonts?.removeEventListener("loadingdone", refresh);
+      motion?.removeEventListener("change", refresh);
+      resolution?.removeEventListener("change", trackResolution);
     };
-  }, [paused]);
+  }, [arcs, eligibleCellIds, paused, traceArcs]);
 
-  return <canvas ref={canvasRef} className="flow-canvas" data-testid="flow-canvas" />;
+  return <canvas ref={canvasRef} className="flow-canvas" aria-hidden="true" data-testid="flow-canvas" />;
 }

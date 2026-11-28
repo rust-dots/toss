@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { BreakingFlashVerdict, CellView, FlashStockSelection } from "../api/types";
+import type { BreakingFlashVerdict, CellCounts, CellPresentation, CellView, FlashStockSelection } from "../api/types";
 import { CELL_BY_ID } from "../data/cells";
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -30,9 +30,10 @@ interface IntakeEntry {
 
 export interface SignalConvergenceCoreProps {
   cells: ReadonlyMap<string, CellView>;
+  cellPresentation: ReadonlyMap<string, CellPresentation>;
   breakingFlashes?: readonly BreakingFlashVerdict[];
   verifiedConnectorsCount: number;
-  errorCellCount: number;
+  cellCounts: CellCounts;
   activeTraceTicker?: string | null;
   onSelectCell: (cellId: string) => void;
   onTraceTicker: (ticker: string) => void;
@@ -98,21 +99,21 @@ function subscribeWide(callback: () => void): () => void {
 }
 
 export function SignalConvergenceCore({
-  cells, breakingFlashes = [], verifiedConnectorsCount, errorCellCount, activeTraceTicker,
+  cells, cellPresentation, breakingFlashes = [], verifiedConnectorsCount, cellCounts, activeTraceTicker,
   onSelectCell, onTraceTicker, onTraceFlash,
 }: SignalConvergenceCoreProps): JSX.Element {
   const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia?.(WIDE_QUERY).matches ?? false);
-  const entries = intakeEntries(cells, breakingFlashes);
+  const activeCells = new Map([...cells].filter(([id]) => cellPresentation.get(id)?.kind === "live-active"));
+  const entries = intakeEntries(activeCells, breakingFlashes);
   const bullish = entries.filter((item) => item.side === "bull");
   const bearish = entries.filter((item) => item.side === "bear");
-  const verifiedCount = [...cells.values()].filter(isVerifiedSignal).length;
   const bullShare = entries.length ? bullish.length / entries.length : 0;
   const bearShare = entries.length ? bearish.length / entries.length : 0;
   const leading = entries[0];
 
   function renderIntake(side: "bull" | "bear", items: IntakeEntry[]): JSX.Element {
     const label = side === "bull" ? "호재" : "악재";
-    return <div className={`scc-col scc-col-${side}`} data-testid={`scc-${side}-intake`}>
+    return <div className={`scc-col scc-col-${side}`} data-testid={`scc-${side}-intake`} data-flow-mask="text">
       <div className="scc-col-head" data-flow-mask="text">
         <span className={`scc-dot ${side}`} aria-hidden="true" />
         <strong>{label}</strong><span className="scc-col-count">{items.length}</span>
@@ -120,11 +121,14 @@ export function SignalConvergenceCore({
       <ul className="scc-list" data-testid={side === "bull" ? "signal-bullish" : "signal-bearish"}>
         {items.slice(0, wide ? 3 : 2).map((item) => {
           const { stock, flash } = item;
-          return <li key={item.id} className={`scc-item scc-item-${side}`} data-flow-mask="text" data-evidence-cell-id={item.cellId}>
+          return <li key={item.id} className={`scc-item scc-item-${side}`} data-flow-mask="text"
+            data-testid={`scc-card-${item.id}`} data-evidence-cell-id={item.cellId}>
             <button type="button" className="scc-item-main" onClick={() => onSelectCell(item.cellId)}
               title={`${item.source} · ${item.cellId} · ${item.headline}`}>
-              <span className="scc-source-tag">{item.source}</span>
-              <span className="scc-cell-id">{item.cellId}</span>
+              <span className="scc-item-meta">
+                <span className="scc-source-tag">{item.source}</span>
+                <span className="scc-cell-id">{item.cellId}</span>
+              </span>
               <span className="scc-headline">{item.headline}</span>
             </button>
             {stock && <button type="button" className={`scc-trace-btn${activeTraceTicker === stock.ticker ? " on" : ""}`}
@@ -138,12 +142,14 @@ export function SignalConvergenceCore({
   }
 
   return <section className="signal-convergence-core" data-testid="signal-convergence-core" aria-label="검증 신호 수렴">
-    <div data-signal-rail="left" aria-hidden="true" />
-    <header className="scc-header" data-flow-mask="text">
+    <header className="scc-header" data-flow-mask="text" data-error-count={cellCounts.error}>
       <strong>검증 신호 수렴</strong>
-      <span>검증 커넥터 {verifiedConnectorsCount}개 · <span className="signal-risk">수집 오류 {errorCellCount}칸</span></span>
+      <span>검증 커넥터 {verifiedConnectorsCount}개{cellCounts.error > 0 &&
+        <> · <span className="signal-risk">수집 오류 {cellCounts.error}칸</span></>}</span>
     </header>
+    <div data-flow-crossbar aria-hidden="true" />
     <div className="scc-grid">
+      <div data-flow-aperture aria-hidden="true" />
       {renderIntake("bull", bullish)}
       <div className="scc-orb-shell" data-testid="convergence-orb">
         <svg className="scc-orb-svg" viewBox="0 0 120 120" aria-hidden="true">
@@ -154,7 +160,7 @@ export function SignalConvergenceCore({
             strokeDasharray={`${100 * bearShare} 100`} strokeDashoffset={-100 * bullShare} />}
         </svg>
         <div className="scc-orb-readout" data-testid="convergence-orb-readout" data-flow-mask="text">
-          <span className="scc-orb-kicker">검증 {verifiedCount}/100</span>
+          <span className="scc-orb-kicker">정상 {cellCounts.normal}/100</span>
           <strong className="scc-orb-momentum" data-testid="scc-net-momentum">
             <span className="signal-good">호재 {bullish.length}</span>{" : "}<span className="signal-risk">악재 {bearish.length}</span>
           </strong>
@@ -166,6 +172,5 @@ export function SignalConvergenceCore({
       </div>
       {renderIntake("bear", bearish)}
     </div>
-    <div data-signal-rail="right" aria-hidden="true" />
   </section>;
 }

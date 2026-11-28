@@ -4,7 +4,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { demoConnectorsFallback, demoHourlySituation, demoScorecardFallback } from "../api/demo";
 import type { BreakingFlashVerdict } from "../api/types";
-import { BreakingTab, HealthTab, ScorecardTab, SituationTab } from "../components/HubTabs";
+import { BreakingTab, ScorecardTab, SituationTab } from "../components/HubTabs";
+import { HealthTab } from "../components/HealthTab";
 
 function nextPage(label: string): void {
   fireEvent.click(within(screen.getByRole("navigation", { name: label })).getByRole("button", { name: "▶" }));
@@ -17,6 +18,7 @@ describe("고정 높이 탭", () => {
     expect(css).toMatch(/\.fixed-overlay\s*\{[^}]*position:\s*fixed/);
     expect(css).toMatch(/\.decision-desk\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
     expect(css).toMatch(/\.center-hub\s*\{[^}]*grid-template-rows:\s*var\(--overview-h\) var\(--convergence-h\) minmax\(0, 1fr\)/);
+    expect(css).toMatch(/\.manual-desk \.order-validation \{[^}]*white-space: normal;[^}]*overflow: visible;/);
   });
 
   it("속보는 2×2 페이지로 제한되고 필터 변경 시 첫 페이지로 돌아간다", () => {
@@ -58,7 +60,7 @@ describe("고정 높이 탭", () => {
     const health = demoConnectorsFallback();
     render(<HealthTab health={{
       ...health, connectors: Array.from({ length: 8 }, (_, i) => ({ ...health.connectors[0], site_id: `connector-${i}` })),
-    }} />);
+    }} counts={{ normal: 100, error: 0, unavailable: 0 }} presentations={new Map()} onOpenEvidence={vi.fn()} />);
     expect(screen.getAllByRole("row")).toHaveLength(7);
     expect(screen.getByTestId("tab-health").querySelector(".viz-conn-ribbon")).toBeInTheDocument();
     nextPage("커넥터 페이지");
