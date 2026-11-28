@@ -43,6 +43,9 @@ import type { ShadowScenario } from "./data/cells";
 
 const client = new ApiClient();
 
+/** 평시(!traceMode) 대기 흐름선 최대 표시 수 — 중앙 픽 텍스트 가독성 보호. */
+const MAX_IDLE_ARCS = 8;
+
 export default function App(): JSX.Element {
   // ── 데이터 상태 ──
   const [cells, setCells] = useState<Map<string, CellView>>(new Map());
@@ -287,6 +290,22 @@ export default function App(): JSX.Element {
         polarity: c.polarity,
         trace: traceMode && traceLitCells.has(c.cell_id),
       });
+    }
+    if (!traceMode && out.length > MAX_IDLE_ARCS) {
+      // 평시 대기 모드: 과도한 점선이 중앙 픽 텍스트를 덮지 않게 상위 N개만 표시
+      // (attention_score 내림차순, 동점 시 u 내림차순, 다음 cell_id 오름차순)
+      out.sort((a, b) => {
+        const ca = cells.get(a.fromCellId);
+        const cb = cells.get(b.fromCellId);
+        const sa = ca?.attention_score ?? 0;
+        const sb = cb?.attention_score ?? 0;
+        if (sa !== sb) return sb - sa;
+        const ua = ca?.u ?? 0;
+        const ub = cb?.u ?? 0;
+        if (ua !== ub) return ub - ua;
+        return a.fromCellId < b.fromCellId ? -1 : a.fromCellId > b.fromCellId ? 1 : 0;
+      });
+      out.length = MAX_IDLE_ARCS;
     }
     // TRACE 모드 아크가 역방향으로 명확히 보이도록 앞에 배치
     return out.sort((a, b) => Number(b.trace ?? false) - Number(a.trace ?? false));
