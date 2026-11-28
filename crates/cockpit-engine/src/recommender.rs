@@ -483,16 +483,19 @@ pub fn generate_recommended_picks_v2(
     let status = PickStatus::initial_for_phase(phase);
 
     let mut picks = Vec::new();
-    for (idx, c) in candidates.iter().enumerate().take(MAX_RECOMMENDATIONS) {
-        let rank_no = (idx + 1) as u8;
+    for c in &candidates {
+        if picks.len() >= MAX_RECOMMENDATIONS {
+            break;
+        }
+        let meta = match pricing.get(&c.entry.ticker) {
+            Some(m) if m.last_price.is_finite() && m.last_price > 0.0 => m,
+            _ => continue, // no price ⇒ no price guide ⇒ skip before consuming pick slots
+        };
+        let rank_no = (picks.len() + 1) as u8;
         let confidence = c.briefing_confidence.unwrap_or_else(|| {
             // Heat-only confidence: scale score (≤ 0.45 domain) to [0,1].
             (c.score / 0.45).clamp(0.0, 1.0)
         });
-        let meta = match pricing.get(&c.entry.ticker) {
-            Some(m) if m.last_price.is_finite() && m.last_price > 0.0 => m,
-            _ => continue, // no price ⇒ no price guide ⇒ skip
-        };
         let atr_pct = if meta.atr_pct.is_finite() && meta.atr_pct > 0.0 {
             meta.atr_pct
         } else {
@@ -1251,5 +1254,35 @@ mod tests {
         // 042700: entry=100,000 -> TP +3.75% = 103,750 -> round_price(500) = 104,000; SL -2.5% = 97,500.
         assert!((picks[1].take_profit_guide - 104_000.0).abs() < 1e-9);
         assert!((picks[1].stop_loss_guide - 97_500.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn skips_unpriced_candidates_before_enforcing_two_pick_cap() {
+        let mut heatmap = hm();
+        upd(&mut heatmap, "C03-02", 4, 2, 2, 0.7);
+        let tickers = vec![
+            entry("000990", "DB하이텍", &["C03-02"], &[]),
+            entry("009150", "삼성전기", &["C03-02"], &[]),
+            entry("005930", "삼성전자", &["C03-02"], &[]),
+            entry("000660", "SK하이닉스", &["C03-02"], &[]),
+        ];
+        // Only 005930 and 000660 have valid prices; unpriced earlier-sorted tickers
+        // must be skipped rather than consuming the MAX_RECOMMENDATIONS slots.
+        let px = prices(&["005930", "000660"]);
+        let picks = generate_recommended_picks(
+            &heatmap,
+            &tickers,
+            &px,
+            None,
+            &dart_ok(),
+            KstMarketPhase::Active,
+            GateMode::Shadow,
+            "20261128",
+        );
+        assert_eq!(picks.len(), 2);
+        assert_eq!(picks[0].rank_no, 1);
+        assert_eq!(picks[0].ticker, "000660");
+        assert_eq!(picks[1].rank_no, 2);
+        assert_eq!(picks[1].ticker, "005930");
     }
 }

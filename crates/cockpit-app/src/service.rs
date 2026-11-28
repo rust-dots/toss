@@ -345,9 +345,26 @@ impl CockpitService {
         }
 
         let today_compact = kst_date_compact_at(now);
-        let existing_today_picks = db
+        let raw_today_picks = db
             .list_rich_picks_for_date(&today_compact)
             .unwrap_or_default();
+        let eligible_tickers: Vec<String> = raw_today_picks
+            .iter()
+            .filter(|p| recommendation_eligible(&p.ticker, &p.company_name))
+            .map(|p| p.ticker.clone())
+            .collect();
+        let had_ineligible_picks = raw_today_picks
+            .iter()
+            .any(|p| !recommendation_eligible(&p.ticker, &p.company_name));
+        if had_ineligible_picks {
+            let _ = db.delete_stale_picks_for_date(&today_compact, &eligible_tickers);
+        }
+        let existing_today_picks = if had_ineligible_picks {
+            db.list_rich_picks_for_date(&today_compact)
+                .unwrap_or_default()
+        } else {
+            raw_today_picks
+        };
         let has_existing_picks = !existing_today_picks.is_empty();
         let restored_eod_date = if existing_today_picks.iter().any(|p| p.status == "SCORED") {
             Some(today_compact)
@@ -444,6 +461,13 @@ impl CockpitService {
             let _ = service.sync_pick_lifecycle();
             if !env_satisfied("DART_API_KEY") {
                 service.freshness.lock().unwrap().record_success(now);
+            }
+            if had_ineligible_picks && !has_existing_picks {
+                let picks = service.recalculate_picks().unwrap_or(0);
+                if picks == 0 {
+                    let _ = service.bootstrap_picks_force();
+                }
+                let _ = service.db.lock().unwrap().take_dirty_cells();
             }
         } else {
             // Initial fresh boot: seed one shadow tick and initial picks so the
@@ -869,13 +893,17 @@ impl CockpitService {
         let phase = kst_phase_at(now);
         let pick_date = kst_date_compact_at(now);
         if !phase.allows_pick_generation() {
-            let existing = self
+            let eligible_count = self
                 .db
                 .lock()
                 .unwrap()
                 .list_rich_picks_for_date(&pick_date)
-                .map_err(|e| e.to_string())?;
-            return Ok(existing.len());
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|p| recommendation_eligible(&p.ticker, &p.company_name))
+                .take(MAX_RECOMMENDATIONS)
+                .count();
+            return Ok(eligible_count);
         }
 
         let risk_off_active = {
@@ -914,7 +942,7 @@ impl CockpitService {
             .list_rich_picks_for_date(&pick_date)
             .unwrap_or_default()
             .into_iter()
-            .filter(|p| p.status == "SCORED")
+            .filter(|p| p.status == "SCORED" && recommendation_eligible(&p.ticker, &p.company_name))
             .map(|p| (p.id.clone(), p))
             .collect();
         let scored_tickers: Vec<String> =
@@ -1085,7 +1113,7 @@ impl CockpitService {
             .list_rich_picks_for_date(&pick_date)
             .unwrap_or_default()
             .into_iter()
-            .filter(|p| p.status == "SCORED")
+            .filter(|p| p.status == "SCORED" && recommendation_eligible(&p.ticker, &p.company_name))
             .map(|p| (p.id.clone(), p))
             .collect();
         let scored_tickers: Vec<String> =
@@ -4323,6 +4351,12 @@ fn map_order_error(err: OrderError) -> ManualOrderServiceError {
 
 /// Resolves the SQLite DB path for `BootPaths`.
 fn resolve_db_path(data_root: &Path) -> PathBuf {
+    if let Ok(explicit) = std::env::var("COCKPIT_DB_PATH") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
     let direct = data_root.join("cockpit.db");
     if direct.is_file() || data_root.file_name().is_some_and(|n| n == "data") {
         direct
