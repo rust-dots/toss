@@ -6,7 +6,7 @@
 //! signals, and records recommendations only. Nothing here places, routes or
 //! executes an order.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -56,13 +56,13 @@ use cockpit_toss::order::{
     ManualOrderDraft, OrderError, OrderSide, OrderType, PositionGuardInput, TimeInForce,
     TossOrderClient, TossOrderReadiness,
 };
-use cockpit_toss::rest::{TossReadOnlyRestClient, DEFAULT_BASE_URL};
+use cockpit_toss::rest::{TossAccount, TossReadOnlyRestClient, DEFAULT_BASE_URL};
 use cockpit_toss::shadow::{ShadowFeed, ShadowSnapshot};
 use cockpit_toss::token::TossCredentials;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::cell_truth::{evaluate_cell_truth, CellTruthInput};
+use crate::cell_truth::{connector_is_healthy_fresh, evaluate_cell_truth, CellTruthInput};
 
 /// Poll tick of the dirty-cell diff broadcaster (4Hz).
 pub const BROADCAST_INTERVAL_MS: u64 = 250;
@@ -159,6 +159,12 @@ pub struct CockpitService {
     pub atr_pcts: Mutex<HashMap<String, f64>>,
     /// Current market quote source mode (`"LIVE_TOSS"` | `"PUBLIC_KRX"` | `"SHADOW"`).
     pub market_data_mode: Mutex<String>,
+    /// Instant of the last non-empty public KRX quote refresh.
+    public_quote_at: Mutex<Option<DateTime<Utc>>>,
+    /// Flow cells verified by the latest successful Toss quote round.
+    toss_flow_ok: Mutex<BTreeSet<String>>,
+    /// `toss_ip_not_allowed` or `toss_auth_failed` until a quote round succeeds.
+    toss_auth_block: Mutex<Option<String>>,
     /// Persistent `ShadowFeed` instance (advances monotonically rather than resetting tick=0).
     pub shadow_feed: Mutex<ShadowFeed>,
     /// Monotonic revision bumped whenever picks or pick lifecycles change.
@@ -429,6 +435,9 @@ impl CockpitService {
             quote_snapshots: Mutex::new(HashMap::new()),
             atr_pcts: Mutex::new(HashMap::new()),
             market_data_mode: Mutex::new("SHADOW".to_string()),
+            public_quote_at: Mutex::new(None),
+            toss_flow_ok: Mutex::new(BTreeSet::new()),
+            toss_auth_block: Mutex::new(None),
             shadow_feed: Mutex::new(shadow_feed),
             picks_revision: AtomicU64::new(0),
             eod_scored_date: Mutex::new(restored_eod_date),
@@ -522,6 +531,148 @@ impl CockpitService {
         cache.rows = rows;
     }
 
+    /// Inserts or replaces one cached health row and bumps generation.
+    pub(crate) fn merge_connector_health_row(&self, row: ConnectorHealthRow) {
+        let mut cache = self.connector_health_cache.lock().unwrap();
+        if let Some(existing) = cache
+            .rows
+            .iter_mut()
+            .find(|item| item.site_id == row.site_id)
+        {
+            *existing = row;
+        } else {
+            cache.rows.push(row);
+        }
+        cache.generation = cache.generation.wrapping_add(1);
+    }
+
+    /// Records a non-empty public quote refresh. Does not clear `LIVE_TOSS`.
+    pub(crate) fn note_public_quote_success(&self) {
+        *self.public_quote_at.lock().unwrap() = Some(self.now_utc());
+    }
+
+    /// Stamps Toss quote health and replaces the flow-cell set.
+    pub(crate) fn record_toss_quote_round_success(&self, flow_ok: BTreeSet<String>) {
+        let now = self.now_utc();
+        let now_iso = now.to_rfc3339();
+        let existing = self
+            .db
+            .lock()
+            .unwrap()
+            .list_connector_health()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|row| row.site_id == "c10_toss_openapi_rest")
+            .unwrap_or_default();
+        let row = ConnectorHealthRow {
+            site_id: "c10_toss_openapi_rest".to_string(),
+            category: "C10".to_string(),
+            route_tier: "T0_OFFICIAL_REST".to_string(),
+            feasibility: "READY_WITH_TOSS_KEY".to_string(),
+            circuit_state: "CLOSED".to_string(),
+            consecutive_failures: 0,
+            key_configured: 1,
+            last_success_at: Some(now_iso.clone()),
+            last_failure_at: existing.last_failure_at,
+            last_latency_ms: existing.last_latency_ms,
+            tokens_available: existing.tokens_available,
+            bucket_per_min: existing.bucket_per_min,
+            fallback_site_id: existing.fallback_site_id,
+            dart_last_ok_at: existing.dart_last_ok_at,
+            dart_fail_closed: existing.dart_fail_closed,
+            updated_at: now_iso,
+        };
+        let _ = self.db.lock().unwrap().upsert_connector_health(&row);
+        self.merge_connector_health_row(row);
+        *self.toss_flow_ok.lock().unwrap() = flow_ok;
+        *self.toss_auth_block.lock().unwrap() = None;
+    }
+
+    /// Clears flow cells after a failed quote round and records an OAuth block.
+    pub(crate) fn record_toss_quote_round_failure(&self, err: Option<&cockpit_toss::TossError>) {
+        if let Some(code) = err.and_then(classify_toss_oauth) {
+            *self.toss_auth_block.lock().unwrap() = Some(code.to_string());
+        }
+        self.toss_flow_ok.lock().unwrap().clear();
+    }
+
+    fn set_toss_auth_block(&self, code: Option<&str>) {
+        *self.toss_auth_block.lock().unwrap() = code.map(str::to_string);
+    }
+
+    fn toss_auth_block_code(&self) -> Option<String> {
+        self.toss_auth_block.lock().unwrap().clone()
+    }
+
+    /// Discovers `TOSS_ACCOUNT_SEQ` when keys exist and the sequence is missing.
+    ///
+    /// Caller holds `toss_round_gate`. A positive sequence already in the
+    /// environment skips the account list.
+    pub(crate) async fn discover_account_seq_if_missing(&self) {
+        let client_id = std::env::var("TOSS_CLIENT_ID").unwrap_or_default();
+        let client_secret = std::env::var("TOSS_CLIENT_SECRET").unwrap_or_default();
+        if client_id.trim().is_empty() || client_secret.trim().is_empty() {
+            return;
+        }
+        let seq_raw = std::env::var("TOSS_ACCOUNT_SEQ").unwrap_or_default();
+        if seq_raw
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .is_some_and(|seq| seq > 0)
+        {
+            return;
+        }
+        let base = toss_base_url_from_env();
+        let creds = TossCredentials {
+            client_id: client_id.trim().to_string(),
+            client_secret: client_secret.trim().to_string(),
+            account_seq: None,
+        };
+        let client = TossReadOnlyRestClient::with_account_access(base, creds, None, true);
+        match discover_toss_account_seq(&client).await {
+            Ok(seq) => self.apply_discovered_account_seq(seq),
+            Err(TossDiscoverError::Oauth(code)) => {
+                self.set_toss_auth_block(Some(code));
+                self.store_disconnected_reason(code);
+            }
+            Err(TossDiscoverError::NotFound) => {
+                self.store_disconnected_reason("toss_account_not_found");
+            }
+            Err(TossDiscoverError::Other) => {}
+        }
+    }
+
+    /// Persists one positive sequence and swaps the live read client.
+    pub(crate) fn apply_discovered_account_seq(&self, seq: i64) {
+        if seq <= 0 {
+            return;
+        }
+        let _ = write_env_updates(
+            &self.data_root,
+            &[("TOSS_ACCOUNT_SEQ".to_string(), seq.to_string())],
+        );
+        unsafe {
+            std::env::set_var("TOSS_ACCOUNT_SEQ", seq.to_string());
+        }
+        let client_id = std::env::var("TOSS_CLIENT_ID").unwrap_or_default();
+        let client_secret = std::env::var("TOSS_CLIENT_SECRET").unwrap_or_default();
+        if client_id.trim().is_empty() || client_secret.trim().is_empty() {
+            return;
+        }
+        self.install_toss_clients(
+            &toss_base_url_from_env(),
+            client_id.trim(),
+            client_secret.trim(),
+            Some(seq),
+        );
+        tracing::info!(
+            account_seq = seq,
+            connected = true,
+            "toss account sequence discovered"
+        );
+    }
+
     /// Quiet-board summary from the in-memory cache.
     ///
     /// Locks only the cache mutex, clones the rows, drops that lock, then
@@ -531,7 +682,12 @@ impl CockpitService {
             let cache = self.connector_health_cache.lock().unwrap();
             cache.rows.clone()
         };
-        summarize_health_rows(&rows, self.now_utc())
+        let mut summary = summarize_health_rows(&rows, self.now_utc());
+        let cells_error_count = count_error_cells(&self.collection_truths());
+        if let Some(obj) = summary.as_object_mut() {
+            obj.insert("cells_error_count".to_string(), json!(cells_error_count));
+        }
+        summary
     }
 
     /// Compact KST `YYYYMMDD` date for `self.now_utc()`.
@@ -2735,7 +2891,11 @@ impl CockpitService {
             .iter()
             .map(|c| cell_row_json(c, truths.get(&c.cell_id)))
             .collect();
-        let tracker_health = summarize_health_rows(&health, self.now_utc());
+        let mut tracker_health = summarize_health_rows(&health, self.now_utc());
+        let cells_error_count = count_error_cells(&truths);
+        if let Some(obj) = tracker_health.as_object_mut() {
+            obj.insert("cells_error_count".to_string(), json!(cells_error_count));
+        }
         let (dart_age, dart_ok) = self.dart_state();
         let picks = self.picks_json_value();
         let hourly_situation = self
@@ -2771,6 +2931,7 @@ impl CockpitService {
             "phase": self.kst_phase_name(),
             "kst_phase": self.kst_phase_name(),
             "market_data_mode": market_data_mode,
+            "cells_error_count": cells_error_count,
             "dart_fresh": dart_ok,
             "dart_age_sec": dart_age,
             "dart_fresh_sec": dart_age,
@@ -3045,8 +3206,18 @@ impl CockpitService {
     pub async fn toss_order_readiness_json(&self, symbol: Option<&str>) -> Value {
         let readiness = TossOrderReadiness::from_env();
         let orders = self.current_toss_orders();
-        let enabled = readiness.enabled && orders.is_some();
-        let reason = readiness.reason.clone();
+        let block = self
+            .toss_auth_block_code()
+            .filter(|_| readiness.has_trading_scope);
+        let enabled = readiness.enabled && orders.is_some() && block.is_none();
+        let reason = block.clone().unwrap_or_else(|| readiness.reason.clone());
+        let error_code = if let Some(code) = block.as_deref() {
+            json!(code)
+        } else if !readiness.has_trading_scope {
+            json!("toss_keys_missing")
+        } else {
+            Value::Null
+        };
         let session_open = regular_session_open_at(self.now_utc());
         let manual_hint_ko = if session_open {
             REGULAR_SESSION_OPEN_HINT_KO
@@ -3084,6 +3255,7 @@ impl CockpitService {
             "has_trading_scope": readiness.has_trading_scope,
             "account_bound": readiness.account_bound,
             "reason": reason,
+            "error_code": error_code,
             "manual_only": true,
             "window_notice_ko": MANUAL_ORDER_WINDOW_NOTICE_KO,
             "cash_buying_power": cash_buying_power,
@@ -3096,11 +3268,17 @@ impl CockpitService {
 
     /// Queries Toss KRW buying power (`GET /api/toss/buying-power`).
     pub async fn toss_buying_power_json(&self) -> Result<Value, ManualOrderServiceError> {
+        if let Some(err) = self.oauth_block_error() {
+            return Err(err);
+        }
         let readiness = TossOrderReadiness::from_env();
         let Some(client) = self.current_toss_orders().filter(|_| readiness.enabled) else {
             return Err(ManualOrderServiceError::keys_missing(readiness.reason));
         };
-        let r = client.get_buying_power().await.map_err(map_order_error)?;
+        let r = client
+            .get_buying_power()
+            .await
+            .map_err(|err| self.map_toss_call(err))?;
         Ok(json!({
             "ok": true,
             "currency": r.currency,
@@ -3118,6 +3296,9 @@ impl CockpitService {
             .map(str::to_ascii_uppercase)
             .filter(|s| valid_krx_symbol(s))
             .ok_or_else(|| ManualOrderServiceError::simple(400, "invalid_symbol"))?;
+        if let Some(err) = self.oauth_block_error() {
+            return Err(err);
+        }
         let readiness = TossOrderReadiness::from_env();
         let Some(client) = self.current_toss_orders().filter(|_| readiness.enabled) else {
             return Err(ManualOrderServiceError::keys_missing(readiness.reason));
@@ -3125,7 +3306,7 @@ impl CockpitService {
         let r = client
             .get_sellable_quantity(&sym)
             .await
-            .map_err(map_order_error)?;
+            .map_err(|err| self.map_toss_call(err))?;
         Ok(json!({
             "ok": true,
             "symbol": sym,
@@ -3288,6 +3469,9 @@ impl CockpitService {
         }
 
         // Credentials, then the live exchange call.
+        if let Some(err) = self.oauth_block_error() {
+            return Err(err);
+        }
         let readiness = TossOrderReadiness::from_env();
         let Some(client) = self.current_toss_orders().filter(|_| readiness.enabled) else {
             return Err(ManualOrderServiceError::keys_missing(readiness.reason));
@@ -3298,7 +3482,7 @@ impl CockpitService {
         let resp = client
             .submit_manual_order(&confirmation, &live_draft, now_ms)
             .await
-            .map_err(map_order_error)?;
+            .map_err(|err| self.map_toss_call(err))?;
         let mut body = json!({
             "ok": true,
             "order_id": resp.order_id,
@@ -3344,6 +3528,9 @@ impl CockpitService {
         }
 
         // Layer 4: Credentials readiness.
+        if let Some(err) = self.oauth_block_error() {
+            return Err(err);
+        }
         let readiness = TossOrderReadiness::from_env();
         let Some(client) = self.current_toss_orders().filter(|_| readiness.enabled) else {
             return Err(ManualOrderServiceError::keys_missing(readiness.reason));
@@ -3353,7 +3540,7 @@ impl CockpitService {
         let resp = client
             .cancel_manual_order(&confirmation, id, now_ms)
             .await
-            .map_err(map_order_error)?;
+            .map_err(|err| self.map_toss_call(err))?;
         Ok(json!({
             "ok": true,
             "order_id": resp.order_id,
@@ -3372,12 +3559,29 @@ impl CockpitService {
                 db.list_recent_raw_item_signals(2000).unwrap_or_default(),
             )
         };
+        let public_age = self
+            .public_quote_at
+            .lock()
+            .unwrap()
+            .map(|at| now.signed_duration_since(at).num_seconds());
+        let toss_quote_fresh = health.iter().any(|row| {
+            row.site_id == "c10_toss_openapi_rest" && connector_is_healthy_fresh(row, now)
+        });
+        let flow = self.toss_flow_ok.lock().unwrap().clone();
+        let block = self.toss_auth_block.lock().unwrap().clone();
+        let market_data_mode = self.market_data_mode.lock().unwrap().clone();
         evaluate_cell_truth(&CellTruthInput {
             now,
             dart_fail_closed,
             specs: &self.specs,
             health: &health,
             signals: &signals,
+            market_data_mode: &market_data_mode,
+            public_quote_fresh: public_age.is_some_and(|age| (0..=900).contains(&age)),
+            public_quote_stale: public_age.is_some_and(|age| age > 900),
+            toss_quote_fresh,
+            toss_flow_ok: &flow,
+            toss_auth_block: block.as_deref(),
         })
     }
 
@@ -3460,10 +3664,81 @@ impl CockpitService {
         serde_json::to_value(flow).unwrap_or_else(|_| json!({}))
     }
 
+    /// HTTP status for a stored OAuth block. IP whitelist misses are 403.
+    fn oauth_block_error(&self) -> Option<ManualOrderServiceError> {
+        let readiness = TossOrderReadiness::from_env();
+        if !readiness.has_trading_scope {
+            return None;
+        }
+        let code = self.toss_auth_block_code()?;
+        let static_code = static_toss_code(&code)?;
+        let status = if static_code == "toss_ip_not_allowed" {
+            403
+        } else {
+            401
+        };
+        Some(ManualOrderServiceError::simple(status, static_code))
+    }
+
+    /// Maps a live Toss call. OAuth blocks become 403/401 without the raw body.
+    fn map_toss_call(&self, err: OrderError) -> ManualOrderServiceError {
+        if let Some(code) = classify_order_oauth(&err) {
+            self.set_toss_auth_block(Some(code));
+            let status = if code == "toss_ip_not_allowed" {
+                403
+            } else {
+                401
+            };
+            return ManualOrderServiceError::simple(status, code);
+        }
+        map_order_error(err)
+    }
+
+    /// Swaps the read client and, when `seq` is positive, the order client.
+    ///
+    /// Caller holds `toss_round_gate` when a poll can run at the same time.
+    /// This method does not take that gate.
+    fn install_toss_clients(&self, base: &str, id: &str, secret: &str, seq: Option<i64>) {
+        let header_seq = seq.filter(|value| *value > 0);
+        let creds = TossCredentials {
+            client_id: id.to_string(),
+            client_secret: secret.to_string(),
+            account_seq: header_seq.map(|value| value.to_string()),
+        };
+        let rest = Arc::new(TossReadOnlyRestClient::with_account_access(
+            base, creds, header_seq, true,
+        ));
+        let orders = header_seq.map(|value| {
+            Arc::new(
+                TossOrderClient::new(base, rest.token_manager(), value).with_reads((*rest).clone()),
+            )
+        });
+        *self.toss_rest.lock().unwrap() = Some(rest);
+        *self.toss_orders.lock().unwrap() = orders;
+    }
+
+    /// Stores a disconnected account body and keeps it until the next refresh.
+    fn store_disconnected_reason(&self, code: &str) {
+        let now = self.now_utc();
+        let phase = self.kst_phase_name().to_string();
+        let session_open = regular_session_open_at(now);
+        let as_of = now.to_rfc3339();
+        let mut cache = self.account_cache.lock().unwrap();
+        cache.body = disconnected_account_body_coded(
+            &phase,
+            session_open,
+            &as_of,
+            &toss_reason_message(code),
+            Some(code),
+        );
+        cache.fetched_at = Some(now);
+    }
+
     /// Refreshes the in-memory account summary. Does not take `toss_round_gate`.
     ///
-    /// Returns a failure class (`auth`, `network`, `account`) when the account
-    /// itself could not be confirmed. Holdings or cash gaps stay connected.
+    /// Returns a failure class (`auth`, `network`, `account`, or an OAuth code)
+    /// when the account itself could not be confirmed. Holdings or cash gaps
+    /// stay connected.
     pub(crate) async fn refresh_account_cache(&self) -> Option<&'static str> {
         let now = self.now_utc();
         let phase = self.kst_phase_name().to_string();
@@ -3476,19 +3751,41 @@ impl CockpitService {
             return Some("auth");
         };
         let Some(orders) = orders else {
-            self.store_account_failure(&phase, session_open, &as_of, "토스 키가 없습니다.", false);
-            return Some("auth");
+            if let Some(code) = self
+                .toss_auth_block_code()
+                .as_deref()
+                .and_then(static_toss_code)
+            {
+                self.store_disconnected_reason(code);
+                return Some(code);
+            }
+            self.store_account_failure(
+                &phase,
+                session_open,
+                &as_of,
+                "계좌 순번이 없습니다.",
+                false,
+            );
+            return Some("account");
         };
         match load_account_summary(&rest, &orders, &phase, session_open, &as_of).await {
             Ok(body) => {
+                self.set_toss_auth_block(None);
                 let mut cache = self.account_cache.lock().unwrap();
                 cache.body = body;
                 cache.fetched_at = Some(now);
                 None
             }
-            Err((message, class)) => {
-                self.store_account_failure(&phase, session_open, &as_of, &message, true);
-                Some(class)
+            Err(err) => {
+                if let Some(code) = err.code {
+                    if code == "toss_ip_not_allowed" || code == "toss_auth_failed" {
+                        self.set_toss_auth_block(Some(code));
+                    }
+                    self.store_disconnected_reason(code);
+                    return Some(code);
+                }
+                self.store_account_failure(&phase, session_open, &as_of, &err.message, true);
+                Some(err.class)
             }
         }
     }
@@ -3510,6 +3807,10 @@ impl CockpitService {
             cache.body["market_phase"] = json!(phase);
             cache.body["regular_session_open"] = json!(session_open);
             cache.body["as_of"] = json!(as_of);
+            cache.body["error"] = Value::Null;
+            cache.body["error_code"] = Value::Null;
+            cache.body["connection_error_code"] = Value::Null;
+            cache.body["unavailable_reason_code"] = Value::Null;
         } else {
             cache.body = disconnected_account_body(phase, session_open, as_of, message);
         }
@@ -3537,46 +3838,123 @@ impl CockpitService {
     }
 
     /// Saves Toss credentials on this PC and swaps the live client.
+    ///
+    /// `dry_run: true` probes OAuth and the account list without writing `.env`
+    /// or swapping the live clients.
     pub async fn save_toss_credentials_json(
         &self,
         body: &Value,
     ) -> Result<Value, ManualOrderServiceError> {
         let parsed = parse_credential_request(body)?;
-        write_toss_env(&self.data_root, &parsed)?;
-        apply_toss_env(&parsed);
-        let creds = TossCredentials {
-            client_id: parsed.client_id.clone(),
-            client_secret: parsed.client_secret.clone(),
-            account_seq: Some(parsed.account_seq.to_string()),
-        };
-        let rest = Arc::new(TossReadOnlyRestClient::new(
-            parsed.base_url.clone(),
-            creds,
-            true,
-        ));
-        let orders = Arc::new(
-            TossOrderClient::new(
-                parsed.base_url.clone(),
-                rest.token_manager(),
-                parsed.account_seq,
-            )
-            .with_reads((*rest).clone()),
-        );
+        let probe = probe_toss_credentials(&parsed).await;
+        if parsed.dry_run {
+            return Ok(dry_run_credential_body(&probe));
+        }
+        match probe {
+            CredentialProbe::Ready(seq) => self.commit_toss_credentials(&parsed, Some(seq)).await,
+            CredentialProbe::Blocked(code) => {
+                let seq = match parsed.account_seq {
+                    AccountSeqInput::Explicit(value) => Some(value),
+                    AccountSeqInput::Discover => None,
+                };
+                self.persist_blocked_credentials(&parsed, seq, code).await
+            }
+            CredentialProbe::Transport => {
+                let seq = match parsed.account_seq {
+                    AccountSeqInput::Explicit(value) => Some(value),
+                    AccountSeqInput::Discover => None,
+                };
+                self.persist_transport_credentials(&parsed, seq).await
+            }
+        }
+    }
+
+    async fn commit_toss_credentials(
+        &self,
+        parsed: &CredentialWrite,
+        seq: Option<i64>,
+    ) -> Result<Value, ManualOrderServiceError> {
+        write_toss_env(&self.data_root, parsed, seq)?;
+        apply_toss_env(parsed, seq);
         let fail_class = {
             let _gate = self.toss_round_gate.lock().await;
-            *self.toss_rest.lock().unwrap() = Some(Arc::clone(&rest));
-            *self.toss_orders.lock().unwrap() = Some(orders);
+            self.install_toss_clients(
+                &parsed.base_url,
+                &parsed.client_id,
+                &parsed.client_secret,
+                seq,
+            );
             self.refresh_account_cache().await
         };
+        if let Some(code) = fail_class.and_then(blocked_credential_code) {
+            let summary = self.account_cache.lock().unwrap().body.clone();
+            log_credential_swap(seq, false);
+            return Ok(blocked_credential_body(code, &summary));
+        }
+        self.finish_saved_credentials(seq, fail_class)
+    }
+
+    async fn persist_blocked_credentials(
+        &self,
+        parsed: &CredentialWrite,
+        seq: Option<i64>,
+        code: &'static str,
+    ) -> Result<Value, ManualOrderServiceError> {
+        write_toss_env(&self.data_root, parsed, seq)?;
+        apply_toss_env(parsed, seq);
+        {
+            let _gate = self.toss_round_gate.lock().await;
+            self.install_toss_clients(
+                &parsed.base_url,
+                &parsed.client_id,
+                &parsed.client_secret,
+                seq,
+            );
+            if code == "toss_ip_not_allowed" || code == "toss_auth_failed" {
+                self.set_toss_auth_block(Some(code));
+            }
+            self.store_disconnected_reason(code);
+        }
+        let summary = self.account_cache.lock().unwrap().body.clone();
+        log_credential_swap(seq, false);
+        Ok(blocked_credential_body(code, &summary))
+    }
+
+    async fn persist_transport_credentials(
+        &self,
+        parsed: &CredentialWrite,
+        seq: Option<i64>,
+    ) -> Result<Value, ManualOrderServiceError> {
+        write_toss_env(&self.data_root, parsed, seq)?;
+        apply_toss_env(parsed, seq);
+        let fail_class = {
+            let _gate = self.toss_round_gate.lock().await;
+            self.install_toss_clients(
+                &parsed.base_url,
+                &parsed.client_id,
+                &parsed.client_secret,
+                seq,
+            );
+            self.refresh_account_cache().await
+        };
+        if let Some(code) = fail_class.and_then(blocked_credential_code) {
+            let summary = self.account_cache.lock().unwrap().body.clone();
+            log_credential_swap(seq, false);
+            return Ok(blocked_credential_body(code, &summary));
+        }
+        self.finish_saved_credentials(seq, fail_class)
+    }
+
+    fn finish_saved_credentials(
+        &self,
+        seq: Option<i64>,
+        fail_class: Option<&'static str>,
+    ) -> Result<Value, ManualOrderServiceError> {
         let summary = self.account_cache.lock().unwrap().body.clone();
         let connected = summary
             .get("connected")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let account_masked = summary
-            .get("account_masked")
-            .cloned()
-            .unwrap_or(Value::Null);
         let message = if connected {
             "계좌에 연결했습니다.".to_string()
         } else {
@@ -3585,17 +3963,8 @@ impl CockpitService {
                 fail_class.unwrap_or("network")
             )
         };
-        tracing::info!(
-            connected,
-            account_seq = parsed.account_seq,
-            "toss credentials swapped"
-        );
-        Ok(json!({
-            "connected": connected,
-            "account_masked": account_masked,
-            "summary": summary,
-            "message": message,
-        }))
+        log_credential_swap(seq, connected);
+        Ok(saved_credential_body(connected, &message, &summary))
     }
 }
 
@@ -3763,6 +4132,17 @@ fn blue_chip_from_pick(value: &Value) -> Option<BlueChipPick> {
 }
 
 fn disconnected_account_body(phase: &str, session_open: bool, as_of: &str, message: &str) -> Value {
+    disconnected_account_body_coded(phase, session_open, as_of, message, None)
+}
+
+fn disconnected_account_body_coded(
+    phase: &str,
+    session_open: bool,
+    as_of: &str,
+    message: &str,
+    code: Option<&str>,
+) -> Value {
+    let code_json = code_value(code);
     json!({
         "ok": true,
         "connected": false,
@@ -3773,11 +4153,22 @@ fn disconnected_account_body(phase: &str, session_open: bool, as_of: &str, messa
         "total_pnl_krw": Value::Null,
         "return_rate_pct": Value::Null,
         "positions": [],
+        "error": code_json.clone(),
+        "error_code": code_json.clone(),
+        "connection_error_code": code_json.clone(),
+        "unavailable_reason_code": code_json,
         "error_message": message,
         "market_phase": phase,
         "regular_session_open": session_open,
         "as_of": as_of,
     })
+}
+
+fn code_value(code: Option<&str>) -> Value {
+    match code {
+        Some(code) => Value::String(code.to_string()),
+        None => Value::Null,
+    }
 }
 
 fn account_fail_message(class: &str) -> String {
@@ -3789,10 +4180,14 @@ fn account_fail_message(class: &str) -> String {
 }
 
 fn toss_fail_class(err: &cockpit_toss::TossError) -> &'static str {
+    if classify_toss_oauth(err).is_some() {
+        return "auth";
+    }
     match err {
         cockpit_toss::TossError::Api { status, .. } if *status == 401 || *status == 403 => "auth",
         cockpit_toss::TossError::TokenIssuance(text)
-            if text.contains("401") || text.contains("403") =>
+        | cockpit_toss::TossError::TokenRevoked(text)
+            if http_status_in_text(text).is_some_and(|status| status == 401 || status == 403) =>
         {
             "auth"
         }
@@ -3802,6 +4197,145 @@ fn toss_fail_class(err: &cockpit_toss::TossError) -> &'static str {
         cockpit_toss::TossError::AccountReadonlyDisabled => "account",
         _ => "network",
     }
+}
+
+fn toss_reason_message(code: &str) -> String {
+    match code {
+        "toss_ip_not_allowed" => {
+            "토스 OpenAPI 허용 IP에 이 PC가 없습니다. WTS 설정에서 허용 IP를 등록하세요."
+                .to_string()
+        }
+        "toss_auth_failed" => {
+            "토스 API 인증에 실패했습니다. Client ID와 Client Secret을 확인하세요.".to_string()
+        }
+        "toss_account_not_found" => {
+            "이 키로 조회할 수 있는 토스 계좌를 찾지 못했습니다.".to_string()
+        }
+        _ => account_fail_message("network"),
+    }
+}
+
+fn static_toss_code(code: &str) -> Option<&'static str> {
+    match code {
+        "toss_ip_not_allowed" => Some("toss_ip_not_allowed"),
+        "toss_auth_failed" => Some("toss_auth_failed"),
+        "toss_account_not_found" => Some("toss_account_not_found"),
+        _ => None,
+    }
+}
+
+fn blocked_credential_code(code: &str) -> Option<&'static str> {
+    match code {
+        "toss_ip_not_allowed" | "toss_auth_failed" | "toss_account_not_found" => {
+            static_toss_code(code)
+        }
+        _ => None,
+    }
+}
+
+fn classify_toss_oauth(err: &cockpit_toss::TossError) -> Option<&'static str> {
+    match err {
+        cockpit_toss::TossError::TokenIssuance(text)
+        | cockpit_toss::TossError::TokenRevoked(text) => classify_oauth_text(text),
+        cockpit_toss::TossError::Api {
+            status,
+            code,
+            message,
+        } => classify_api_oauth(*status, code, message),
+        _ => None,
+    }
+}
+
+fn classify_order_oauth(err: &OrderError) -> Option<&'static str> {
+    match err {
+        OrderError::Transport(text) => classify_oauth_text(text),
+        OrderError::Api {
+            status,
+            code,
+            message,
+            ..
+        } => classify_api_oauth(*status, code, message),
+        _ => None,
+    }
+}
+
+fn classify_oauth_text(text: &str) -> Option<&'static str> {
+    let status = http_status_in_text(text);
+    let ip = status == Some(403)
+        || text.contains("access_denied")
+        || text.contains("IP address not allowed");
+    if ip {
+        return Some("toss_ip_not_allowed");
+    }
+    if status == Some(401) || text.contains("invalid_client") {
+        return Some("toss_auth_failed");
+    }
+    None
+}
+
+fn classify_api_oauth(_status: u16, code: &str, message: &str) -> Option<&'static str> {
+    let ip = code == "access_denied" || message.contains("IP address not allowed");
+    if ip {
+        return Some("toss_ip_not_allowed");
+    }
+    if code == "invalid_client" {
+        return Some("toss_auth_failed");
+    }
+    None
+}
+
+fn http_status_in_text(text: &str) -> Option<u16> {
+    let rest = text.split("status ").nth(1)?;
+    let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse().ok()
+    }
+}
+
+fn count_error_cells(truths: &BTreeMap<String, CellCollectionTruth>) -> usize {
+    truths
+        .values()
+        .filter(|truth| truth.collection_status == CollectionStatus::Error)
+        .count()
+}
+
+fn toss_base_url_from_env() -> String {
+    std::env::var("TOSS_API_BASE_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
+}
+
+enum TossDiscoverError {
+    Oauth(&'static str),
+    NotFound,
+    Other,
+}
+
+async fn discover_toss_account_seq(
+    client: &TossReadOnlyRestClient,
+) -> Result<i64, TossDiscoverError> {
+    match client.get_accounts().await {
+        Ok(rows) => select_toss_account_seq(&rows).ok_or(TossDiscoverError::NotFound),
+        Err(err) => {
+            if let Some(code) = classify_toss_oauth(&err) {
+                Err(TossDiscoverError::Oauth(code))
+            } else {
+                Err(TossDiscoverError::Other)
+            }
+        }
+    }
+}
+
+fn select_toss_account_seq(accounts: &[TossAccount]) -> Option<i64> {
+    let brokerage = accounts
+        .iter()
+        .find(|row| row.account_type.as_deref() == Some("BROKERAGE") && row.account_seq > 0);
+    let picked = brokerage.or_else(|| accounts.iter().find(|row| row.account_seq > 0));
+    picked.map(|row| row.account_seq)
 }
 
 fn mask_account_no(raw: &str) -> String {
@@ -3829,32 +4363,58 @@ fn parse_krw_int(raw: &str) -> Option<i64> {
     })
 }
 
+struct AccountLoadError {
+    message: String,
+    class: &'static str,
+    code: Option<&'static str>,
+}
+
+fn account_error_from_toss(err: &cockpit_toss::TossError) -> AccountLoadError {
+    if let Some(code) = classify_toss_oauth(err) {
+        return AccountLoadError {
+            message: toss_reason_message(code),
+            class: "auth",
+            code: Some(code),
+        };
+    }
+    let class = toss_fail_class(err);
+    AccountLoadError {
+        message: account_fail_message(class),
+        class,
+        code: None,
+    }
+}
+
 async fn load_account_summary(
     rest: &TossReadOnlyRestClient,
     orders: &TossOrderClient,
     phase: &str,
     session_open: bool,
     as_of: &str,
-) -> Result<Value, (String, &'static str)> {
+) -> Result<Value, AccountLoadError> {
     let seq = rest
         .token_manager()
         .account_seq()
         .and_then(|raw| raw.parse::<i64>().ok())
         .filter(|&value| value > 0)
-        .ok_or_else(|| ("계좌 순번이 없습니다.".to_string(), "account"))?;
+        .ok_or_else(|| AccountLoadError {
+            message: "계좌 순번이 없습니다.".to_string(),
+            class: "account",
+            code: None,
+        })?;
     if let Err(err) = rest.token_manager().token().await {
-        let class = toss_fail_class(&err);
-        return Err((account_fail_message(class), class));
+        return Err(account_error_from_toss(&err));
     }
     let accounts = match rest.get_accounts().await {
         Ok(rows) => rows,
-        Err(err) => {
-            let class = toss_fail_class(&err);
-            return Err((account_fail_message(class), class));
-        }
+        Err(err) => return Err(account_error_from_toss(&err)),
     };
     let Some(account) = accounts.into_iter().find(|row| row.account_seq == seq) else {
-        return Err(("계좌 순번을 찾지 못했습니다.".to_string(), "account"));
+        return Err(AccountLoadError {
+            message: toss_reason_message("toss_account_not_found"),
+            class: "account",
+            code: Some("toss_account_not_found"),
+        });
     };
     let holdings_result = rest.get_holdings(None).await;
     let buying_result = orders.get_buying_power().await;
@@ -3897,6 +4457,10 @@ async fn load_account_summary(
         "total_pnl_krw": total_pnl,
         "return_rate_pct": return_rate,
         "positions": positions,
+        "error": Value::Null,
+        "error_code": Value::Null,
+        "connection_error_code": Value::Null,
+        "unavailable_reason_code": Value::Null,
         "error_message": if degraded { Value::String("잔고 일부를 읽지 못했습니다.".to_string()) } else { Value::Null },
         "market_phase": phase,
         "regular_session_open": session_open,
@@ -3904,24 +4468,28 @@ async fn load_account_summary(
     }))
 }
 
+enum AccountSeqInput {
+    Discover,
+    Explicit(i64),
+}
+
 struct CredentialWrite {
     client_id: String,
     client_secret: String,
-    account_seq: i64,
+    account_seq: AccountSeqInput,
     base_url: String,
     write_base_url: bool,
+    dry_run: bool,
+}
+
+enum CredentialProbe {
+    Ready(i64),
+    Blocked(&'static str),
+    Transport,
 }
 
 fn credential_text_ok(value: &str) -> bool {
     !value.is_empty() && !value.contains(['\n', '\r', '"', '\''])
-}
-
-fn json_positive_seq(value: &Value) -> Option<i64> {
-    match value {
-        Value::Number(number) => number.as_i64().filter(|&seq| seq > 0),
-        Value::String(text) => text.trim().parse::<i64>().ok().filter(|&seq| seq > 0),
-        _ => None,
-    }
 }
 
 fn base_url_allowed(raw: &str) -> bool {
@@ -3958,10 +4526,12 @@ fn parse_credential_request(body: &Value) -> Result<CredentialWrite, ManualOrder
     if !credential_text_ok(&client_id) || !credential_text_ok(&client_secret) {
         return Err(ManualOrderServiceError::simple(400, "invalid_credentials"));
     }
-    let account_seq = obj
-        .get("account_seq")
-        .and_then(json_positive_seq)
-        .ok_or_else(|| ManualOrderServiceError::simple(400, "invalid_credentials"))?;
+    let account_seq = parse_account_seq_field(obj.get("account_seq"))?;
+    let dry_run = match obj.get("dry_run") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err(ManualOrderServiceError::simple(400, "invalid_credentials")),
+    };
     let requested = obj
         .get("base_url")
         .and_then(Value::as_str)
@@ -3988,7 +4558,29 @@ fn parse_credential_request(body: &Value) -> Result<CredentialWrite, ManualOrder
         account_seq,
         base_url,
         write_base_url,
+        dry_run,
     })
+}
+
+fn parse_account_seq_field(
+    value: Option<&Value>,
+) -> Result<AccountSeqInput, ManualOrderServiceError> {
+    let Some(value) = value else {
+        return Ok(AccountSeqInput::Discover);
+    };
+    match value {
+        Value::Null => Ok(AccountSeqInput::Discover),
+        Value::String(text) if text.trim().is_empty() => Ok(AccountSeqInput::Discover),
+        Value::Number(number) => match number.as_i64() {
+            Some(seq) if seq > 0 => Ok(AccountSeqInput::Explicit(seq)),
+            _ => Err(ManualOrderServiceError::simple(400, "invalid_credentials")),
+        },
+        Value::String(text) => match text.trim().parse::<i64>() {
+            Ok(seq) if seq > 0 => Ok(AccountSeqInput::Explicit(seq)),
+            _ => Err(ManualOrderServiceError::simple(400, "invalid_credentials")),
+        },
+        _ => Err(ManualOrderServiceError::simple(400, "invalid_credentials")),
+    }
 }
 
 fn parse_env_line(line: &str) -> Option<(String, String)> {
@@ -4075,27 +4667,34 @@ fn dotenv_destination_allowed(path: &Path) -> bool {
 fn write_toss_env(
     data_root: &Path,
     parsed: &CredentialWrite,
+    seq: Option<i64>,
 ) -> Result<(), ManualOrderServiceError> {
-    let dest = data_root.join(".env");
-    if !dotenv_destination_allowed(&dest) {
-        return Err(ManualOrderServiceError::simple(400, "invalid_credentials"));
-    }
-    let existing = std::fs::read_to_string(&dest).unwrap_or_default();
     let mut updates = vec![
         ("TOSS_CLIENT_ID".to_string(), parsed.client_id.clone()),
         (
             "TOSS_CLIENT_SECRET".to_string(),
             parsed.client_secret.clone(),
         ),
-        (
-            "TOSS_ACCOUNT_SEQ".to_string(),
-            parsed.account_seq.to_string(),
-        ),
     ];
+    if let Some(seq) = seq.filter(|value| *value > 0) {
+        updates.push(("TOSS_ACCOUNT_SEQ".to_string(), seq.to_string()));
+    }
     if parsed.write_base_url {
         updates.push(("TOSS_API_BASE_URL".to_string(), parsed.base_url.clone()));
     }
-    let text = upsert_env(&existing, &updates);
+    write_env_updates(data_root, &updates)
+}
+
+fn write_env_updates(
+    data_root: &Path,
+    updates: &[(String, String)],
+) -> Result<(), ManualOrderServiceError> {
+    let dest = data_root.join(".env");
+    if !dotenv_destination_allowed(&dest) {
+        return Err(ManualOrderServiceError::simple(400, "invalid_credentials"));
+    }
+    let existing = std::fs::read_to_string(&dest).unwrap_or_default();
+    let text = upsert_env(&existing, updates);
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|_| ManualOrderServiceError::simple(500, "env_write_failed"))?;
@@ -4113,16 +4712,137 @@ fn write_toss_env(
     Ok(())
 }
 
-fn apply_toss_env(parsed: &CredentialWrite) {
+fn apply_toss_env(parsed: &CredentialWrite, seq: Option<i64>) {
     // Safety: credential hot-reload must replace variables that are already set.
     // Callers hold `toss_round_gate` before the next poll reads them.
     unsafe {
         std::env::set_var("TOSS_CLIENT_ID", &parsed.client_id);
         std::env::set_var("TOSS_CLIENT_SECRET", &parsed.client_secret);
-        std::env::set_var("TOSS_ACCOUNT_SEQ", parsed.account_seq.to_string());
+        if let Some(seq) = seq.filter(|value| *value > 0) {
+            std::env::set_var("TOSS_ACCOUNT_SEQ", seq.to_string());
+        }
         if parsed.write_base_url {
             std::env::set_var("TOSS_API_BASE_URL", &parsed.base_url);
         }
+    }
+}
+
+fn log_credential_swap(seq: Option<i64>, connected: bool) {
+    if let Some(account_seq) = seq {
+        tracing::info!(account_seq, connected, "toss credentials swapped");
+    } else {
+        tracing::info!(connected, "toss credentials swapped");
+    }
+}
+
+async fn probe_toss_credentials(parsed: &CredentialWrite) -> CredentialProbe {
+    let explicit = match parsed.account_seq {
+        AccountSeqInput::Explicit(seq) => Some(seq),
+        AccountSeqInput::Discover => None,
+    };
+    let creds = TossCredentials {
+        client_id: parsed.client_id.clone(),
+        client_secret: parsed.client_secret.clone(),
+        account_seq: None,
+    };
+    let client =
+        TossReadOnlyRestClient::with_account_access(parsed.base_url.clone(), creds, explicit, true);
+    match parsed.account_seq {
+        AccountSeqInput::Discover => match discover_toss_account_seq(&client).await {
+            Ok(seq) => CredentialProbe::Ready(seq),
+            Err(TossDiscoverError::Oauth(code)) => CredentialProbe::Blocked(code),
+            Err(TossDiscoverError::NotFound) => CredentialProbe::Blocked("toss_account_not_found"),
+            Err(TossDiscoverError::Other) => CredentialProbe::Transport,
+        },
+        AccountSeqInput::Explicit(seq) => match client.get_accounts().await {
+            Ok(rows) => {
+                if rows.iter().any(|row| row.account_seq == seq) {
+                    CredentialProbe::Ready(seq)
+                } else {
+                    CredentialProbe::Blocked("toss_account_not_found")
+                }
+            }
+            Err(err) => match classify_toss_oauth(&err) {
+                Some(code) => CredentialProbe::Blocked(code),
+                None => CredentialProbe::Transport,
+            },
+        },
+    }
+}
+
+fn saved_credential_body(connected: bool, message: &str, summary: &Value) -> Value {
+    json!({
+        "connected": connected,
+        "account_masked": summary.get("account_masked").cloned().unwrap_or(Value::Null),
+        "summary": summary,
+        "message": message,
+        "connection_error_code": Value::Null,
+        "unavailable_reason_code": Value::Null,
+    })
+}
+
+fn blocked_credential_body(code: &str, summary: &Value) -> Value {
+    let code_json = json!(code);
+    json!({
+        "ok": false,
+        "connected": false,
+        "error": code_json.clone(),
+        "connection_error_code": code_json.clone(),
+        "unavailable_reason_code": code_json,
+        "account_masked": summary.get("account_masked").cloned().unwrap_or(Value::Null),
+        "summary": summary,
+        "message": toss_reason_message(code),
+    })
+}
+
+fn dry_run_credential_body(probe: &CredentialProbe) -> Value {
+    match probe {
+        CredentialProbe::Ready(_) => json!({
+            "ok": true,
+            "dry_run": true,
+            "connected": false,
+            "account_masked": Value::Null,
+            "connection_error_code": Value::Null,
+            "unavailable_reason_code": Value::Null,
+            "summary": {
+                "ok": true,
+                "connected": false,
+                "connection_error_code": Value::Null,
+                "unavailable_reason_code": Value::Null,
+                "error": Value::Null,
+                "error_message": "확인만 했습니다. 이 PC에는 저장하지 않았습니다.",
+            },
+            "message": "확인만 했습니다. 이 PC에는 저장하지 않았습니다.",
+        }),
+        CredentialProbe::Blocked(code) => {
+            let summary = disconnected_account_body_coded(
+                "pre_open",
+                false,
+                "",
+                &toss_reason_message(code),
+                Some(code),
+            );
+            let mut body = blocked_credential_body(code, &summary);
+            body["dry_run"] = json!(true);
+            body
+        }
+        CredentialProbe::Transport => json!({
+            "ok": false,
+            "dry_run": true,
+            "connected": false,
+            "account_masked": Value::Null,
+            "connection_error_code": Value::Null,
+            "unavailable_reason_code": Value::Null,
+            "summary": {
+                "ok": true,
+                "connected": false,
+                "connection_error_code": Value::Null,
+                "unavailable_reason_code": Value::Null,
+                "error": Value::Null,
+                "error_message": "연결 실패. 이 PC에는 저장하지 않았습니다.",
+            },
+            "message": "연결 실패. 이 PC에는 저장하지 않았습니다.",
+        }),
     }
 }
 
@@ -5254,6 +5974,11 @@ mod tests {
         assert!(flow["bear_signals"].as_array().unwrap().is_empty());
         assert!(flow["top_picks"].as_array().unwrap().len() <= 2);
         assert_eq!(flow["error_cell_count"], 100);
+        assert_eq!(snap["cells_error_count"], 100);
+        assert_eq!(snap["connectors_summary"]["cells_error_count"], 100);
+        assert_eq!(snap["cells_error_count"], flow["error_cell_count"]);
+        let summary = service.connectors_summary_json();
+        assert_eq!(summary["cells_error_count"], 100);
         assert_eq!(snap["connectors_summary"]["total"], 40);
         let evidence = service.cell_evidence_json("C10-01").unwrap();
         assert_eq!(evidence["cell_state"]["collection_status"], "ERROR");
@@ -5301,11 +6026,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("w10a-cred-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let _lock = toss_env_lock().await;
         let _guard = TossEnvGuard::apply(&[
             ("TOSS_API_BASE_URL", Some("http://127.0.0.1:1")),
-            ("TOSS_CLIENT_ID", None),
-            ("TOSS_CLIENT_SECRET", None),
-            ("TOSS_ACCOUNT_SEQ", None),
+            ("TOSS_CLIENT_ID", Some("cid-w11a-boot")),
+            ("TOSS_CLIENT_SECRET", Some("sec-w11a-boot")),
+            ("TOSS_ACCOUNT_SEQ", Some("")),
         ]);
         let service = CockpitService::boot_with_paths(BootPaths {
             resource_root: resolve_root(),
@@ -5345,6 +6071,474 @@ mod tests {
         assert!(file.contains("TOSS_CLIENT_ID=cid-mock"));
         assert!(file.contains(secret));
         assert!(!dumped.contains("client_secret"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn toss_env_lock() -> tokio::sync::MutexGuard<'static, ()> {
+        static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        LOCK.lock().await
+    }
+
+    #[test]
+    fn classify_toss_oauth_splits_ip_block_from_bad_secret() {
+        let ip = cockpit_toss::TossError::TokenIssuance(
+            "status 403 Forbidden: {\"error\":\"access_denied\",\"error_description\":\"IP address not allowed\"}"
+                .to_string(),
+        );
+        assert_eq!(classify_toss_oauth(&ip), Some("toss_ip_not_allowed"));
+
+        let auth = cockpit_toss::TossError::TokenIssuance(
+            "status 401 Unauthorized: {\"error\":\"invalid_client\",\"error_description\":\"Client authentication failed.\"}"
+                .to_string(),
+        );
+        assert_eq!(classify_toss_oauth(&auth), Some("toss_auth_failed"));
+
+        let both = cockpit_toss::TossError::TokenIssuance(
+            "status 403 Forbidden: {\"error\":\"invalid_client\",\"error_description\":\"IP address not allowed\"}"
+                .to_string(),
+        );
+        assert_eq!(classify_toss_oauth(&both), Some("toss_ip_not_allowed"));
+
+        let api_ip = cockpit_toss::TossError::Api {
+            status: 403,
+            code: "access_denied".to_string(),
+            message: "IP address not allowed".to_string(),
+        };
+        assert_eq!(classify_toss_oauth(&api_ip), Some("toss_ip_not_allowed"));
+
+        let bare = cockpit_toss::TossError::Api {
+            status: 403,
+            code: "forbidden".to_string(),
+            message: "no".to_string(),
+        };
+        assert_eq!(classify_toss_oauth(&bare), None);
+
+        let holdings = cockpit_toss::TossError::Api {
+            status: 403,
+            code: "unknown".to_string(),
+            message: "holdings denied".to_string(),
+        };
+        assert_eq!(classify_toss_oauth(&holdings), None);
+        assert_eq!(toss_fail_class(&holdings), "auth");
+
+        let bad_req = cockpit_toss::TossError::Api {
+            status: 400,
+            code: "invalid_request".to_string(),
+            message: "bad".to_string(),
+        };
+        assert_eq!(classify_toss_oauth(&bad_req), None);
+
+        let invalid_client = cockpit_toss::TossError::Api {
+            status: 400,
+            code: "invalid_client".to_string(),
+            message: "no".to_string(),
+        };
+        assert_eq!(
+            classify_toss_oauth(&invalid_client),
+            Some("toss_auth_failed")
+        );
+    }
+
+    #[test]
+    fn select_toss_account_seq_prefers_first_brokerage_then_any_positive() {
+        let brokerage = vec![
+            TossAccount {
+                account_no: None,
+                account_seq: 4,
+                account_type: Some("BROKERAGE".to_string()),
+            },
+            TossAccount {
+                account_no: None,
+                account_seq: 9,
+                account_type: Some("BROKERAGE".to_string()),
+            },
+        ];
+        assert_eq!(select_toss_account_seq(&brokerage), Some(4));
+        let wts = vec![TossAccount {
+            account_no: None,
+            account_seq: 1,
+            account_type: Some("WTS".to_string()),
+        }];
+        assert_eq!(select_toss_account_seq(&wts), Some(1));
+        let zero = vec![TossAccount {
+            account_seq: 0,
+            ..TossAccount::default()
+        }];
+        assert_eq!(select_toss_account_seq(&zero), None);
+        assert_eq!(select_toss_account_seq(&[]), None);
+    }
+
+    #[test]
+    fn omitted_blank_and_null_account_seq_discover_while_zero_rejects() {
+        let discovered = parse_credential_request(&json!({
+            "client_id": "cid-w11a",
+            "client_secret": "sec-w11a-not-a-real-secret",
+        }))
+        .unwrap();
+        assert!(matches!(discovered.account_seq, AccountSeqInput::Discover));
+        assert!(!discovered.dry_run);
+
+        let blank = parse_credential_request(&json!({
+            "client_id": "cid-w11a",
+            "client_secret": "sec-w11a-not-a-real-secret",
+            "account_seq": "  ",
+            "dry_run": true,
+        }))
+        .unwrap();
+        assert!(matches!(blank.account_seq, AccountSeqInput::Discover));
+        assert!(blank.dry_run);
+
+        let null_seq = parse_credential_request(&json!({
+            "client_id": "cid-w11a",
+            "client_secret": "sec-w11a-not-a-real-secret",
+            "account_seq": null,
+        }))
+        .unwrap();
+        assert!(matches!(null_seq.account_seq, AccountSeqInput::Discover));
+
+        for bad in [
+            json!(0),
+            json!("0"),
+            json!(-1),
+            json!("abc"),
+            json!(true),
+            json!(["1"]),
+        ] {
+            let parsed = parse_credential_request(&json!({
+                "client_id": "cid-w11a",
+                "client_secret": "sec-w11a-not-a-real-secret",
+                "account_seq": bad,
+                "dry_run": true,
+            }));
+            let err = match parsed {
+                Err(err) => err,
+                Ok(_) => panic!("expected invalid credentials"),
+            };
+            assert_eq!(err.status, 400);
+            assert_eq!(err.error, "invalid_credentials");
+        }
+    }
+
+    struct MockToss {
+        token_status: u16,
+        token_body: String,
+        accounts_body: String,
+    }
+
+    struct MockGuard {
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        addr: std::net::SocketAddr,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for MockGuard {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = std::net::TcpStream::connect_timeout(
+                &self.addr,
+                std::time::Duration::from_millis(200),
+            );
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    fn http_request_complete(buf: &[u8]) -> bool {
+        let Some(pos) = buf.windows(4).position(|mark| mark == b"\r\n\r\n") else {
+            return false;
+        };
+        let header = String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
+        let len = header
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("content-length:")?
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+            })
+            .unwrap_or(0);
+        buf.len() >= pos + 4 + len
+    }
+
+    fn read_http_request(sock: &mut std::net::TcpStream) -> String {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        while buf.len() < 1_000_000 {
+            match sock.read(&mut tmp) {
+                Ok(0) => break,
+                Ok(n) => {
+                    buf.extend_from_slice(&tmp[..n]);
+                    if http_request_complete(&buf) {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    fn spawn_mock_toss(script: MockToss) -> (String, MockGuard) {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
+        let addr = listener.local_addr().expect("addr");
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                let Ok((mut sock, _)) = listener.accept() else {
+                    break;
+                };
+                if flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = sock.set_write_timeout(Some(Duration::from_secs(2)));
+                let req = read_http_request(&mut sock);
+                let (status, body) = if req.contains("/oauth2/token") {
+                    (script.token_status, script.token_body.clone())
+                } else if req.contains("/api/v1/accounts") {
+                    (200, script.accounts_body.clone())
+                } else if req.contains("/api/v1/holdings") {
+                    (200, r#"{"result":{"items":[]}}"#.to_string())
+                } else if req.contains("/api/v1/buying-power") {
+                    (
+                        200,
+                        r#"{"result":{"currency":"KRW","cashBuyingPower":"1000"}}"#.to_string(),
+                    )
+                } else {
+                    (404, r#"{"error":"not_found"}"#.to_string())
+                };
+                let raw = format!(
+                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(raw.as_bytes());
+                let _ = sock.flush();
+            }
+        });
+        (
+            format!("http://127.0.0.1:{}", addr.port()),
+            MockGuard {
+                stop,
+                addr,
+                thread: Some(thread),
+            },
+        )
+    }
+
+    fn assert_no_secret_keys(body: &Value, secret: &str) {
+        let dumped = serde_json::to_string(body).unwrap();
+        assert!(!dumped.contains(secret));
+        assert!(!dumped.contains("\"client_secret\""));
+        assert!(!dumped.contains("\"client_id\""));
+        assert!(!dumped.contains("\"account_seq\""));
+        assert!(!dumped.contains("\"access_token\""));
+        assert!(!dumped.contains("999900001111"));
+    }
+
+    #[tokio::test]
+    async fn omitted_account_seq_discovers_and_hides_the_number() {
+        let (base, _mock) = spawn_mock_toss(MockToss {
+            token_status: 200,
+            token_body: r#"{"access_token":"tok-test","expires_in":3600}"#.to_string(),
+            accounts_body:
+                r#"{"result":[{"accountNo":"999900001111","accountSeq":77,"accountType":"BROKERAGE"}]}"#
+                    .to_string(),
+        });
+        let dir = std::env::temp_dir().join(format!(
+            "w11a-discover-{}-{}",
+            std::process::id(),
+            base.rsplit(':').next().unwrap_or("0")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _lock = toss_env_lock().await;
+        let _guard = TossEnvGuard::apply(&[
+            ("TOSS_API_BASE_URL", Some(base.as_str())),
+            ("TOSS_CLIENT_ID", Some("cid-w11a")),
+            ("TOSS_CLIENT_SECRET", Some("sec-w11a-not-a-real-secret")),
+            ("TOSS_ACCOUNT_SEQ", Some("")),
+        ]);
+        let service = CockpitService::boot_with_paths(BootPaths {
+            resource_root: resolve_root(),
+            data_root: dir.clone(),
+        })
+        .expect("boot");
+        let secret = "sec-w11a-discover";
+        let saved = service
+            .save_toss_credentials_json(&json!({
+                "client_id": "cid-w11a",
+                "client_secret": secret
+            }))
+            .await
+            .expect("discover");
+        assert_eq!(saved["connected"], true);
+        assert!(saved.get("ok").is_none());
+        assert_no_secret_keys(&saved, secret);
+        let file = std::fs::read_to_string(dir.join(".env")).unwrap();
+        assert!(file.contains("TOSS_ACCOUNT_SEQ=77"));
+        assert!(file.contains(secret));
+        assert!(!file.contains("999900001111"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn oauth_403_saves_keys_without_seq_and_dry_run_leaves_the_file() {
+        let (base, _mock) = spawn_mock_toss(MockToss {
+            token_status: 403,
+            token_body: r#"{"error":"access_denied","error_description":"IP address not allowed"}"#
+                .to_string(),
+            accounts_body: r#"{"result":[]}"#.to_string(),
+        });
+        let dir = std::env::temp_dir().join(format!(
+            "w11a-ip-{}-{}",
+            std::process::id(),
+            base.rsplit(':').next().unwrap_or("0")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sentinel = b"SENTINEL_W11A=1\n";
+        std::fs::write(dir.join(".env"), sentinel).unwrap();
+        let _lock = toss_env_lock().await;
+        let _guard = TossEnvGuard::apply(&[
+            ("TOSS_API_BASE_URL", Some(base.as_str())),
+            ("TOSS_CLIENT_ID", Some("cid-w11a")),
+            ("TOSS_CLIENT_SECRET", Some("sec-w11a-not-a-real-secret")),
+            ("TOSS_ACCOUNT_SEQ", Some("")),
+        ]);
+        let service = CockpitService::boot_with_paths(BootPaths {
+            resource_root: resolve_root(),
+            data_root: dir.clone(),
+        })
+        .expect("boot");
+        let secret = "sec-w11a-ip";
+        let dry = service
+            .save_toss_credentials_json(&json!({
+                "client_id": "cid-w11a",
+                "client_secret": secret,
+                "dry_run": true
+            }))
+            .await
+            .expect("dry run");
+        assert_eq!(dry["ok"], false);
+        assert_eq!(dry["dry_run"], true);
+        assert_eq!(dry["connected"], false);
+        assert_eq!(dry["error"], "toss_ip_not_allowed");
+        assert_eq!(dry["connection_error_code"], "toss_ip_not_allowed");
+        assert_eq!(dry["unavailable_reason_code"], "toss_ip_not_allowed");
+        assert_eq!(
+            dry["summary"]["connection_error_code"],
+            "toss_ip_not_allowed"
+        );
+        assert_no_secret_keys(&dry, secret);
+        assert!(!dry["message"].as_str().unwrap().contains("저장했습니다"));
+        assert_eq!(std::fs::read(dir.join(".env")).unwrap(), sentinel);
+
+        let saved = service
+            .save_toss_credentials_json(&json!({
+                "client_id": "cid-w11a",
+                "client_secret": secret
+            }))
+            .await
+            .expect("save keys");
+        assert_eq!(saved["ok"], false);
+        assert_eq!(saved["connected"], false);
+        assert_eq!(saved["error"], "toss_ip_not_allowed");
+        assert_eq!(saved["connection_error_code"], "toss_ip_not_allowed");
+        assert_eq!(saved["unavailable_reason_code"], "toss_ip_not_allowed");
+        assert_eq!(
+            saved["summary"]["unavailable_reason_code"],
+            "toss_ip_not_allowed"
+        );
+        assert!(saved["summary"]["error_message"]
+            .as_str()
+            .unwrap()
+            .contains("허용 IP"));
+        assert_no_secret_keys(&saved, secret);
+        let file = std::fs::read_to_string(dir.join(".env")).unwrap();
+        assert!(file.contains("TOSS_CLIENT_ID=cid-w11a"));
+        assert!(file.contains(secret));
+        assert!(!file.contains("TOSS_ACCOUNT_SEQ="));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn oauth_401_is_auth_failed_and_readiness_returns_403_for_ip() {
+        let (base, _mock) = spawn_mock_toss(MockToss {
+            token_status: 401,
+            token_body:
+                r#"{"error":"invalid_client","error_description":"Client authentication failed."}"#
+                    .to_string(),
+            accounts_body: r#"{"result":[]}"#.to_string(),
+        });
+        let dir = std::env::temp_dir().join(format!(
+            "w11a-auth-{}-{}",
+            std::process::id(),
+            base.rsplit(':').next().unwrap_or("0")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _lock = toss_env_lock().await;
+        let _guard = TossEnvGuard::apply(&[
+            ("TOSS_API_BASE_URL", Some(base.as_str())),
+            ("TOSS_CLIENT_ID", Some("cid-w11a")),
+            ("TOSS_CLIENT_SECRET", Some("sec-w11a-not-a-real-secret")),
+            ("TOSS_ACCOUNT_SEQ", Some("")),
+        ]);
+        let service = CockpitService::boot_with_paths(BootPaths {
+            resource_root: resolve_root(),
+            data_root: dir.clone(),
+        })
+        .expect("boot");
+        let secret = "sec-w11a-auth";
+        let saved = service
+            .save_toss_credentials_json(&json!({
+                "client_id": "cid-w11a",
+                "client_secret": secret
+            }))
+            .await
+            .expect("auth fail");
+        assert_eq!(saved["ok"], false);
+        assert_eq!(saved["error"], "toss_auth_failed");
+        assert_eq!(saved["connection_error_code"], "toss_auth_failed");
+        assert_eq!(saved["summary"]["error"], "toss_auth_failed");
+        assert_no_secret_keys(&saved, secret);
+        let file = std::fs::read_to_string(dir.join(".env")).unwrap();
+        assert!(!file.contains("TOSS_ACCOUNT_SEQ="));
+
+        service.set_toss_auth_block(Some("toss_ip_not_allowed"));
+        let ready = service.toss_order_readiness_json(None).await;
+        assert_eq!(ready["enabled"], false);
+        assert_eq!(ready["error_code"], "toss_ip_not_allowed");
+        assert_eq!(ready["reason"], "toss_ip_not_allowed");
+        let buying = service.toss_buying_power_json().await.unwrap_err();
+        assert_eq!(buying.status, 403);
+        assert_eq!(buying.error, "toss_ip_not_allowed");
+        let now_ms = service.now_utc().timestamp_millis();
+        let submit = service
+            .submit_manual_order_json(&json!({
+                "user_confirmed": true,
+                "confirmed_at_ms": now_ms,
+                "client_order_id": "w11a-ip-block",
+                "symbol": "005930",
+                "side": "BUY",
+                "order_type": "LIMIT",
+                "quantity": "1",
+                "price": "70000",
+                "downside_acknowledged": true
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(submit.status, 403);
+        assert_eq!(submit.error, "toss_ip_not_allowed");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

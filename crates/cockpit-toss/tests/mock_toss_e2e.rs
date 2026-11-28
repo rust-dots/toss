@@ -194,6 +194,24 @@ async fn account_reads_enabled_succeed_with_header() {
     assert_eq!(holdings.items[0].symbol, "005930");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn accounts_are_bearer_only_when_sequence_is_absent() {
+    let mock = mock_server::spawn_mock_http();
+    let creds = TossCredentials {
+        client_id: "test-client-id".into(),
+        client_secret: "s_test-secret".into(),
+        account_seq: None,
+    };
+    let client =
+        TossReadOnlyRestClient::with_account_access(mock.base_url.clone(), creds, None, true);
+    let accounts = client.get_accounts().await.unwrap();
+    assert_eq!(accounts[0].account_seq, 1);
+    assert!(matches!(
+        client.get_holdings(None).await,
+        Err(TossError::AccountReadonlyDisabled)
+    ));
+}
+
 // ---------------------------------------------------------------------------
 // 2b. Read-only multi-ticker quotes
 // ---------------------------------------------------------------------------

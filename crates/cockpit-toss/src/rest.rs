@@ -624,10 +624,30 @@ impl TossReadOnlyRestClient {
         creds: crate::token::TossCredentials,
         enable_account_readonly: bool,
     ) -> Self {
-        let account_seq = creds.account_seq.clone();
+        Self::with_account_access(base_url, creds, None, enable_account_readonly)
+    }
+
+    /// Builds a read-only client with an explicit account sequence.
+    ///
+    /// `account_seq` of `Some(n)` with `n > 0` is the holdings header.
+    /// `None` uses a positive `creds.account_seq`. `Some(n)` with `n <= 0`
+    /// stores no header sequence. `get_accounts` stays bearer-only and still
+    /// runs when `enable_account_readonly` is true.
+    pub fn with_account_access(
+        base_url: impl Into<String>,
+        mut creds: crate::token::TossCredentials,
+        account_seq: Option<i64>,
+        enable_account_readonly: bool,
+    ) -> Self {
+        let header_seq = match account_seq {
+            Some(seq) if seq > 0 => Some(seq.to_string()),
+            Some(_) => None,
+            None => positive_account_seq(creds.account_seq.as_deref()),
+        };
+        creds.account_seq = header_seq.clone();
         let base_url = base_url.into();
         let tokens = Arc::new(TokenManager::new(base_url.clone(), creds));
-        Self::from_tokens(base_url, tokens, enable_account_readonly, account_seq)
+        Self::from_tokens(base_url, tokens, enable_account_readonly, header_seq)
     }
 
     /// Builds a client that shares an existing token manager.
@@ -1065,9 +1085,14 @@ impl TossReadOnlyRestClient {
         .await
     }
 
-    /// `GET /api/v1/accounts` — only when `enable_account_readonly == true`.
+    /// `GET /api/v1/accounts` — bearer token only, no account header.
+    ///
+    /// Still refused when `enable_account_readonly` is false, before any socket.
     pub async fn get_accounts(&self) -> Result<Vec<TossAccount>, TossError> {
-        self.get_json(RateGroup::Account, "/api/v1/accounts", &[], true)
+        if !self.inner.enable_account_readonly {
+            return Err(TossError::AccountReadonlyDisabled);
+        }
+        self.get_json(RateGroup::Account, "/api/v1/accounts", &[], false)
             .await
     }
 
@@ -1082,6 +1107,12 @@ impl TossReadOnlyRestClient {
         self.get_json(RateGroup::Asset, "/api/v1/holdings", &q, true)
             .await
     }
+}
+
+fn positive_account_seq(raw: Option<&str>) -> Option<String> {
+    let text = raw?.trim();
+    let seq = text.parse::<i64>().ok()?;
+    (seq > 0).then(|| seq.to_string())
 }
 
 /// Current UNIX time in milliseconds.

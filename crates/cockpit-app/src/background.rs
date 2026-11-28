@@ -5,7 +5,7 @@
 //! All loops are advisory-only data pumps: they collect, parse, gate and
 //! mark cells dirty. Nothing here touches an order surface.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -162,6 +162,9 @@ pub async fn refresh_public_krx_quotes(
         }
     }
     *service.market_data_mode.lock().unwrap() = "PUBLIC_KRX".to_string();
+    if count > 0 {
+        service.note_public_quote_success();
+    }
     let _ = service.recalculate_picks();
     count
 }
@@ -753,7 +756,14 @@ async fn poll_toss_live_round(
 ) -> bool {
     let quotes = match toss.fetch_multi_quotes_readonly(all_tickers).await {
         Ok(q) if !q.is_empty() => q,
-        _ => return false,
+        Ok(_) => {
+            service.record_toss_quote_round_failure(None);
+            return false;
+        }
+        Err(err) => {
+            service.record_toss_quote_round_failure(Some(&err));
+            return false;
+        }
     };
     {
         let mut prices = service.prices.lock().unwrap();
@@ -798,18 +808,32 @@ async fn poll_toss_live_round(
 
     let evaluator = C10CellEvaluator::new();
     let mut updated = false;
+    let mut attempted = false;
+    let mut orderbook_ok = true;
+    let mut investor_ok = true;
+    let mut program_ok = true;
+    let mut warnings_ok = true;
+    let mut short_ok = true;
     for ticker in &target_tickers {
         let last_price = quotes.get(ticker).copied().unwrap_or(0.0);
         if last_price <= 0.0 {
             continue;
         }
-        let orderbook = toss.get_orderbook(ticker).await.ok();
-        let investor_recs = toss
-            .get_investor_trading(ticker, Some(3))
-            .await
-            .ok()
-            .map(|p| p.records)
-            .unwrap_or_default();
+        attempted = true;
+        let orderbook = match toss.get_orderbook(ticker).await {
+            Ok(book) => Some(book),
+            Err(_) => {
+                orderbook_ok = false;
+                None
+            }
+        };
+        let investor_recs = match toss.get_investor_trading(ticker, Some(3)).await {
+            Ok(page) => page.records,
+            Err(_) => {
+                investor_ok = false;
+                Vec::new()
+            }
+        };
         let foreigner_net_buy = investor_recs
             .first()
             .and_then(|r| r.foreigner.net_buy_volume.trim().parse::<i64>().ok())
@@ -825,28 +849,37 @@ async fn poll_toss_live_round(
                     > 0
             })
             .count() as u32;
-        let program_net_buy = toss
-            .get_program_trades(ticker, Some(1))
-            .await
-            .ok()
-            .and_then(|p| p.records.into_iter().next())
-            .and_then(|r| r.arbitrage.net_buy_volume.trim().parse::<i64>().ok())
-            .unwrap_or(0);
-        let warnings: Vec<String> = toss
-            .get_stock_warnings(ticker)
-            .await
-            .ok()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|w| w.warning_type)
-            .collect();
-        let short_rate_pct = toss
-            .get_short_selling(ticker, Some(1))
-            .await
-            .ok()
-            .and_then(|p| p.records.into_iter().next())
-            .and_then(|r| r.short_selling_volume_rate)
-            .and_then(|s| s.trim().parse::<f64>().ok());
+        let program_net_buy = match toss.get_program_trades(ticker, Some(1)).await {
+            Ok(page) => page
+                .records
+                .into_iter()
+                .next()
+                .and_then(|r| r.arbitrage.net_buy_volume.trim().parse::<i64>().ok())
+                .unwrap_or(0),
+            Err(_) => {
+                program_ok = false;
+                0
+            }
+        };
+        let warnings: Vec<String> = match toss.get_stock_warnings(ticker).await {
+            Ok(rows) => rows.into_iter().map(|w| w.warning_type).collect(),
+            Err(_) => {
+                warnings_ok = false;
+                Vec::new()
+            }
+        };
+        let short_rate_pct = match toss.get_short_selling(ticker, Some(1)).await {
+            Ok(page) => page
+                .records
+                .into_iter()
+                .next()
+                .and_then(|r| r.short_selling_volume_rate)
+                .and_then(|s| s.trim().parse::<f64>().ok()),
+            Err(_) => {
+                short_ok = false;
+                None
+            }
+        };
 
         let signals = evaluator.evaluate_live(LiveMarketInputs {
             orderbook,
@@ -889,6 +922,21 @@ async fn poll_toss_live_round(
     if updated {
         let _ = service.persist_heatmap_dirty();
     }
+    let mut flow_ok = BTreeSet::new();
+    if attempted && orderbook_ok {
+        flow_ok.insert("C10-06".to_string());
+    }
+    if attempted && investor_ok {
+        flow_ok.insert("C10-03".to_string());
+        flow_ok.insert("C10-04".to_string());
+    }
+    if attempted && program_ok {
+        flow_ok.insert("C10-05".to_string());
+    }
+    if attempted && warnings_ok && short_ok {
+        flow_ok.insert("C10-10".to_string());
+    }
+    service.record_toss_quote_round_success(flow_ok);
     *service.market_data_mode.lock().unwrap() = "LIVE_TOSS".to_string();
     let _ = service.recalculate_picks();
     true
@@ -933,6 +981,7 @@ async fn run_toss_round(
     refresh_public: bool,
 ) {
     let _round = state.service.toss_round_gate.lock().await;
+    state.service.discover_account_seq_if_missing().await;
     if let Some(client) = state.service.current_toss_rest() {
         if !poll_toss_live_round(
             &state.service,

@@ -42,6 +42,9 @@ pub fn collection_error_label(code: &str) -> &'static str {
         "UNOFFICIAL_ONLY" => "비공식만",
         "NO_VERIFIED_RECORDS" => "미수집",
         "STALE" => "지연초과",
+        "TOSS_IP_NOT_ALLOWED" | "IP_NOT_ALLOWED" => "IP차단",
+        "AUTH_REQUIRED" => "인증필요",
+        "WAITING_KEY" => "키대기",
         _ => "미수집",
     }
 }
@@ -72,6 +75,34 @@ impl CellCollectionTruth {
             error_reason_code: None,
             verified_sources: sources,
             last_verified_at: Some(last_verified_at),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collection_error_label;
+
+    #[test]
+    fn wave11_labels_stay_within_four_characters() {
+        assert_eq!(collection_error_label("TOSS_IP_NOT_ALLOWED"), "IP차단");
+        assert_eq!(collection_error_label("IP_NOT_ALLOWED"), "IP차단");
+        assert_eq!(collection_error_label("AUTH_REQUIRED"), "인증필요");
+        assert_eq!(collection_error_label("WAITING_KEY"), "키대기");
+        for code in [
+            "KEY_MISSING",
+            "CIRCUIT_OPEN",
+            "FETCH_FAILED",
+            "SYNTHETIC_ONLY",
+            "UNOFFICIAL_ONLY",
+            "NO_VERIFIED_RECORDS",
+            "STALE",
+            "TOSS_IP_NOT_ALLOWED",
+            "IP_NOT_ALLOWED",
+            "AUTH_REQUIRED",
+            "WAITING_KEY",
+        ] {
+            assert!(collection_error_label(code).chars().count() <= 4, "{code}");
         }
     }
 }
