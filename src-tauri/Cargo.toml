@@ -8,6 +8,9 @@ build = "build.rs"
 description = "Radial Intelligence Cockpit desktop shell (Tauri v2, 100% read-only Zero Order Surface)"
 license = "MIT"
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 tauri = { version = "2", features = [] }
 cockpit-app = { path = "../crates/cockpit-app" }
