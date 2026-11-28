@@ -17,6 +17,7 @@
 
 pub mod cells;
 pub mod error;
+pub mod public_quotes;
 pub mod rate_limit;
 pub mod rest;
 pub mod shadow;
@@ -25,6 +26,9 @@ pub mod ws;
 
 pub use cells::{C10CellEvaluator, C10Signals};
 pub use error::TossError;
+pub use public_quotes::{
+    parse_yahoo_chart_quote, yahoo_symbol_for_krx, PublicQuoteClient, PublicQuoteSnapshot,
+};
 pub use rate_limit::{RateGroup, TossRateLimiter};
 pub use rest::TossReadOnlyRestClient;
 pub use shadow::{ShadowFeed, ShadowSnapshot};
