@@ -8,7 +8,12 @@ interface DecisionDeskProps {
   chosenTicker?: string;
   onChooseTicker: (ticker: string) => void;
   emptyReason: string;
-  referenceOnly: boolean;
+  pickMode: "actionable" | "reference" | "blocked";
+  keysConfigured?: boolean;
+  needsSetup?: boolean;
+  accountBusy?: boolean;
+  ipBlocked?: boolean;
+  onRecheckToss?: () => void;
   traceTicker: string | null;
   sellReview: { ticker: string; request: number } | null;
   playbooks: HoldingPlaybook[];
@@ -27,7 +32,8 @@ interface DecisionDeskProps {
 }
 
 export function DecisionDesk({
-  picks, chosenTicker, onChooseTicker, emptyReason, referenceOnly, traceTicker, sellReview, playbooks, dartReady, regularSessionOpen,
+  picks, chosenTicker, onChooseTicker, emptyReason, pickMode, traceTicker, sellReview, playbooks, dartReady, regularSessionOpen,
+  keysConfigured, needsSetup, accountBusy, ipBlocked, onRecheckToss,
   accountStatus, accountRevision, actions, offline, orders, ledger, onOrdersChange, onTrace, onEvidence, onOpenTossConnect,
 }: DecisionDeskProps): JSX.Element {
   const [refresh, setRefresh] = useState(0);
@@ -36,8 +42,26 @@ export function DecisionDesk({
   const held = sellReview
     ? playbooks.find((row) => row.ticker === sellReview.ticker && row.kind === "HOLDING")
     : undefined;
-  const pick = picks.find(({ stock }) => stock.ticker === chosenTicker) ?? picks[0];
-  const stock = pick?.stock;
+  const pick = pickMode !== "actionable" ? undefined : picks.find(({ stock }) => stock.ticker === chosenTicker) ?? picks[0];
+  const symbol = held?.ticker ?? pick?.stock.ticker;
+  const shouldRead = !offline && !["unconfigured", "checking", "error", "offline"].includes(accountStatus) && (symbol !== undefined || orders.length > 0);
+  const key = JSON.stringify([symbol, accountRevision, refresh, shouldRead]);
+  useEffect(() => {
+    if (!shouldRead) return;
+    let current = true;
+    void actions.getTossOrderReadiness(symbol).then((data) => {
+      if (current) setReadinessResult({ key, data });
+    }).catch(() => {
+      if (current) setReadinessResult({ key, error: "계좌 정보를 확인하지 못했습니다." });
+    });
+    return () => { current = false; };
+  }, [actions, key, shouldRead, symbol]);
+  const readiness = readinessResult?.key === key ? readinessResult : undefined;
+  const sessionOpen = regularSessionOpen === false || readiness?.data?.regular_session_open === false
+    ? false : readiness?.data?.regular_session_open ?? regularSessionOpen;
+
+  const boardMode = pickMode === "actionable" && sessionOpen === false ? "reference" : pickMode;
+  const stock = boardMode === "actionable" ? pick?.stock : undefined;
   const plan = stock?.downside_shield;
 
   let selection: OrderSelection | null = null;
@@ -59,31 +83,15 @@ export function DecisionDesk({
       buyBlock: !dartReady ? "DART 공시 신선도 확인 중 · 신규 매수 차단" : undefined,
     };
   }
-  const symbol = selection?.ticker;
-  const shouldRead = !offline && !["unconfigured", "checking", "error", "offline"].includes(accountStatus) && (symbol !== undefined || orders.length > 0);
-  const key = JSON.stringify([symbol, accountRevision, refresh, shouldRead]);
-  useEffect(() => {
-    if (!shouldRead) return;
-    let current = true;
-    void actions.getTossOrderReadiness(symbol).then((data) => {
-      if (current) setReadinessResult({ key, data });
-    }).catch(() => {
-      if (current) setReadinessResult({ key, error: "계좌 정보를 확인하지 못했습니다." });
-    });
-    return () => { current = false; };
-  }, [actions, key, shouldRead, symbol]);
-  const readiness = readinessResult?.key === key ? readinessResult : undefined;
-  const sessionOpen = regularSessionOpen === false || readiness?.data?.regular_session_open === false
-    ? false : readiness?.data?.regular_session_open ?? regularSessionOpen;
-
   return (
     <div className="decision-desk" data-testid="decision-desk">
       <KospiPrimePicks picks={picks} selectedTicker={held ? undefined : stock?.ticker}
-        traceTicker={traceTicker} referenceOnly={referenceOnly} emptyReason={emptyReason}
+        traceTicker={traceTicker} pickMode={boardMode} regularSessionOpen={sessionOpen} emptyReason={emptyReason}
         onSelect={onChooseTicker} onTrace={onTrace} onEvidence={onEvidence} />
       <ManualOrderWindow key={JSON.stringify([symbol, selection?.side, offline, accountRevision, held ? sellReview?.request : null])}
         selection={selection} readiness={readiness?.data} readinessMessage={readiness?.error}
-        accountStatus={accountStatus} regularSessionOpen={sessionOpen} offline={offline} actions={actions}
+        accountStatus={accountStatus} keysConfigured={keysConfigured} needsSetup={needsSetup} accountBusy={accountBusy}
+        ipBlocked={ipBlocked} onRecheckToss={onRecheckToss} regularSessionOpen={sessionOpen} offline={offline} actions={actions}
         refreshingAccount={shouldRead && !readiness} onRefreshAccount={() => setRefresh((n) => n + 1)}
         onOpenTossConnect={onOpenTossConnect} orders={orders} ledger={ledger} onOrdersChange={onOrdersChange} />
     </div>

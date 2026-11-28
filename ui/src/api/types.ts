@@ -50,6 +50,7 @@ export type TossConnectionIssue =
   | "credential_connect_failed";
 
 export interface AccountSummaryView {
+  keysConfigured?: boolean;
   status: AccountStatus;
   asOf: string | null;
   cashBalanceKrw: string | null;
@@ -231,6 +232,8 @@ export interface PromisingSectorDeskReport {
 }
 
 export interface TossOrderReadiness {
+  keys_configured?: boolean;
+  connection_error_code?: TossConnectionIssue;
   enabled: boolean;
   has_trading_scope: boolean;
   account_bound: boolean;
@@ -312,6 +315,9 @@ export interface PicksResponse {
 }
 
 export interface RecommendedPickView {
+  mine_cells_clear?: boolean;
+  dart_fresh?: boolean;
+  evidence_mode?: string;
   rank: number; // 1..3
   ticker: string;
   name_ko: string;
@@ -493,7 +499,7 @@ export interface TickMessage {
   tick_seq: number;
   ts_ms: number;
   kst_phase: string;
-  dart_fail_closed: boolean;
+  dart_fail_closed?: boolean;
   market_data_mode?: MarketDataMode;
   dart_fresh?: boolean;
   dart_age_sec?: number | null;

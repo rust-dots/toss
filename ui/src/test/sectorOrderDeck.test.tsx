@@ -40,7 +40,7 @@ function Fixture({ actions, offline = false, mine = false, sessionOpen = true, s
       riskCells={new Set()} traceLitCells={new Set()} traceMode={false}
       onCellClick={vi.fn()} onCellHover={vi.fn()} onSelectSector={setSector} />
     <span data-testid="sector-evidence">{sector}</span>
-    <DecisionDesk picks={picks} chosenTicker={selected} onChooseTicker={setSelected} emptyReason="관망" referenceOnly={!sessionOpen}
+    <DecisionDesk picks={picks} chosenTicker={selected} onChooseTicker={setSelected} emptyReason="관망" pickMode={sessionOpen ? "actionable" : "reference"}
       traceTicker={null} sellReview={sell ? { ticker: "005930", request: 1 } : null} playbooks={demoHoldingPlaybooks()}
       dartReady={!mine} regularSessionOpen={sessionOpen} accountStatus={offline ? "offline" : "connected"} accountRevision={0}
       offline={offline} actions={actions} orders={orders} ledger={ledger.current} onOrdersChange={setOrders}
@@ -100,6 +100,17 @@ describe("KOSPI 대형주와 토스 수동 주문", () => {
     await pane.findByText(/취소 접수$/);
     expect(actions.cancelManualOrder).toHaveBeenCalledTimes(1);
     expect(actions.cancelManualOrder).toHaveBeenCalledWith("example-1", expect.objectContaining({ user_confirmed: true }));
+  });
+
+  it("계좌 준비 조회에서 정규장 종료를 확인하면 후보를 참고로 전환하고 BUY 초안을 비운다", async () => {
+    const actions = mockActions();
+    actions.getTossOrderReadiness.mockResolvedValue({ ...(await actions.getTossOrderReadiness()), regular_session_open: false } as
+      Awaited<ReturnType<typeof actions.getTossOrderReadiness>>);
+    render(<Fixture actions={actions} />);
+    await screen.findByText("종목을 선택하세요");
+    expect(screen.getByTestId("kospi-prime-picks")).toHaveAttribute("data-pick-mode", "reference");
+    expect(screen.getByTestId("manual-order-confirm")).toBeDisabled();
+    expect(actions.submitManualOrder).not.toHaveBeenCalled();
   });
 
   it("오프라인은 계좌 조회와 제출을 잠그고 매도 알림으로 SELL을 열 수 있다", () => {
@@ -167,7 +178,7 @@ describe("KOSPI 대형주와 토스 수동 주문", () => {
   it("정규장 외에는 별도 확인을 요구하고, 브로커 종료 거부 후 확인을 다시 요구한다", async () => {
     const actions = mockActions();
     actions.submitManualOrder.mockRejectedValueOnce(new Error("regular_session_closed"));
-    render(<Fixture actions={actions} sessionOpen={false} />);
+    render(<Fixture actions={actions} sessionOpen={false} sell />);
     await screen.findByText("토스 주문 권한 확인");
     const confirm = screen.getByRole("checkbox", { name: /위 종목/ });
     const submit = screen.getByTestId("manual-order-confirm");

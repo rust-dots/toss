@@ -1,37 +1,28 @@
-import type { KeyboardEvent } from "react";
-import type { HubTabId } from "../data/cells";
+import type { ConnectorsSummary, ScorecardResponse } from "../api/types";
+import type { ReactNode } from "react";
 
-export type HubMode = HubTabId | "holdings";
-const MODES: { id: HubMode; labelKo: string }[] = [
-  { id: "cockpit", labelKo: "메인" },
-  { id: "situation", labelKo: "1H 정세" },
-  { id: "scorecard", labelKo: "전진 채점" },
-  { id: "health", labelKo: "커넥터 헬스" },
-  { id: "breaking", labelKo: "속보 데스크" },
-  { id: "holdings", labelKo: "보유종목 감시" },
-];
-
-export function HubModeSwitcher({ mode, onChange }: { mode: HubMode; onChange: (mode: HubMode) => void }): JSX.Element {
-  function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
-    let nextIndex: number;
-    switch (event.key) {
-      case "ArrowLeft": nextIndex = (index - 1 + MODES.length) % MODES.length; break;
-      case "ArrowRight": nextIndex = (index + 1) % MODES.length; break;
-      case "Home": nextIndex = 0; break;
-      case "End": nextIndex = MODES.length - 1; break;
-      default: return;
-    }
-    event.preventDefault();
-    const next = MODES[nextIndex].id;
-    onChange(next);
-    document.getElementById(`hub-tab-${next}`)?.focus();
-  }
-
-  return <nav className="hub-tabs" aria-label="상황실 보기" role="tablist" data-testid="hub-mode-switcher" data-flow-mask="text">
-    {MODES.map(({ id, labelKo }, index) => (
-      <button key={id} id={`hub-tab-${id}`} data-testid={`hub-tab-${id}`} className={`hub-tab${mode === id ? " active" : ""}`}
-        type="button" role="tab" aria-selected={mode === id} aria-controls={`hub-panel-${id}`}
-        tabIndex={mode === id ? 0 : -1} onClick={() => onChange(id)} onKeyDown={(event) => navigate(event, index)}>{labelKo}</button>
-    ))}
-  </nav>;
+export function CommandTelemetryBar({ children, scorecard, summary, onScore, onHealth, scoreError }: {
+  children: ReactNode;
+  scorecard: ScorecardResponse | null;
+  summary?: ConnectorsSummary;
+  onScore: () => void;
+  onHealth: () => void;
+  scoreError?: boolean;
+}): JSX.Element {
+  const score = scorecard?.summary;
+  const health = summary?.total ? summary : undefined;
+  return <section className="command-telemetry-bar" data-testid="command-telemetry-bar" data-flow-mask="text" aria-label="상황 지표">
+    <div data-testid="telemetry-situation">{children}</div>
+    <button type="button" data-testid="telemetry-scorecard" onClick={onScore}>
+      <span className="telemetry-label">전진 채점</span>
+      <strong className="scorecard-summary" data-testid="scorecard-summary">{score?.total_scored ?
+        `적중 ${score.hit_rate_pct.toFixed(1)}%` : scoreError ? "조회 실패" : "채점 대기"}</strong>
+      <small>{score?.total_scored ? `${score.total_scored}건 · 평균 ${score.avg_return_pct.toFixed(2)}%` : "완료 " + (score?.total_scored ?? "—") + "건"}</small>
+    </button>
+    <button type="button" data-testid="telemetry-health" data-flow-mask="text" onClick={onHealth}>
+      <span className="telemetry-label">커넥터 헬스</span>
+      <strong data-testid="connector-health-summary" data-flow-mask="text">검증 {health?.verified_live_ok ?? "—"}/{health?.total ?? "—"} · 오류 {health?.error_count ?? "—"}</strong>
+      <small>키 대기 {health?.waiting_key ?? "—"}</small>
+    </button>
+  </section>;
 }

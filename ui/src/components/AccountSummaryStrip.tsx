@@ -19,13 +19,26 @@ function krw(value: string | null, signed = false): string {
   return `${sign}${whole.toLocaleString("ko-KR")}${suffix ? `.${suffix}` : ""}원`;
 }
 
+function compactKrw(value: string | null, signed = false): string {
+  if (!value || !Number.isFinite(Number(value)) || Math.abs(Number(value)) < 1_000_000) return krw(value, signed);
+  return new Intl.NumberFormat("ko-KR", { notation: "compact", maximumFractionDigits: 2,
+    signDisplay: signed ? "exceptZero" : "auto" }).format(Number(value)) + "원";
+}
+
+export function needsKeySetup(model: AccountSummaryView): boolean {
+  return model.keysConfigured === false || (model.keysConfigured === undefined &&
+    !!model.missingNames?.some((name) => name === "TOSS_CLIENT_ID" || name === "TOSS_CLIENT_SECRET"));
+}
+
 function tone(value: string | null): string {
   return Number(value) > 0 ? "signal-good" : Number(value) < 0 ? "signal-risk" : "";
 }
 
-export function AccountSummaryStrip({ model, onOpenConnect }: {
+export function AccountSummaryStrip({ model, onOpenConnect, onRecheck, busy }: {
   model: AccountSummaryView;
   onOpenConnect: () => void;
+  onRecheck?: () => void;
+  busy?: boolean;
 }): JSX.Element {
   const rate = model.returnPct === null ? null : Number(model.returnPct);
   const rateText = rate === null ? "—" : `${rate > 0 ? "+" : ""}${rate.toFixed(2)}%`;
@@ -37,19 +50,19 @@ export function AccountSummaryStrip({ model, onOpenConnect }: {
       <div className="account-metric">
         <span>예수금 (잔액)</span>
         <strong data-testid="account-cash-balance" title={model.cashBalanceKrw === null
-          ? model.cashUnavailableReason ?? (model.status === "connected" ? "예수금 조회 미지원" : model.unavailableReason) : undefined}>
-          {krw(model.cashBalanceKrw)}
+          ? model.cashUnavailableReason ?? (model.status === "connected" ? "예수금 조회 미지원" : model.unavailableReason) : krw(model.cashBalanceKrw)}>
+          {compactKrw(model.cashBalanceKrw)}
         </strong>
         {model.cashBalanceKrw === null && model.status === "connected" && <small>예수금 조회 미지원</small>}
       </div>
       <div className="account-metric">
-        <span>총평가금액{scope && <small> · {scope}</small>}</span>
-        <strong data-testid="account-total-valuation">{krw(model.totalValuationKrw)}</strong>
+        <span title={scope ?? undefined}>총평가금액</span>
+        <strong data-testid="account-total-valuation" title={[krw(model.totalValuationKrw), scope].filter(Boolean).join(" · ")}>{compactKrw(model.totalValuationKrw)}</strong>
       </div>
       <div className="account-metric">
         <span>평가손익 · 수익률</span>
         <div className="account-pnl">
-          <strong data-testid="account-unrealized-pnl" className={tone(model.unrealizedPnlKrw)}>{krw(model.unrealizedPnlKrw, true)}</strong>
+          <strong data-testid="account-unrealized-pnl" className={tone(model.unrealizedPnlKrw)} title={krw(model.unrealizedPnlKrw, true)}>{compactKrw(model.unrealizedPnlKrw, true)}</strong>
           <strong data-testid="account-return-pct" className={tone(model.returnPct)}>{rateText}</strong>
         </div>
       </div>
@@ -61,7 +74,11 @@ export function AccountSummaryStrip({ model, onOpenConnect }: {
           {model.asOf && (model.status === "error" || model.status === "limited") &&
             (model.cashBalanceKrw !== null || model.totalValuationKrw !== null) ? " · 지연" : ""}
         </span>
-        <button type="button" className="tb-btn" data-testid="toss-connect-settings" onClick={onOpenConnect}>토스 API 연결 설정</button>
+        <button type="button" className="tb-btn" data-testid="toss-connect-settings" disabled={busy} onClick={() => {
+          onOpenConnect();
+          if (model.status !== "offline" && !needsKeySetup(model)) onRecheck?.();
+        }}>{model.connectionIssue === "toss_ip_not_allowed" ? "허용 IP 상태" : needsKeySetup(model) ? "토스 API 연결 설정"
+          : model.keysConfigured ? "연결 재확인" : "연결 상태 확인"}</button>
       </div>
     </section>
   );

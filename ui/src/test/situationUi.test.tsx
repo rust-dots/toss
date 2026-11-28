@@ -79,7 +79,7 @@ function renderHoldings(over: Partial<Parameters<typeof HoldingsTab>[0]> = {}): 
 }
 
 function renderPicks(recommendation = mkPick()): void {
-  render(<KospiPrimePicks picks={[{ stock: demoSectorDesk().active_sector_stocks[0], recommendation, evidence: [] }]}
+  render(<KospiPrimePicks pickMode="actionable" picks={[{ stock: demoSectorDesk().active_sector_stocks[0], recommendation, evidence: [] }]}
     emptyReason="관망" onSelect={vi.fn()} onTrace={vi.fn()} onEvidence={vi.fn()} />);
 }
 

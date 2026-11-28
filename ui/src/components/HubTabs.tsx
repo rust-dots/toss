@@ -1,11 +1,12 @@
 /** 보유 감시·정세·채점·커넥터·속보 보기와 원천 근거 패널. */
 
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { JARVIS_READ_ONLY_NOTICE } from "../api/client";
 import type {
   BreakingFlashVerdict,
   CellDeltaItem,
+  CellView,
   ConnectorHealthResponse,
   ConnectorsSummary,
   EvidenceHeadline,
@@ -20,6 +21,7 @@ import type {
   DeskSellAlertItem,
   WatchlistHoldingView,
 } from "../api/types";
+import { verifiedFlashCells } from "./SignalConvergenceCore";
 import { CELL_BY_ID } from "../data/cells";
 import { CompactPager, ConnectorStatusRibbon, pageWindow, RegimeThermometer, SectorMomentumBars, WinRateDonut } from "./VizWidgets";
 
@@ -268,7 +270,7 @@ function FixedOverlay({ anchor, drawer, onClose, children }: {
     };
   }, [anchor, drawer]);
   return <div ref={panel} className={`fixed-overlay${drawer ? " detail-drawer" : ""}`}
-    onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
+    onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); } }}>
     {children}
   </div>;
 }
@@ -588,7 +590,7 @@ export function EvidenceDrawer({ anchor, onClose, children }: {
   onClose: () => void;
   children: ReactNode;
 }): JSX.Element {
-  return createPortal(<FixedOverlay anchor={anchor} drawer onClose={onClose}>{children}</FixedOverlay>, document.body);
+  return createPortal(<FixedOverlay anchor={anchor} drawer onClose={onClose}>{children}</FixedOverlay>, anchor.closest("dialog") ?? document.body);
 }
 
 export function EvidenceStrip(props: {
@@ -922,4 +924,103 @@ export function HealthTab(props: { health: ConnectorHealthResponse | null; summa
       <CompactPager {...page} label="커넥터 페이지" onPage={setPage} />
     </div>
   );
+}
+
+const TALL_HUB = "(min-width: 1800px) and (min-height: 1366px)";
+function subscribeHubSize(change: () => void): () => void {
+  const media = window.matchMedia?.(TALL_HUB);
+  media?.addEventListener("change", change);
+  return () => media?.removeEventListener("change", change);
+}
+
+export function HoldingsStrip({ holdings, playbooks, sellAlerts = [], watchAlert, onReviewSell, onOpen }: Pick<HoldingsTabProps,
+  "holdings" | "playbooks" | "sellAlerts" | "watchAlert" | "onReviewSell"> & { onOpen: () => void }): JSX.Element {
+  const tall = useSyncExternalStore(subscribeHubSize, () => window.matchMedia?.(TALL_HUB).matches ?? false);
+  const levels = ["NONE", "WATCH", "WARN", "ALERT", "ROTATE"];
+  const urgencies = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
+  const rows = holdings.filter((holding) => holding.active).map((holding) => {
+    const kind = holding.kind ?? "HOLDING";
+    const book = playbooks.find((pb) => pb.holding_id === holding.id) ??
+      playbooks.find((pb) => !pb.holding_id && pb.ticker === holding.ticker && pb.kind === kind);
+    const alert = kind === "HOLDING" ? sellAlerts.find((item) => item.ticker === holding.ticker) : undefined;
+    const level = Math.max(0, ...[holding.alert_level, book?.alert_level, alert?.alert_level,
+      watchAlert?.ticker === holding.ticker ? watchAlert.level : undefined].map((value) => levels.indexOf(value ?? "")));
+    const urgency = Math.max(urgencies.indexOf(book?.urgency ?? ""), urgencies.indexOf(alert?.urgency ?? ""));
+    return { holding, kind, book, alert, level, urgency };
+  }).sort((a, b) => b.level - a.level || b.urgency - a.urgency || Number(b.holding.is_focus) - Number(a.holding.is_focus) ||
+    a.holding.ticker.localeCompare(b.holding.ticker) || a.holding.id.localeCompare(b.holding.id));
+  const visible = rows.slice(0, tall ? 4 : 2);
+  const alerts = rows.filter((r) => r.level > 0 || r.urgency >= 2);
+  const watchCount = rows.filter((r) => r.kind === "WATCH").length;
+  const notice = visible.find((r) => r.book?.read_only_notice_ko)?.book?.read_only_notice_ko;
+  return <section className="holdings-strip" aria-label="보유종목 감시" data-testid="holdings-playbook-strip" data-flow-mask="text"
+    data-total={rows.length} data-visible={visible.length} data-alert-total={alerts.length}>
+    <header><strong>보유 {rows.length - watchCount} · 감시 {watchCount}</strong>
+      <span>경보 {alerts.length} · 표시 외 {alerts.filter((row) => !visible.includes(row)).length}</span>
+      {watchAlert && <b title={watchAlert.message_ko ?? undefined}>{watchAlert.ticker} {watchAlert.level}</b>}
+      <button type="button" data-testid="holdings-details" onClick={onOpen}>관리·전체</button></header>
+    {!rows.length && <div className="holding-empty">등록 종목 없음</div>}
+    {visible.map(({ holding, kind, book, level, alert }) => <div key={holding.id} data-testid="holding-watch-row" data-holding-id={holding.id}>
+      <strong>{holding.name_ko} <small>{kind === "WATCH" ? "감시" : "보유"}</small></strong>
+      <span>{(alert?.pnl_pct ?? book?.pnl_pct)?.toFixed(2) ?? "—"}%</span>
+      <span>{levels[level]} · {actionLabelKo(alert?.action ?? book?.action ?? "관찰")}</span>
+      <span>손절 {won(alert?.stop_loss_ref ?? book?.stop_loss_ref)}</span>
+      {kind === "HOLDING" && book?.kind === "HOLDING" && <button type="button" onClick={() => onReviewSell(holding.ticker)}>수동 매도 검토</button>}
+    </div>)}
+    <footer title={notice}>{notice || "읽기 전용 · 보유종목 대응책"}</footer>
+  </section>;
+}
+
+export function BreakingStrip({ flashes, cells, onTrace, onOpen }: {
+  flashes?: readonly BreakingFlashVerdict[];
+  cells: ReadonlyMap<string, CellView>;
+  onTrace: (flash: BreakingFlashVerdict, stock: FlashStockSelection, ids: string[]) => void;
+  onOpen: () => void;
+}): JSX.Element {
+  return <section className="breaking-strip" data-testid="breaking-news-strip" data-flow-mask="text" aria-label="속보 데스크">
+    {(["buy", "avoid"] as const).map((side) => {
+      const seen = new Set<string>();
+      const rows = [...(flashes ?? [])].flatMap((flash) =>
+        (side === "buy" ? flash.buy_candidates : flash.sell_avoid_candidates).flatMap((stock) => {
+          const ids = verifiedFlashCells(flash, stock.matched_cells.length ? stock.matched_cells : flash.matched_cells, cells);
+          if (!ids.length || (side === "buy" && (stock.is_mine || ids.some((id) => CELL_BY_ID.get(id)?.isMineShield)))) return [];
+          return [{ flash, stock, ids }];
+        })).sort((a, b) => b.flash.published_at.localeCompare(a.flash.published_at) || b.flash.quality_score - a.flash.quality_score ||
+          a.flash.flash_id.localeCompare(b.flash.flash_id) || a.stock.ticker.localeCompare(b.stock.ticker))
+        .filter(({ flash, stock }) => {
+          const key = JSON.stringify([flash.url || flash.title, stock.ticker]);
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+      const first = rows[0];
+      return <div data-testid={"breaking-" + side} key={side} data-count={rows.length}>
+        <button type="button" onClick={onOpen}><strong>{side === "buy" ? "매수 관찰" : "회피·매도 경계"}</strong>
+          <small>{first && new Date(first.flash.published_at).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false })} · {rows.length}건</small></button>
+        {first ? <button type="button" title={first.flash.title} onClick={() => onTrace(first.flash, first.stock, first.ids)}>
+          {first.stock.name_ko} · {first.stock.action === "SELL_HELD" ? "매도 검토" : side === "buy" ? "관찰" : "진입 경계"}
+          <small className="flash-source">{first.flash.title}</small></button> : <span>{side === "buy" ? "매수 속보 없음" : "회피 속보 없음"}</span>}
+      </div>;
+    })}
+  </section>;
+}
+
+export function HubDetails({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }): JSX.Element {
+  const panel = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = panel.current;
+    const previous = document.activeElement;
+    if (typeof dialog?.showModal === "function") dialog.showModal();
+    else dialog?.setAttribute("open", "");
+    dialog?.querySelector("button")?.focus({ preventScroll: true });
+    return () => {
+      if (dialog?.open && typeof dialog.close === "function") dialog.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+  return createPortal(<dialog ref={panel} className="hub-details" aria-label={title} aria-modal="true"
+    onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }}
+    onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) onClose(); }}>
+    <header><h2>{title}</h2><button type="button" onClick={onClose}>닫기</button></header>{children}
+  </dialog>, document.body);
 }

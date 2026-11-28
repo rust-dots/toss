@@ -673,6 +673,37 @@ describe("Wave 10 account and verified signals", () => {
     expect(tauriInvoke).toHaveBeenCalledWith("get_account_summary", {});
   });
 
+  it("uses an explicit force refresh on both transports and preserves saved-key state on failures", async () => {
+    const failure = { keys_configured: true, connected: false, unavailable_reason_code: "toss_ip_not_allowed",
+      client_secret: "synthetic-value" };
+    const fetchFn = vi.fn(async () => Response.json(failure, { status: 403 }));
+    const tauriInvoke = vi.fn().mockRejectedValue(failure);
+    for (const client of [mkClient({ fetchFn }), mkClient({ hasTauri: () => true, tauriInvoke })]) {
+      const result = await client.getAccountSummary(true);
+      expect(result).toMatchObject({ keysConfigured: true, status: "error", connectionIssue: "toss_ip_not_allowed" });
+      expect(JSON.stringify(result)).not.toMatch(/client_secret|synthetic-value/);
+    }
+    expect(fetchFn).toHaveBeenCalledWith(expect.stringMatching(/\/api\/v1\/account\/summary\?refresh=1$/),
+      expect.objectContaining({ cache: "no-store" }));
+    expect(tauriInvoke).toHaveBeenCalledWith("get_account_summary", { refresh: true });
+  });
+
+  it("uses only explicit booleans from nested or root fields, including legacy readiness", async () => {
+    expect(normalizeAccountSummary({ keys_configured: true, account: { keysConfigured: false } }).keysConfigured).toBe(false);
+    expect(normalizeAccountSummary({ keysConfigured: true, summary: { keys_configured: "false" } }).keysConfigured).toBe(true);
+    expect(normalizeAccountSummary({ connected: true, keysConfigured: "true" }).keysConfigured).toBeUndefined();
+    const fetchFn = vi.fn().mockResolvedValueOnce(new Response("", { status: 404 })).mockResolvedValueOnce(Response.json({
+      keys_configured: true, readiness: { connection_error_code: "toss_ip_not_allowed", account_summary: { connected: false } },
+    }));
+    expect(await mkClient({ fetchFn }).getAccountSummary(true)).toMatchObject({
+      status: "error", connectionIssue: "toss_ip_not_allowed", keysConfigured: true,
+    });
+    for (const value of [false, true]) {
+      const api = mkClient({ tauriInvoke: vi.fn().mockResolvedValue({ readiness: { keysConfigured: value } }), hasTauri: () => true });
+      expect((await api.getTossOrderReadiness()).keys_configured).toBe(value);
+    }
+  });
+
   it("falls back to readiness on a legacy route and reports only known missing environment names", async () => {
     const fetchFn = vi.fn()
       .mockResolvedValueOnce(new Response("missing", { status: 404 }))

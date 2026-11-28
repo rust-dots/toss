@@ -81,7 +81,7 @@ describe("레이아웃 구성", () => {
     }
     expect(css).toMatch(/grid-area:\s*hub/);
     expect(css).toContain('--signal-green: #00E676');
-    expect(css).toContain('--signal-red: #FF1744');
+    expect(css).toContain('--signal-red: #FF5252');
     expect(css).not.toContain("repeating-linear-gradient");
     expect(css).toContain("var(--rail-width) var(--conduit-w) minmax(0, 1fr) var(--conduit-w) var(--rail-width)");
   });

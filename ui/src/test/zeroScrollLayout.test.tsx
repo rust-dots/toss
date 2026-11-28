@@ -16,8 +16,8 @@ describe("고정 높이 탭", () => {
     const css = readFileSync(join(__dirname, "../styles/glass.css"), "utf8");
     expect(css).not.toMatch(/\boverflow(?:-[xy])?\s*:\s*(?:auto|scroll)\b/);
     expect(css).toMatch(/\.fixed-overlay\s*\{[^}]*position:\s*fixed/);
-    expect(css).toMatch(/\.decision-desk\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
-    expect(css).toMatch(/\.center-hub\s*\{[^}]*grid-template-rows:\s*var\(--overview-h\) var\(--convergence-h\) minmax\(0, 1fr\)/);
+    expect(css).toContain(".decision-desk { display: contents; }");
+    expect(css).toContain("var(--news-h) var(--picks-h) minmax(0,1fr) var(--holdings-h)");
     expect(css).toMatch(/\.manual-desk \.order-validation \{[^}]*white-space: normal;[^}]*overflow: visible;/);
   });
 

@@ -62,6 +62,11 @@ interface ManualOrderWindowProps {
   readiness?: TossOrderReadiness;
   readinessMessage?: string;
   accountStatus?: AccountStatus;
+  keysConfigured?: boolean;
+  needsSetup?: boolean;
+  accountBusy?: boolean;
+  ipBlocked?: boolean;
+  onRecheckToss?: () => void;
   regularSessionOpen?: boolean;
   refreshingAccount?: boolean;
   onRefreshAccount?: () => void;
@@ -75,7 +80,7 @@ interface ManualOrderWindowProps {
 
 export function ManualOrderWindow({
   selection, readiness, readinessMessage, accountStatus, regularSessionOpen, refreshingAccount,
-  onRefreshAccount, onOpenTossConnect, actions, offline, orders, ledger, onOrdersChange,
+  onRefreshAccount, onOpenTossConnect, keysConfigured, needsSetup, accountBusy, ipBlocked, onRecheckToss, actions, offline, orders, ledger, onOrdersChange,
 }: ManualOrderWindowProps): JSX.Element {
   const [side, setSide] = useState<OrderSide>(selection?.side ?? "BUY");
   const [kind, setKind] = useState<OrderType>("LIMIT");
@@ -219,7 +224,9 @@ export function ManualOrderWindow({
       if (isUncertain(error)) session.uncertain.add(orderKey);
       else if (/mine_shield_buy_blocked|mine_blocked/.test(String(error))) setRejection("mine");
       else if (/regular_session_closed/.test(String(error))) setRejection("session");
-      else setMessage(`주문 거부 · ${String(error)}`);
+      else if (/dart_fail_closed/.test(String(error))) setMessage("DART 신선도 확인 필요 · 매수 차단");
+      else if (/buying_power|sellable_quantity/.test(String(error))) setMessage("계좌의 가용 한도를 확인하세요.");
+      else setMessage("주문이 거부되었습니다. 계좌와 주문 조건을 확인하세요.");
     } finally {
       session.pending = false;
       setPending(false);
@@ -240,7 +247,7 @@ export function ManualOrderWindow({
       setMessage("취소 접수 응답을 받았습니다.");
     } catch (error) {
       if (isUncertain(error)) session.uncertain.add(key);
-      else setMessage(`취소 거부 · ${String(error)}`);
+      else setMessage("취소가 거부되었습니다. 토스에서 접수 상태를 확인하세요.");
     } finally {
       session.pending = false;
       setPending(false);
@@ -248,13 +255,18 @@ export function ManualOrderWindow({
   }
 
   return (
-    <section className="manual-desk" aria-label="토스 수동 주문" data-testid="manual-order-window" data-flow-mask="text">
+    <section tabIndex={-1} className="manual-desk" aria-label="토스 수동 주문" data-testid="manual-order-window" data-flow-mask="text">
       <header className="order-head">
         <h3>토스 수동 주문</h3>
-        <span className={live ? "order-ready" : "order-guidance"} title={readinessMessage || readiness?.reason}>
-          {live ? "토스 주문 권한 확인" : checkingAccount ? "계좌 확인 중" : "계좌 연결 확인 필요"}
+        <span className={live ? "order-ready" : "order-guidance"} title={readinessMessage}>
+          {live ? "토스 주문 권한 확인" : ipBlocked ? "허용 IP 확인" : checkingAccount || accountBusy ? "계좌 확인 중" : accountStatus === "error" ? "계좌 조회 실패" : accountStatus === "connected" ? "연결됨 · 권한 대기" : "계좌 연결 확인 필요"}
         </span>
-        {onOpenTossConnect && !live && <button type="button" className="toss-connect-cta" data-testid="toss-connect-cta"
+        {(keysConfigured ?? readiness?.keys_configured) === true && <>
+          <span className="saved-key-badge" data-testid="toss-keys-auto-linked">API 키 자동연동됨</span>
+          <button type="button" data-testid="toss-recheck-inline" onClick={onRecheckToss}
+            disabled={offline || pending || accountBusy || !onRecheckToss}>연결 재확인</button>
+        </>}
+        {onOpenTossConnect && (keysConfigured ?? readiness?.keys_configured) !== true && needsSetup && !live && <button type="button" className="toss-connect-cta" data-testid="toss-connect-cta"
           onClick={onOpenTossConnect} disabled={pending}>토스 API 바로 연결</button>}
         <button type="button" className="tb-btn" onClick={refreshCapacity}
           disabled={offline || !selection || checkingAccount || pending || (!live && !onRefreshAccount)}>

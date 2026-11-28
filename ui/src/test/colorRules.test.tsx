@@ -175,8 +175,8 @@ describe("흐름선 경로와 마스크", () => {
     </div>);
     expect(container.querySelector("canvas")).toHaveAttribute("aria-hidden", "true");
     const strokes = events.filter(([operation]) => operation === "stroke");
-    expect(strokes.slice(-2)).toEqual([["stroke", "source-over", "#47586D"], ["stroke", "source-over", "#00E676"]]);
-    expect(strokes.every((event, index) => event[2] === (index % 2 ? "#00E676" : "#47586D"))).toBe(true);
+    expect(strokes.slice(-2)).toEqual([["stroke", "source-over", "#00E676"], ["stroke", "source-over", "#00E676"]]);
+    expect(strokes.every((event) => event[2] === "#00E676")).toBe(true);
     const drawEvents = events.slice(events.findLastIndex(([operation]) => operation === "stroke") + 1);
     expect(drawEvents.slice(0, 2)).toEqual([["restore"], ["save"]]);
     const erasures = drawEvents.slice(2, -1);

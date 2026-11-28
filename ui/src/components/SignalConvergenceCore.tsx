@@ -41,10 +41,20 @@ export interface SignalConvergenceCoreProps {
 }
 
 export function isVerifiedSignal(cell: CellView): boolean {
-  if (!cell.active || cell.u <= 0 || cell.collection_status === "ERROR") return false;
-  if (cell.verified_sources?.length && cell.verified_sources.every((id) => id === "c10_shadow_feed")) return false;
-  return cell.collection_status === "VERIFIED_LIVE" || cell.u >= 2 ||
-    !!cell.verified_sources?.some((id) => id in SOURCE_LABEL);
+  return cell.active && cell.u > 0 && cell.collection_status === "VERIFIED_LIVE" &&
+    !!cell.verified_sources?.some(usableSource);
+}
+
+function usableSource(id: string): boolean {
+  return !!id && id !== "c02_google_news_geo_rss" && id !== "c10_shadow_feed";
+}
+
+export function verifiedFlashCells(flash: BreakingFlashVerdict, ids: readonly string[], cells: ReadonlyMap<string, CellView>): string[] {
+  if (!usableSource(flash.site_id) || !["A", "B"].includes(flash.quality_grade)) return [];
+  return ids.filter((id) => {
+    const cell = cells.get(id);
+    return cell && isVerifiedSignal(cell) && cell.verified_sources?.includes(flash.site_id);
+  });
 }
 
 function intakeEntries(cells: ReadonlyMap<string, CellView>, flashes: readonly BreakingFlashVerdict[]): IntakeEntry[] {
@@ -53,13 +63,12 @@ function intakeEntries(cells: ReadonlyMap<string, CellView>, flashes: readonly B
   const seenStories = new Set<string>();
   for (const flash of [...flashes].sort((a, b) => b.quality_score - a.quality_score ||
     b.published_at.localeCompare(a.published_at) || a.flash_id.localeCompare(b.flash_id))) {
-    if (flash.site_id === "c10_shadow_feed" || !["A", "B"].includes(flash.quality_grade)) continue;
     const story = flash.url || flash.title;
     if (seenStories.has(story)) continue;
     const candidates = [...flash.buy_candidates, ...flash.sell_avoid_candidates];
-    for (const cellId of new Set([...flash.matched_cells, ...candidates.flatMap((stock) => stock.matched_cells)])) {
+    for (const cellId of verifiedFlashCells(flash, [...new Set([...flash.matched_cells, ...candidates.flatMap((stock) => stock.matched_cells)])], cells)) {
       const cell = verified.get(cellId);
-      if (!cell || (!SOURCE_LABEL[flash.site_id] && cell.u < 2 && !cell.verified_sources?.includes(flash.site_id))) continue;
+      if (!cell) continue;
       const isMine = CELL_BY_ID.get(cellId)?.isMineShield === true || candidates.some((stock) =>
         stock.is_mine && stock.matched_cells.includes(cellId));
       if (!isMine && Math.abs(flash.polarity) < 0.15) continue;
@@ -80,7 +89,7 @@ function intakeEntries(cells: ReadonlyMap<string, CellView>, flashes: readonly B
     const catalog = CELL_BY_ID.get(cellId);
     const isMine = catalog?.isMineShield === true;
     if (matched.has(cellId) || (!isMine && Math.abs(cell.polarity) < 0.15)) continue;
-    const source = cell.verified_sources?.find((id) => id !== "c10_shadow_feed");
+    const source = cell.verified_sources?.find(usableSource);
     entries.set(cellId, {
       id: cellId, cellId, side: isMine || cell.polarity < 0 ? "bear" : "bull",
       source: source ? SOURCE_LABEL[source] ?? source : `출처 ${cell.u}`,
@@ -91,7 +100,7 @@ function intakeEntries(cells: ReadonlyMap<string, CellView>, flashes: readonly B
   return [...entries.values()].sort((a, b) => b.strength - a.strength || a.cellId.localeCompare(b.cellId));
 }
 
-const WIDE_QUERY = "(min-width: 2400px) and (min-height: 1100px)";
+const WIDE_QUERY = "(min-width: 2400px) and (min-height: 1366px)";
 function subscribeWide(callback: () => void): () => void {
   const media = window.matchMedia?.(WIDE_QUERY);
   media?.addEventListener("change", callback);
@@ -162,7 +171,7 @@ export function SignalConvergenceCore({
         <div className="scc-orb-readout" data-testid="convergence-orb-readout" data-flow-mask="text">
           <span className="scc-orb-kicker">정상 {cellCounts.normal}/100</span>
           <strong className="scc-orb-momentum" data-testid="scc-net-momentum">
-            <span className="signal-good">호재 {bullish.length}</span>{" : "}<span className="signal-risk">악재 {bearish.length}</span>
+            <span className="signal-good">호재 {bullish.length}</span>{" "}<span className="signal-risk">악재 {bearish.length}</span>
           </strong>
           <div data-testid="signal-evidence-content">
             <button type="button" className="scc-trace-btn" data-testid="signal-evidence-open" disabled={!leading}

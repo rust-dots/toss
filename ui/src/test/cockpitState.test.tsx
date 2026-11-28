@@ -37,12 +37,12 @@ const primeFixture = deskFixture.active_sector_stocks.map((row) => ({
   lit_bullish_cells: ["C03-02"],
 }));
 const initial = normalizeSnapshot({
-  kospi_prime_picks: primeFixture,
-  cells: [{ cell_id: "C03-02", w_pin: 2, attention_score: 0.7, polarity: 0.4, u: 3, collection_status: "VERIFIED_LIVE" }],
+  kospi_prime_picks: primeFixture, kst_phase: "active", regular_session_open: true,
+  cells: [{ cell_id: "C03-02", w_pin: 2, attention_score: 0.7, polarity: 0.4, u: 3, verified_sources: ["c03_sec_edgar"], collection_status: "VERIFIED_LIVE" }],
   picks,
   holdings,
   market_data_mode: "PUBLIC_DELAYED",
-  dart_fresh: true,
+  dart_fail_closed: false, dart_fresh: true,
   dart_age_sec: 22,
 });
 const playbook = normalizePlaybook({
@@ -69,9 +69,10 @@ function cell(id: string): HTMLElement {
 
 beforeEach(() => {
   flowsRendered.mockClear();
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-27T02:00:00Z"));
   vi.spyOn(ApiClient.prototype, "getInitialSnapshot").mockResolvedValue(initial);
   vi.spyOn(ApiClient.prototype, "getSectorDesk").mockResolvedValue(deskFixture);
-  vi.spyOn(ApiClient.prototype, "getAccountSummary").mockResolvedValue({ ...EMPTY_ACCOUNT, status: "unconfigured" });
+  vi.spyOn(ApiClient.prototype, "getAccountSummary").mockResolvedValue({ ...EMPTY_ACCOUNT, status: "unconfigured", keysConfigured: false });
   vi.spyOn(ApiClient.prototype, "getHourlySituation").mockResolvedValue({ ok: true, latest: null, history: [] });
   vi.spyOn(ApiClient.prototype, "getHoldingPlaybooks").mockResolvedValue([]);
   vi.spyOn(ApiClient.prototype, "subscribeTick").mockImplementation((onTick, onOffline) => {
@@ -153,7 +154,7 @@ describe("조종석 인터랙션", () => {
       .mockResolvedValueOnce({ ok: true, situation: latest, history })
       .mockResolvedValueOnce({ ok: true, situation: latest });
     render(<App />);
-    fireEvent.click(screen.getByTestId("hub-tab-situation"));
+    fireEvent.click(screen.getByTestId("global-macro-regime"));
     expect(await screen.findByText(/아직 1H 정세 체크 결과가 없습니다/)).toBeVisible();
     fireEvent.click(screen.getByTestId("hourly-check"));
     expect(await screen.findByTestId("situation-timeline")).toHaveTextContent("이전 시간 이력");
@@ -176,7 +177,7 @@ describe("조종석 인터랙션", () => {
       .mockRejectedValueOnce(new Error("remove_failed"))
       .mockResolvedValueOnce({ ok: true, id: "3", active: false });
     render(<App />);
-    fireEvent.click(screen.getByTestId("hub-tab-holdings"));
+    fireEvent.click(screen.getByTestId("holdings-details"));
     const row = await screen.findByTestId("watch-005930");
     const card = await screen.findByTestId("playbook-005930");
     expect(card).toHaveTextContent("실제 매매는 토스에서 직접 수행");
@@ -221,7 +222,7 @@ describe("조종석 인터랙션", () => {
   it("포커스를 바꾸면 기존 보유 행과 위험 셀 테두리가 함께 해제된다", async () => {
     vi.spyOn(ApiClient.prototype, "setFocusHolding").mockResolvedValue({ ok: true, ticker: "000660", risk_cells: ["C02-03"] });
     render(<App />);
-    fireEvent.click(screen.getByTestId("hub-tab-holdings"));
+    fireEvent.click(screen.getByTestId("holdings-details"));
     const first = within(await screen.findByTestId("watch-005930")).getByTitle("포커스 감시");
     const second = within(screen.getByTestId("watch-000660")).getByTitle("포커스 감시");
     expect(first).toHaveAttribute("aria-pressed", "true");
@@ -242,7 +243,7 @@ describe("조종석 인터랙션", () => {
     render(<App />);
     await screen.findByTestId("pick-005930");
     expect(screen.getByTestId("market-mode")).toHaveTextContent("C10 호가 · PUBLIC 시세");
-    fireEvent.click(screen.getByTestId("hub-tab-health"));
+    fireEvent.click(screen.getByTestId("telemetry-health"));
     await screen.findByTestId("tab-health");
     act(() => notifyOffline());
     expect(screen.getByTestId("market-mode")).toHaveTextContent("연결 끊김");
@@ -259,7 +260,7 @@ describe("조종석 인터랙션", () => {
     await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(3));
     expect(getPicks).toHaveBeenCalledTimes(2);
     expect(getPlaybooks).toHaveBeenCalledTimes(3);
-    fireEvent.click(screen.getByTestId("hub-tab-holdings"));
+    fireEvent.click(screen.getByTestId("holdings-details"));
     expect(screen.getByTestId("rotate-banner")).toHaveTextContent("WARN 경보");
   });
 
@@ -288,7 +289,7 @@ describe("조종석 인터랙션", () => {
       expect(badge).toHaveAttribute("data-tone", "neutral");
       expect(getPicks).not.toHaveBeenCalled();
       fireEvent.click(badge);
-      expect(screen.getByTestId("hub-tab-health")).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("dialog", { name: "커넥터 헬스" })).toBeVisible();
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       await act(async () => {
         notifyTick(normalizeTick({
@@ -309,11 +310,11 @@ describe("조종석 인터랙션", () => {
     }
   });
 
-  it("여섯 탭에서 계좌와 정세 스트립, 외곽 흐름과 버스트를 유지한다", async () => {
+  it("일곱 행을 동시에 표시하고 외곽 흐름과 버스트를 유지한다", async () => {
     const cells = Array.from({ length: 10 }, (_, index) => `C${String(index + 1).padStart(2, "0")}`)
       .flatMap((windowId) => [1, 2, 3].map((index) => ({
         cell_id: `${windowId}-0${index}`, active: true, attention_score: 0.4, u: 1, polarity: 0.4,
-        collection_status: "VERIFIED_LIVE",
+        collection_status: "VERIFIED_LIVE", verified_sources: ["c03_sec_edgar"],
       })));
     vi.mocked(ApiClient.prototype.getInitialSnapshot).mockResolvedValue(normalizeSnapshot({ ...initial, cells }));
     vi.spyOn(ApiClient.prototype, "getRecommendedPicks").mockResolvedValue({ ok: true, picks: [], pick_date: "20261127" });
@@ -325,15 +326,17 @@ describe("조종석 인터랙션", () => {
     await act(async () => {
       notifyTick(normalizeTick({ type: "cockpit:tick", dirty_cells: ["C10-03"] })!);
     });
-    for (const tab of ["cockpit", "situation", "scorecard", "health", "breaking", "holdings"]) {
-      await act(async () => { fireEvent.click(screen.getByTestId(`hub-tab-${tab}`)); });
-      expect(screen.getByTestId("account-summary-strip")).toBeVisible();
-      expect(screen.getByTestId("global-money-flow-strip")).toBeVisible();
-      const arcs = flowsRendered.mock.lastCall?.[0].arcs ?? [];
-      expect(arcs).toHaveLength(30);
-      expect(new Set(arcs.map(({ fromCellId }) => fromCellId.slice(0, 3))).size).toBe(10);
-      expect(arcs).toContainEqual(expect.objectContaining({ fromCellId: "C10-03", burst: true }));
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("tabpanel")).toBeNull();
+    for (const region of ["account-summary-strip", "command-telemetry-bar", "signal-convergence-core", "breaking-news-strip",
+      "kospi-prime-picks", "manual-order-window", "holdings-playbook-strip"]) {
+      expect(screen.getByTestId(region)).toBeVisible();
     }
+    expect(screen.getByTestId("global-money-flow-strip")).toBeVisible();
+    const arcs = flowsRendered.mock.lastCall?.[0].arcs ?? [];
+    expect(arcs).toHaveLength(30);
+    expect(new Set(arcs.map(({ fromCellId }) => fromCellId.slice(0, 3))).size).toBe(10);
+    expect(arcs).toContainEqual(expect.objectContaining({ fromCellId: "C10-03", burst: true }));
   });
 
   it("계좌 표시를 모드 전환 후 유지하고 연결 폼을 한 번 제출해 입력을 지운다", async () => {
@@ -348,7 +351,7 @@ describe("조종석 인터랙션", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("toss-connection-status")).toHaveAttribute("data-status", "unconfigured"));
     expect(screen.getByTestId("account-cash-balance")).toHaveTextContent("—");
-    fireEvent.click(screen.getByTestId("hub-tab-holdings"));
+    await act(async () => {});
     const opener = screen.getByTestId("toss-connect-settings");
     opener.focus();
     fireEvent.click(opener);
@@ -365,7 +368,8 @@ describe("조종석 인터랙션", () => {
     expect(save).toHaveBeenCalledWith({ client_id: "fixture-id", client_secret: "fixture-value" });
     expect(opener).toHaveFocus();
     expect(screen.getByTestId("account-cash-balance")).toHaveTextContent("0원");
-    expect(screen.getByTestId("account-total-valuation")).toHaveTextContent("1,500,000원");
+    expect(screen.getByTestId("account-total-valuation")).toHaveTextContent("150만원");
+    expect(screen.getByTestId("account-total-valuation")).toHaveAttribute("title", "1,500,000원");
     expect(screen.getByTestId("account-unrealized-pnl")).toHaveClass("signal-risk");
     expect(screen.getByTestId("account-return-pct")).toHaveTextContent("-1.25%");
   });
@@ -444,17 +448,20 @@ describe("조종석 인터랙션", () => {
   });
 
   it.each([
-    ["toss_ip_not_allowed", "허용 IP 확인", "토스증권 WTS > 설정 > Open API > 허용 IP 관리에서 현재 PC 공인 IP를 등록하세요"],
+    ["toss_ip_not_allowed", "허용 IP 확인", "토스증권 WTS > 설정 > Open API > 허용 IP 관리에서 현재 PC 공인 IP를 등록한 후 [연결 재확인]을 클릭하세요"],
     ["toss_auth_failed", "API 키 확인", "토스 API 인증에 실패했습니다."],
     ["toss_account_not_found", "계좌 확인", "이 키로 조회할 수 있는 토스 계좌를 찾지 못했습니다."],
   ])("%s를 스트립과 모달에 같은 안내로 표시한다", async (code, label, detail) => {
     vi.spyOn(ApiClient.prototype, "canConfigureTossSession", "get").mockReturnValue(true);
     vi.spyOn(ApiClient.prototype, "saveTossCredentials").mockRejectedValue(new Error(code));
     render(<App />);
+    await act(async () => {});
     const opener = screen.getByTestId("toss-connect-settings");
     opener.focus();
     fireEvent.click(opener);
     const modal = screen.getByTestId("toss-connect-modal");
+    vi.mocked(ApiClient.prototype.getAccountSummary).mockResolvedValue({ ...EMPTY_ACCOUNT, status: "error", keysConfigured: false,
+      connectionIssue: code as "toss_auth_failed" });
     const dialog = within(modal);
     fireEvent.change(dialog.getByLabelText("Client ID"), { target: { value: "fixture-id" } });
     fireEvent.change(dialog.getByLabelText("Client Secret"), { target: { value: "fixture-secret" } });
@@ -474,8 +481,134 @@ describe("조종석 인터랙션", () => {
       daily_records: [{ pick_date: "20261127", ticker: "005930", hit: false }],
     }));
     render(<App />);
-    fireEvent.click(screen.getByTestId("hub-tab-scorecard"));
+    fireEvent.click(screen.getByTestId("telemetry-scorecard"));
     expect(await screen.findByTestId("kpi-hit-rate")).toHaveTextContent("채점 대기");
     expect(screen.getByRole("row", { name: /20261127/ })).toHaveTextContent("채점 대기");
   });
+  it("C10 대기 10칸에 들어온 실시간 진실과 IP 오류를 네 위치에 함께 반영한다", async () => {
+    const ids = CELL_CATALOG.filter((c) => c.windowId === "C10").map((c) => c.cellId);
+    vi.mocked(ApiClient.prototype.getInitialSnapshot).mockResolvedValue(normalizeSnapshot({ ...initial,
+      cells: ids.map((cell_id) => ({ cell_id, collection_status: "ERROR", error_reason_code: "NO_VERIFIED_RECORDS" })) }));
+    render(<App />);
+    await waitFor(() => expect(cell("C10-01")).toHaveTextContent("검증 대기"));
+    const quote = ["C10-01", "C10-02", "C10-07", "C10-09"];
+    const dirty_cells = ids.filter((id) => id !== "C10-08").map((cell_id) => quote.includes(cell_id)
+      ? { cell_id, u: 0, active: false, collection_status: "VERIFIED_LIVE", verified_sources: ["public_krx"], last_verified_at: "2026-11-28T12:00:00Z" }
+      : { cell_id, collection_status: "ERROR", collection_reason_code: "TOSS_IP_NOT_ALLOWED", collection_reason_ko: "허용 IP 미등록" });
+    await act(async () => notifyTick(normalizeTick({ type: "cockpit:tick", dirty_cells })!));
+    expect(cell("C10-01")).toHaveTextContent("0곳 · 정상");
+    expect(cell("C10-03")).toHaveTextContent("오류 · IP");
+    expect(cell("C10-03").title).toContain("허용 IP 미등록");
+    expect(cell("C10-08")).toHaveTextContent("검증 대기");
+    expect(screen.getByTestId("window-health-C10")).toHaveAttribute("data-normal-count", "4");
+    expect(screen.getByTestId("window-health-C10")).toHaveAttribute("data-error-count", "5");
+    expect(screen.getByTestId("data-integrity-badge")).toHaveAttribute("data-cell-error-count", "5");
+    expect(document.querySelector(".scc-header")).toHaveAttribute("data-error-count", "5");
+  });
+
+  it("저장된 키를 유지하고 세 곳에서 명시적 재확인만 수행한다", async () => {
+    vi.spyOn(ApiClient.prototype, "canConfigureTossSession", "get").mockReturnValue(true);
+    const initialAccount = { ...EMPTY_ACCOUNT, status: "error" as const, keysConfigured: true, connectionIssue: "toss_ip_not_allowed" as const };
+    const readAccount = vi.mocked(ApiClient.prototype.getAccountSummary).mockResolvedValue(initialAccount);
+    const save = vi.spyOn(ApiClient.prototype, "saveTossCredentials");
+    const submit = vi.spyOn(ApiClient.prototype, "submitManualOrder");
+    render(<App />);
+    await screen.findByTestId("toss-keys-auto-linked");
+    expect(screen.queryByTestId("toss-connect-cta")).toBeNull();
+    const settings = screen.getByTestId("toss-connect-settings");
+    expect(settings).toHaveTextContent("허용 IP 상태");
+    const pending = deferred<typeof initialAccount>();
+    readAccount.mockClear().mockReturnValueOnce(pending.promise);
+    const inline = screen.getByTestId("toss-recheck-inline");
+    fireEvent.click(inline);
+    fireEvent.click(inline);
+    expect(readAccount.mock.calls).toEqual([[true]]);
+    await act(async () => pending.resolve(initialAccount));
+    await act(async () => { fireEvent.click(settings); });
+    expect(readAccount.mock.calls).toEqual([[true], [true]]);
+    const dialog = within(screen.getByTestId("toss-connect-modal"));
+    expect(dialog.getByTestId("toss-keys-saved-banner")).toHaveTextContent("로컬 .env 라이브 API 키 자동연동됨");
+    expect(dialog.getByTestId("toss-connect-verify")).toHaveFocus();
+    expect(dialog.getByTestId("toss-connect-result")).toHaveTextContent("허용 IP 관리");
+    expect(dialog.queryByLabelText("Client Secret")).toBeNull();
+    fireEvent.click(dialog.getByTestId("toss-replace-keys-toggle"));
+    expect(dialog.getByLabelText("Client Secret")).toHaveValue("");
+    fireEvent.click(dialog.getByTestId("toss-replace-keys-toggle"));
+    expect(dialog.queryByTestId("toss-connect-submit")).toBeNull();
+    readAccount.mockResolvedValue({ ...EMPTY_ACCOUNT, status: "connected" }); // A legacy result can omit the bit.
+    await act(async () => { fireEvent.click(dialog.getByTestId("toss-connect-verify")); });
+    expect(dialog.getByTestId("toss-keys-saved-banner")).toBeVisible();
+    expect(readAccount.mock.calls).toEqual([[true], [true], [true]]);
+    fireEvent.click(dialog.getByTestId("toss-connect-close"));
+    expect(settings).toHaveTextContent("연결 재확인");
+    await act(async () => { fireEvent.click(settings); });
+    expect(readAccount.mock.calls).toEqual([[true], [true], [true], [true]]);
+    expect(screen.queryByLabelText("Client ID")).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("정규장 종료 틱이 들어오면 기존 BUY 초안과 직접 확인을 폐기한다", async () => {
+    vi.mocked(ApiClient.prototype.getAccountSummary).mockResolvedValue({ ...EMPTY_ACCOUNT, status: "connected", regularSessionOpen: true });
+    vi.spyOn(ApiClient.prototype, "getTossOrderReadiness").mockResolvedValue({ enabled: true, has_trading_scope: true,
+      account_bound: true, reason: "ready", cash_buying_power: "500000000", missing_env_keys: [] });
+    vi.spyOn(ApiClient.prototype, "getRecommendedPicks").mockResolvedValue({ ok: true, pick_date: "20261127", picks: initial.picks });
+    const submit = vi.spyOn(ApiClient.prototype, "submitManualOrder");
+    render(<App />);
+    await screen.findByText("토스 주문 권한 확인");
+    const form = within(screen.getByTestId("manual-order-window"));
+    fireEvent.click(form.getByLabelText(/위 종목·호가/));
+    expect(form.getByTestId("manual-order-confirm")).toBeEnabled();
+    await act(async () => notifyTick(normalizeTick({ type: "cockpit:tick", kst_phase: "scored", regular_session_open: false })!));
+    expect(screen.getByTestId("kospi-prime-picks")).toHaveAttribute("data-pick-mode", "reference");
+    const closedForm = within(screen.getByTestId("manual-order-window"));
+    expect(closedForm.getByLabelText(/위 종목·호가/)).not.toBeChecked();
+    expect(closedForm.getByTestId("manual-order-confirm")).toBeDisabled();
+    expect(closedForm.getByText("종목을 선택하세요")).toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["마감", "NEUTRAL", 60, false, "reference", 2],
+    ["위험회피", "RISK_OFF", 10, false, "blocked", 0],
+    ["DART 지연", "NEUTRAL", 61, false, "blocked", 0],
+    ["지뢰", "NEUTRAL", 12, true, "reference", 0],
+    ["복합 사유", "NEUTRAL", 12, false, "blocked", 0],
+  ] as const)("장외 후보와 BUY 초안 분리 · %s", async (caseName, regime, age, mine, mode, count) => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-27T09:00:00Z"));
+    const shortlist = primeFixture.map((row) => ({ ...row, quote_is_live: undefined, mine_block_reason_ko: mine ? "지뢰 차단" : null }));
+    vi.mocked(ApiClient.prototype.getInitialSnapshot).mockResolvedValue({ ...initial, kospi_prime_picks: shortlist,
+      dart_fresh_sec: age, market_data_mode: "PUBLIC_KRX", phase: "SCORED", regular_session_open: false });
+    vi.mocked(ApiClient.prototype.getSectorDesk).mockResolvedValue({ ...deskFixture,
+      kst_phase: "scored", regime, entry_allowed: false, entry_block_reason_ko: "15:35 이후 장 마감 채점(SCORED) — 익일 장전 대기" + (caseName === "복합 사유" ? " · 추가 차단" : "") });
+    const readiness = vi.spyOn(ApiClient.prototype, "getTossOrderReadiness");
+    const submit = vi.spyOn(ApiClient.prototype, "submitManualOrder");
+    render(<App />);
+    await act(async () => {});
+    const board = screen.getByTestId("kospi-prime-picks");
+    expect(board).toHaveAttribute("data-pick-mode", mode);
+    expect(within(board).queryAllByRole("article")).toHaveLength(count);
+    if (count) {
+      expect(board).toHaveTextContent("장외 참고");
+      fireEvent.click(within(board).getByTestId("prime-pick-select-005930"));
+    }
+    expect(screen.getByTestId("manual-order-window")).toHaveTextContent("종목을 선택하세요");
+    expect(screen.getByTestId("manual-order-confirm")).toBeDisabled();
+    expect(readiness).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("초기 스냅샷이 늦게 도착해도 더 최신인 C10/IP 판정과 DART 차단을 보존한다", async () => {
+    const slow = deferred<typeof initial>();
+    vi.mocked(ApiClient.prototype.getInitialSnapshot).mockReturnValue(slow.promise);
+    render(<App />);
+    await act(async () => notifyTick(normalizeTick({ type: "cockpit:tick", dart_fail_closed: true,
+      dirty_cells: [{ cell_id: "C10-03", collection_status: "ERROR", collection_reason_code: "TOSS_IP_NOT_ALLOWED" }] })!));
+    await act(async () => slow.resolve({ ...initial, cells: [...initial.cells, { ...initial.cells[0], cell_id: "C10-03" }] }));
+    expect(cell("C10-03")).toHaveTextContent("오류 · IP");
+    expect(screen.getByTestId("dart-status")).toHaveTextContent("FAIL-CLOSED");
+    expect(screen.getByTestId("market-mode")).toHaveTextContent("PUBLIC 시세");
+    expect(screen.getByTestId("kospi-prime-picks")).toHaveAttribute("data-pick-mode", "blocked");
+  });
+
 });

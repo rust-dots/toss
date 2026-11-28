@@ -37,7 +37,7 @@ export function RadialWindow({
   const { normal, error, unavailable } = counts;
   const status = error > 0 ? "error" : unavailable > 0 ? "pending" : "verified";
   const title = <><span className="win-id window-id">{windowId}</span><span className="window-name">{titleKo}</span></>;
-  return <section className="window-frame" style={{ gridArea }} data-window-id={windowId}>
+  return <section className={"window-frame " + (["C01", "C10", "C09", "C08", "C07"].includes(windowId) ? "rail-left" : "rail-right")} style={{ gridArea }} data-window-id={windowId}>
     <header className="window-title">
       {onSelectSector && windowId !== "C10"
         ? <button type="button" className="window-sector-link" onClick={() => onSelectSector(windowId)}

@@ -59,9 +59,9 @@ const protectedSelector = [
   ".window-frame", "[data-window-id]", "[data-cell-id]", "[data-flow-mask='text']",
   "[data-testid='top-bar']", ".hub-zone--overview", "[data-testid='zone1-strip']",
   "[data-testid='account-summary-strip']", "[data-testid='global-money-flow-strip']",
-  "[data-testid='hub-mode-switcher']", ".scc-header", ".scc-col", ".scc-item",
+  ".scc-header", ".scc-col", ".scc-item",
   "[data-testid^='scc-card-']", "[data-testid='convergence-orb-readout']",
-  "[data-testid='signal-evidence-content']", ".hub-zone--work", "[data-testid='decision-desk']",
+  "[data-testid='signal-evidence-content']",
   "[data-testid='zone3-picks']", "[data-testid='kospi-prime-picks']", "[data-testid='manual-order-window']",
   "[data-testid='tab-situation']", "[data-testid='tab-scorecard']", "[data-testid='tab-health']",
   "[data-testid='tab-breaking']", "[data-testid='tab-holdings']", ".fixed-overlay",
@@ -245,14 +245,14 @@ function stroke(ctx: CanvasRenderingContext2D, path: Segment[], color: string, w
 }
 
 function tapColor(tap: Tap): string {
-  if (mineCells.has(tap.arc.fromCellId) || tap.arc.polarity <= -0.25) return "#FF1744";
+  if (mineCells.has(tap.arc.fromCellId) || tap.arc.polarity <= -0.25) return "#FF5252";
   if (tap.traced) return "#76ABFF";
   return tap.arc.polarity >= 0.25 ? "#00E676" : "#B7C8DD";
 }
 
 function drawConduits(ctx: CanvasRenderingContext2D, conduits: Conduit[], time: number, staticOnly: boolean): void {
   for (const { trunk, taps, traced } of conduits) {
-    stroke(ctx, trunk, traced ? "#76ABFF" : "#47586D", traced ? 1.5 : 1, 0.82);
+    stroke(ctx, trunk, tapColor(taps[0]), traced ? 1.5 : 1, traced ? 0.85 : 0.53);
     let sharedPulses = 0;
     for (const [index, tap] of taps.entries()) {
       const color = tapColor(tap);
@@ -263,7 +263,7 @@ function drawConduits(ctx: CanvasRenderingContext2D, conduits: Conduit[], time: 
       ctx.arc(port.x, port.y, 1.6, 0, 2 * Math.PI);
       ctx.fill();
       if (staticOnly) continue;
-      const offset = (time * tap.arc.speed / 1000 + index * 43) % tap.length;
+      const offset = (time * tap.arc.speed / 1600 + index * 43) % tap.length;
       const onShared = (tap.traced ? tap.length - offset : offset) >= tap.sharedAfter;
       if (onShared && sharedPulses >= 2) continue;
       if (onShared) sharedPulses++;
