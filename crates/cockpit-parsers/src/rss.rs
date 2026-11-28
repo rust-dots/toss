@@ -188,7 +188,11 @@ fn link_href(block: &str) -> String {
 /// Detects soft error pages served as HTML where RSS was expected
 /// (`c08_fsc_rss` returns a 404 HTML page with status 200).
 fn is_soft_error_xml(xml: &str) -> bool {
-    let head = &xml[..xml.len().min(2048)];
+    let mut end = xml.len().min(2048);
+    while !xml.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &xml[..end];
     head.contains("404 Not Found")
         || head.contains("Access Denied")
         || head.contains("<html")
@@ -422,5 +426,30 @@ mod tests {
             "<html><head><title>Error - 404 Not Found</title></head><body></body></html>";
         let err = parse_rss(html_error).unwrap_err();
         assert!(matches!(err, ParseError::SoftErrorPage(_)));
+    }
+
+    /// Regression (`c09_mk_rss`): Korean XML where the 3-byte '지'
+    /// straddles the 2048-byte head slice panicked with
+    /// `byte index 2048 is not a char boundary`. The head cut must
+    /// round down to a char boundary instead.
+    #[test]
+    fn korean_char_across_2048_boundary_does_not_panic() {
+        let mut xml = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+             <rss version=\"2.0\"><channel><item><title>",
+        );
+        // Pad so '지' (3 bytes) starts at byte 2046 and spans the cut.
+        while xml.len() < 2046 {
+            xml.push('a');
+        }
+        xml.push('지');
+        assert!(!xml.is_char_boundary(2048));
+        xml.push_str(
+            " 반도체 수주 급등</title><link>https://www.hankyung.com/a</link>\
+             <pubDate>Thu, 27 Nov 2026 09:00:00 +0900</pubDate></item></channel></rss>",
+        );
+        let out = parse_rss(&xml).expect("parses without a char-boundary panic");
+        assert_eq!(out.len(), 1);
+        assert!(out[0].title.contains('지'));
     }
 }
