@@ -35,6 +35,7 @@ function Fixture({ actions, offline = false, mine = false, sessionOpen = true, s
     .map((stock) => ({ stock, evidence: [{ cellId: "C03-02", sources: ["SEC"], asOf: null }] }));
   return <>
     <RadialWindow windowId="C04" titleKo="전력망" gridArea="C04"
+      cellPresentation={new Map()} counts={{ normal: 0, error: 0, unavailable: 0 }}
       cells={CELL_CATALOG.filter((cell) => cell.windowId === "C04")} cellState={new Map()}
       riskCells={new Set()} traceLitCells={new Set()} traceMode={false}
       onCellClick={vi.fn()} onCellHover={vi.fn()} onSelectSector={setSector} />

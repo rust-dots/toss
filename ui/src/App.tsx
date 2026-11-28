@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiClient, EMPTY_ACCOUNT, deriveJarvisBriefing, kstClock, kstDateToday, kstDayOfWeek, normalizeCell, normalizeMarketPhase, phaseFromKstClock } from "./api/client";
+import { ApiClient, EMPTY_ACCOUNT, deriveJarvisBriefing, kstClock, kstDateToday, kstDayOfWeek, normalizeAccountSummary, normalizeCell, normalizeMarketPhase, normalizeTossConnectionIssue, phaseFromKstClock } from "./api/client";
 import {
   demoConnectorsFallback,
   demoHoldingPlaybooks,
@@ -21,6 +21,8 @@ import type {
   TossSessionCredentials,
   BreakingFlashVerdict,
   CellView,
+  CellCounts,
+  CellPresentation,
   ConnectorHealthResponse,
   ConnectorsSummary,
   EvidenceHeadline,
@@ -38,7 +40,6 @@ import type {
   TickMessage,
   TraceResponse,
   WatchlistHoldingView,
-  WindowHealthSummary,
 } from "./api/types";
 import {
   CELL_BY_ID,
@@ -48,7 +49,9 @@ import {
   WINDOWS,
   nextPinWeight,
 } from "./data/cells";
-import { BreakingTab, EvidenceDrawer, EvidenceStrip, flashTraceKey, HealthTab, HoldingsTab, ScorecardTab, SituationTab } from "./components/HubTabs";
+import { BreakingTab, EvidenceDrawer, flashTraceKey, HoldingsTab, ScorecardTab, SituationTab } from "./components/HubTabs";
+import { EvidenceStrip } from "./components/EvidenceStrip";
+import { HealthTab } from "./components/HealthTab";
 import { FlowCanvas, type FlowArc } from "./components/FlowCanvas";
 import { HubModeSwitcher, type HubMode } from "./components/JarvisCommandBar";
 import { AccountSummaryStrip } from "./components/AccountSummaryStrip";
@@ -63,8 +66,6 @@ import type { MarketPhase, ShadowScenario } from "./data/cells";
 
 const client = new ApiClient();
 
-/** 평시(!traceMode) 대기 흐름선 최대 표시 수 — 중앙 픽 텍스트 가독성 보호. */
-const MAX_IDLE_ARCS = 16;
 const BURST_MS = 1200;
 const CONNECTOR_POLL_MS = 2000;
 const BREAKING_POLL_MS = 15_000;
@@ -82,39 +83,69 @@ const MARKET_MODE_LABEL: Record<MarketDataMode, string> = {
   SHADOW: "C10 호가 · SHADOW",
 };
 
-const WEB_WINDOWS = WINDOWS.filter(({ windowId }) => windowId !== "C10");
-
-function dataIntegrity(offline: boolean, summary: ConnectorsSummary | undefined) {
-  if (offline) return { tone: "error", text: "✖ 수신 끊김 · 확인" };
-  if (!summary?.by_window) return { tone: "neutral", text: "○ 수신 상태 확인 중" };
-  const errorCount = summary.error_count ?? summary.degraded;
-  let runnable = 0;
-  let verified = 0;
-  for (const { windowId } of WEB_WINDOWS) {
-    const row = summary.by_window[windowId];
-    if (!row) continue;
-    runnable += row.total - row.waiting_key;
-    verified += row.verified_live_ok;
-  }
-  if (errorCount > 0) {
-    return {
-      tone: "error",
-      text: `✖ 수신 에러 ${errorCount}건 · 확인`,
-      title: runnable > 0 ? `정상 ${verified}/${runnable}` : undefined,
-    };
-  }
-  if (runnable > 0 && verified === runnable && errorCount === 0) {
-    return { tone: "verified", text: `● 수신 무결점 · 에러 0건 (실증 ${verified}/${runnable} 정상)` };
-  }
-  return { tone: "neutral", text: `○ 초기 수신 대기 · 에러 0건 (실증 ${verified}/${runnable})` };
+function dataIntegrity(offline: boolean, hydrated: boolean, counts: CellCounts, summary?: ConnectorsSummary) {
+  const connectorErrors = summary?.error_count ?? summary?.degraded ?? 0;
+  const title = connectorErrors ? `셀 오류 ${counts.error}칸 · 커넥터 오류 ${connectorErrors}건` : undefined;
+  if (offline) return { tone: "error", text: "수신 끊김", title };
+  if (!hydrated) return { tone: "neutral", text: "수신 상태 확인 중", title };
+  if (counts.error > 0) return { tone: "error", text: `오류 ${counts.error}칸 · 정상 ${counts.normal}`, title };
+  if (connectorErrors > 0) return { tone: "error", text: `커넥터 오류 ${connectorErrors}건`, title };
+  if (counts.normal === CELL_CATALOG.length) return { tone: "verified", text: `정상 ${counts.normal}칸`, title };
+  return { tone: "neutral", text: `정상 ${counts.normal} · 대기 ${counts.unavailable}`, title };
 }
 
-interface WindowTelemetry {
-  windowHealth?: WindowHealthSummary;
-  quoteMode?: MarketDataMode;
-  burstCells: ReadonlySet<string>;
-  offline: boolean;
-  hydrated: boolean;
+type CellFailure = Extract<CellPresentation, { kind: "error" | "unavailable" }>;
+
+const SOURCE_PENDING: CellFailure = {
+  kind: "unavailable", label: "출처 대기", detailKo: "공식 실시간 출처를 확인하지 못했습니다.",
+};
+const VERIFICATION_PENDING: CellFailure = {
+  kind: "unavailable", label: "검증 대기", detailKo: "검증된 실시간 기록이 아직 없습니다.",
+};
+const KEY_PENDING: CellFailure = {
+  kind: "unavailable", label: "키 대기", detailKo: "이 수집 경로는 키를 설정한 뒤 연결됩니다.",
+};
+const IP_ERROR: CellFailure = {
+  kind: "error", keyword: "IP", detailKo: "토스 OpenAPI 허용 IP에 현재 호출 IP가 등록되어 있지 않습니다.",
+};
+const CONNECTION_ERROR: CellFailure = {
+  kind: "error", keyword: "끊김", detailKo: "수집 경로가 끊겼습니다.",
+};
+const FETCH_ERROR: CellFailure = {
+  kind: "error", keyword: "수집", detailKo: "수집 요청이 실패했습니다. 상세 상태를 확인하세요.",
+};
+
+const CELL_FAILURES = new Map<string, CellFailure>([
+  ["IP_NOT_ALLOWED", IP_ERROR], ["TOSS_IP_NOT_ALLOWED", IP_ERROR],
+  ["KEY_MISSING", { kind: "error", keyword: "키", detailKo: "운영 중인 수집 경로에 필요한 키가 없습니다." }],
+  ["AUTH_REQUIRED", { kind: "error", keyword: "키", detailKo: "수집 경로의 API 인증 설정을 확인하세요." }],
+  ["CIRCUIT_OPEN", CONNECTION_ERROR], ["OFFLINE", CONNECTION_ERROR],
+  ["STALE", { kind: "error", keyword: "지연", detailKo: "수집 데이터의 신선도 기준을 초과했습니다." }],
+  ["FETCH_FAILED", FETCH_ERROR],
+  ["WAITING_KEY", KEY_PENDING], ["NOT_CONFIGURED", KEY_PENDING],
+  ["SYNTHETIC_ONLY", SOURCE_PENDING], ["UNOFFICIAL_ONLY", SOURCE_PENDING],
+  ["NO_VERIFIED_RECORDS", VERIFICATION_PENDING], ["NO_LIVE_DATA", VERIFICATION_PENDING],
+]);
+
+export function deriveCellPresentation(view?: CellView, offline = false, shadow = false): CellPresentation {
+  if (offline) return { kind: "unavailable", label: "연결 대기", detailKo: "서버에 다시 연결할 때까지 기다리는 중입니다." };
+  if (view?.collection_status === "VERIFIED_LIVE") {
+    const sources = view.verified_sources;
+    if (shadow || (sources?.length && sources.every((id) => id === "c10_shadow_feed"))) return SOURCE_PENDING;
+    return view.u > 0
+      ? { kind: "live-active", view, meterPct: Math.min(100, Math.max(0, Math.round(view.attention_score * 100))) }
+      : { kind: "live-quiet", view };
+  }
+  const code = view?.error_reason_code?.trim().toUpperCase() ?? "";
+  const reason = CELL_FAILURES.get(code);
+  if (view?.collection_status === "ERROR" || reason?.kind === "unavailable") {
+    const failure = reason ?? FETCH_ERROR;
+    const detailKo = [view?.error_detail_ko, view?.error_reason_ko, view?.collection_error].find(
+      (detail) => detail && /[가-힣]/.test(detail) && /^[가-힣\s.,!?·()%-]{1,240}$/.test(detail),
+    );
+    return detailKo ? { ...failure, detailKo } : failure;
+  }
+  return shadow ? SOURCE_PENDING : { kind: "unavailable", label: "확인 중", detailKo: "서버의 셀 검증 상태를 확인하고 있습니다." };
 }
 
 function errorMessage(error: unknown): string {
@@ -652,16 +683,24 @@ export default function App(): JSX.Element {
   async function connectAccount(credentials: TossSessionCredentials): Promise<AccountSummaryView> {
     if (connectPending.current || sessionLedger.current.pending) throw new Error("credential_connect_failed");
     connectPending.current = true;
-    ++accountRequest.current;
+    const request = ++accountRequest.current;
     setAccount({ ...EMPTY_ACCOUNT, status: "checking" });
     try {
-      await client.saveTossCredentials(credentials);
+      const result = await client.saveTossCredentials(credentials);
+      if (request !== accountRequest.current) return result ?? { ...EMPTY_ACCOUNT, status: "offline" };
       setSessionOrders([]);
       // Retain uncertain requests until the app exits. The same account can be connected again.
-      return await refreshAccount();
-    } catch (error) {
-      setAccount({ ...EMPTY_ACCOUNT, status: "error", unavailableReason: "토스 API 연결을 확인하지 못했습니다." });
+      if (!result) return await refreshAccount();
+      setAccount(result);
       setAccountRevision((current) => current + 1);
+      return result;
+    } catch (error) {
+      if (request === accountRequest.current) {
+        setAccount(normalizeAccountSummary({
+          connection_error_code: normalizeTossConnectionIssue(error) ?? "credential_connect_failed",
+        }));
+        setAccountRevision((current) => current + 1);
+      }
       throw error;
     } finally {
       connectPending.current = false;
@@ -773,32 +812,35 @@ export default function App(): JSX.Element {
     return new Map([...cells].filter(([id]) => !id.startsWith("C10-")));
   }, [cells, offline, demo, marketMode]);
 
-  const arcs = useMemo(() => {
-    const sorted = [...signalCells.values()].filter((cell) => cell.active && cell.collection_status !== "ERROR")
-      .sort((a, b) => Number(burstCells.has(b.cell_id)) - Number(burstCells.has(a.cell_id)) ||
-        b.attention_score - a.attention_score || b.u - a.u || a.cell_id.localeCompare(b.cell_id));
-    const byWindow = WINDOWS.map(({ windowId }) => sorted.filter(({ cell_id }) => cell_id.startsWith(`${windowId}-`)));
-    const result: (FlowArc & { collectionStatus: NonNullable<CellView["collection_status"]>; verified: boolean })[] = [];
-    for (let round = 0; round < 10 && result.length < MAX_IDLE_ARCS; round++) {
-      for (const windowCells of byWindow) {
-        const cell = windowCells[round];
-        if (!cell) continue;
-        const burst = burstCells.has(cell.cell_id);
-        result.push({
-          fromCellId: cell.cell_id,
-          weight: cell.u,
-          speedMs: Math.max(400, 1800 - cell.v5m * 220),
-          polarity: cell.polarity,
-          collectionStatus: cell.collection_status ?? (cell.active && cell.u > 0 ? "VERIFIED_LIVE" : "ERROR"),
-          verified: cell.collection_status === "VERIFIED_LIVE",
-          burst: burst ? 1 : undefined,
-          burstAtMs: burst ? burstAtRef.current.get(cell.cell_id) : undefined,
-        });
-        if (result.length === MAX_IDLE_ARCS) break;
-      }
+  const { cellPresentation, cellCounts, windowCounts } = useMemo(() => {
+    const cellPresentation = new Map<string, CellPresentation>();
+    const cellCounts: CellCounts = { normal: 0, error: 0, unavailable: 0 };
+    const windowCounts = new Map(WINDOWS.map(({ windowId }) =>
+      [windowId, { normal: 0, error: 0, unavailable: 0 }]));
+    for (const { cellId, windowId } of CELL_CATALOG) {
+      const presentation = deriveCellPresentation(cells.get(cellId), offline || demo,
+        windowId === "C10" && marketMode === "SHADOW");
+      cellPresentation.set(cellId, presentation);
+      const key = presentation.kind === "live-active" || presentation.kind === "live-quiet" ? "normal" : presentation.kind;
+      cellCounts[key]++;
+      const counts = windowCounts.get(windowId);
+      if (counts) counts[key]++;
     }
-    return result;
-  }, [signalCells, burstCells]);
+    return { cellPresentation, cellCounts, windowCounts };
+  }, [cells, offline, demo, marketMode]);
+
+  const { arcs, eligibleCellIds } = useMemo(() => {
+    const arcs: FlowArc[] = [];
+    const eligibleCellIds = new Set<string>();
+    for (const [cellId, presentation] of cellPresentation) {
+      if (presentation.kind !== "live-active" || !presentation.view.active) continue;
+      const { polarity, u, v5m, attention_score } = presentation.view;
+      eligibleCellIds.add(cellId);
+      arcs.push({ fromCellId: cellId, polarity, weight: u, speed: 120 + 20 * Math.min(5, Math.max(0, v5m)),
+        attention: attention_score, burst: burstCells.has(cellId) });
+    }
+    return { arcs, eligibleCellIds };
+  }, [cellPresentation, burstCells]);
 
   async function runShadowCycle(): Promise<void> {
     setShadowRunning(true);
@@ -929,7 +971,7 @@ export default function App(): JSX.Element {
       : dartFresh === true || dartFreshSec !== null ? "최신" : "신선도 미확인";
   const modeLabel = offline ? (demo ? "OFFLINE DEMO (읽기 전용)" : "연결 끊김")
     : marketMode ? MARKET_MODE_LABEL[marketMode] : "시세 모드 미확인";
-  const integrity = dataIntegrity(offline, connectorSummary);
+  const integrity = dataIntegrity(offline, snapshotHydrated, cellCounts, connectorSummary);
   const briefing = jarvisBriefing ?? deriveJarvisBriefing({
     generatedAt: new Date(clockTime).toISOString(),
     phase,
@@ -1012,8 +1054,6 @@ export default function App(): JSX.Element {
   const regularClock = day >= 1 && day <= 5 && kstClock_ >= "09:00" && kstClock_ < "15:30";
   const visibleAccount = offline || demo ? { ...EMPTY_ACCOUNT, status: "offline" as const } : account;
   const regularSessionOpen = regularClock ? visibleAccount.regularSessionOpen ?? serverRegularSession : false;
-  const collectedCells = [...signalCells.values()].filter(isVerifiedSignal).length;
-  const errorCells = snapshotHydrated ? 100 - collectedCells : 0;
 
   return (
     <div className="radial-root" data-testid="radial-root">
@@ -1028,6 +1068,8 @@ export default function App(): JSX.Element {
         </span>
         <button type="button" className={`tb-badge integrity-badge ${integrity.tone}`}
           data-testid="data-integrity-badge" data-tone={integrity.tone}
+          data-cell-normal-count={cellCounts.normal} data-cell-error-count={cellCounts.error}
+          data-cell-unavailable-count={cellCounts.unavailable}
           title={integrity.title} onClick={() => openMode("health")}>{integrity.text}</button>
         <span className={`tb-badge${offline ? " offline" : marketMode === "LIVE_TOSS" ? " live" : ""}`} data-testid="market-mode">
           {modeLabel}
@@ -1076,16 +1118,14 @@ export default function App(): JSX.Element {
         </span>
       </header>
 
-      {/* 단일 canvas 흐름선 오버레이 */}
-      <FlowCanvas arcs={arcs} trace={trace} />
+      <div data-flow-gutter="left" aria-hidden="true" />
+      <div data-flow-gutter="right" aria-hidden="true" />
+      <FlowCanvas arcs={arcs} eligibleCellIds={eligibleCellIds} trace={trace} />
 
       {/* 외곽 10개 창 */}
       {WINDOWS.map((w) => {
-        const telemetry: WindowTelemetry = {
-          windowHealth: offline ? undefined : connectorSummary?.by_window?.[w.windowId],
-          quoteMode: offline ? undefined : marketMode,
-          burstCells, offline: offline || demo, hydrated: snapshotHydrated,
-        };
+        const counts = windowCounts.get(w.windowId);
+        if (!counts) return null;
         return (
           <RadialWindow
             key={w.windowId}
@@ -1094,26 +1134,28 @@ export default function App(): JSX.Element {
             gridArea={w.gridArea}
             cells={CELL_CATALOG.filter((c) => c.windowId === w.windowId)}
             cellState={cells}
+            cellPresentation={cellPresentation}
+            counts={counts}
+            offline={offline || demo}
             riskCells={riskCells}
             traceLitCells={traceLitCells}
             traceMode={traceMode}
             onCellClick={handleCellClick}
             onCellHover={() => undefined}
             onSelectSector={onSelectSector}
-            {...telemetry}
           />
         );
       })}
 
       <section className="center-hub" data-testid="center-hub" data-hub-anchor data-trace-active={traceMode}>
-        <div className="hub-zone--overview" data-flow-mask="text">
+        <div className="hub-zone--overview" data-testid="zone1-strip" data-flow-mask="text">
           <AccountSummaryStrip model={visibleAccount} onOpenConnect={() => setConnectOpen(true)} />
           <GlobalMoneyFlowStrip model={globalFlow} currentDateKst={currentDate} onOpenSituation={() => openMode("situation")} />
           <HubModeSwitcher mode={tab} onChange={setTab} />
         </div>
-        <SignalConvergenceCore cells={signalCells} breakingFlashes={offline || demo ? [] : breakingFlashes}
+        <SignalConvergenceCore cells={signalCells} cellPresentation={cellPresentation} breakingFlashes={offline || demo ? [] : breakingFlashes}
           verifiedConnectorsCount={offline || demo ? 0 : connectorSummary?.verified_live_ok ?? 0}
-          errorCellCount={errorCells} activeTraceTicker={traceTicker} onSelectCell={openEvidence}
+          cellCounts={cellCounts} activeTraceTicker={traceTicker} onSelectCell={openEvidence}
           onTraceTicker={(ticker) => void toggleTrace(ticker)} onTraceFlash={traceFlash} />
         <div ref={tabPanel} className="hub-body hub-zone--work" id={`hub-panel-${tab}`} role="tabpanel" tabIndex={-1}
           aria-labelledby={`hub-tab-${tab}`} data-flow-mask="text">
@@ -1134,7 +1176,8 @@ export default function App(): JSX.Element {
           </div>}
           {tab === "situation" && <SituationTab situation={situation} />}
           {tab === "scorecard" && <ScorecardTab scorecard={scorecard} />}
-          {tab === "health" && <HealthTab health={health} summary={offline ? undefined : connectorSummary} />}
+          {tab === "health" && <HealthTab health={health} summary={offline ? undefined : connectorSummary}
+            counts={cellCounts} presentations={cellPresentation} onOpenEvidence={openEvidence} />}
           {tab === "breaking" && <BreakingTab flashes={breakingFlashes} activeTrace={activeFlashTrace} onTrace={traceFlash} />}
           {tab === "holdings" && <HoldingsTab picks={picks} holdings={holdings} playbooks={playbooks}
             watchAlert={watchAlert} sellAlerts={sectorDesk?.sell_desk_alerts} holdingBusy={holdingBusy} holdingError={holdingError}
@@ -1147,10 +1190,11 @@ export default function App(): JSX.Element {
       </section>
       {selectedCell && evidenceAnchor.current && (
         <EvidenceDrawer anchor={evidenceAnchor.current} onClose={closeEvidence}>
-          <EvidenceStrip selectedCell={selectedCell} evidence={cellEvidence} status={evidenceStatus} onClose={closeEvidence} />
+          <EvidenceStrip selectedCell={selectedCell} evidence={cellEvidence} status={evidenceStatus}
+            presentation={cellPresentation.get(selectedCell)} onClose={closeEvidence} />
         </EvidenceDrawer>
       )}
-      {connectOpen && <TossConnectModal status={visibleAccount.status} missingNames={visibleAccount.missingNames}
+      {connectOpen && <TossConnectModal account={visibleAccount}
         canConfigureInApp={client.canConfigureTossSession && visibleAccount.canConfigureInApp !== false}
         onCheck={refreshAccount} onConnectSession={connectAccount} onClose={() => setConnectOpen(false)} />}
     </div>

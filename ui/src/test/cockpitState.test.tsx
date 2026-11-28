@@ -6,6 +6,7 @@ import { ApiClient, EMPTY_ACCOUNT, normalizeConnectorSummary, normalizePlaybook,
 import type { EvidenceHeadline, TickMessage } from "../api/types";
 import { demoSectorDesk } from "../api/demo";
 import type { FlowCanvasProps } from "../components/FlowCanvas";
+import { CELL_CATALOG } from "../data/cells";
 
 const flowsRendered = vi.hoisted(() => vi.fn<(props: FlowCanvasProps) => void>());
 vi.mock("../components/FlowCanvas", () => ({
@@ -102,7 +103,7 @@ describe("조종석 인터랙션", () => {
     await screen.findByTestId("kospi-prime-picks-empty");
     expect(pin.mock.calls).toEqual([["C03-02", 0]]);
     expect(getPicks).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(cell("C03-02")).toHaveAttribute("title", expect.stringContaining("attention 0.15")));
+    await waitFor(() => expect(cell("C03-02")).toHaveAttribute("data-cell-state", "unavailable"));
     expect(cell("C03-02")).toHaveTextContent("0.0x");
   });
 
@@ -280,11 +281,11 @@ describe("조종석 인터랙션", () => {
       render(<App />);
       await act(async () => {});
       const badge = screen.getByTestId("data-integrity-badge");
-      expect(badge).toHaveTextContent("○ 수신 상태 확인 중");
+      expect(badge).toHaveTextContent("정상 1 · 대기 99");
       expect(badge).toHaveAttribute("data-tone", "neutral");
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(badge).toHaveTextContent("● 수신 무결점 · 에러 0건 (실증 2/2 정상)");
-      expect(badge).toHaveAttribute("data-tone", "verified");
+      expect(badge).toHaveTextContent("정상 1 · 대기 99");
+      expect(badge).toHaveAttribute("data-tone", "neutral");
       expect(getPicks).not.toHaveBeenCalled();
       fireEvent.click(badge);
       expect(screen.getByTestId("hub-tab-health")).toHaveAttribute("aria-selected", "true");
@@ -295,12 +296,12 @@ describe("조종석 인터랙션", () => {
         })!);
         slow.resolve(healthy);
       });
-      expect(badge).toHaveTextContent("✖ 수신 에러 1건 · 확인");
+      expect(badge).toHaveTextContent("커넥터 오류 1건");
       expect(badge).toHaveAttribute("data-tone", "error");
-      expect(badge).toHaveAttribute("title", "정상 2/2");
+      expect(badge).toHaveAttribute("title", "셀 오류 0칸 · 커넥터 오류 1건");
       expect(screen.getByTestId("tab-health")).toHaveTextContent("c10_toss");
       act(() => notifyOffline());
-      expect(badge).toHaveTextContent("✖ 수신 끊김 · 확인");
+      expect(badge).toHaveTextContent("수신 끊김");
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       expect(getSummary).toHaveBeenCalledTimes(2);
     } finally {
@@ -329,10 +330,9 @@ describe("조종석 인터랙션", () => {
       expect(screen.getByTestId("account-summary-strip")).toBeVisible();
       expect(screen.getByTestId("global-money-flow-strip")).toBeVisible();
       const arcs = flowsRendered.mock.lastCall?.[0].arcs ?? [];
-      expect(arcs).toHaveLength(16);
-      expect(arcs[0]).toMatchObject({ collectionStatus: "VERIFIED_LIVE", verified: true });
-      expect(new Set(arcs.slice(0, 10).map(({ fromCellId }) => fromCellId.slice(0, 3))).size).toBe(10);
-      expect(arcs).toContainEqual(expect.objectContaining({ fromCellId: "C10-03", burst: 1, burstAtMs: expect.any(Number) }));
+      expect(arcs).toHaveLength(30);
+      expect(new Set(arcs.map(({ fromCellId }) => fromCellId.slice(0, 3))).size).toBe(10);
+      expect(arcs).toContainEqual(expect.objectContaining({ fromCellId: "C10-03", burst: true }));
     }
   });
 
@@ -357,16 +357,115 @@ describe("조종석 인터랙션", () => {
     const secret = dialog.getByLabelText("Client Secret");
     fireEvent.change(dialog.getByLabelText("Client ID"), { target: { value: "fixture-id" } });
     fireEvent.change(secret, { target: { value: "fixture-value" } });
-    fireEvent.change(dialog.getByLabelText("계좌 식별 번호"), { target: { value: "1" } });
+    expect(dialog.getByLabelText("계좌 식별 번호")).not.toBeRequired();
     fireEvent.click(dialog.getByTestId("toss-connect-submit"));
     expect(secret).toHaveValue("");
     await waitFor(() => expect(screen.queryByTestId("toss-connect-modal")).toBeNull());
     expect(save).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledWith({ client_id: "fixture-id", client_secret: "fixture-value" });
     expect(opener).toHaveFocus();
     expect(screen.getByTestId("account-cash-balance")).toHaveTextContent("0원");
     expect(screen.getByTestId("account-total-valuation")).toHaveTextContent("1,500,000원");
     expect(screen.getByTestId("account-unrealized-pnl")).toHaveClass("signal-risk");
     expect(screen.getByTestId("account-return-pct")).toHaveTextContent("-1.25%");
+  });
+
+  it("35개 셀 오류를 상단, 창 헤더, 수렴 헤더와 정확히 맞추고 근거에서 상세를 보여 준다", async () => {
+    const cells = CELL_CATALOG.map(({ cellId }, index) => ({
+      cell_id: cellId,
+      collection_status: index < 35 || index === 70 ? "ERROR" : "VERIFIED_LIVE",
+      error_reason_code: index < 35 ? "FETCH_FAILED" : index === 70 ? "UNOFFICIAL_ONLY" : undefined,
+      error_detail_ko: index === 0 ? "공식 원천 서버에서 요청 응답을 받지 못했습니다." : undefined,
+      verified_sources: index > 70 ? ["c10_shadow_feed"] : ["c01_fred_api"],
+      u: index === 36 ? 1 : 0,
+    }));
+    vi.mocked(ApiClient.prototype.getInitialSnapshot).mockResolvedValue(normalizeSnapshot({
+      ...initial, cells, connectors_summary: { error_count: 0, cells_error_count: 35 },
+    }));
+    vi.spyOn(ApiClient.prototype, "getConnectorHealth")
+      .mockResolvedValue({ ok: true, connectors: [], dart_last_ok_at: null, dart_fail_closed: false });
+    vi.spyOn(ApiClient.prototype, "getCellEvidence").mockResolvedValue([]);
+    render(<App />);
+    const root = screen.getByTestId("radial-root");
+    const badge = screen.getByTestId("data-integrity-badge");
+    const header = root.querySelector(".scc-header");
+    const expectCount = (count: number) => {
+      expect(root.querySelectorAll('.heatmap-cell[data-cell-status="error"]')).toHaveLength(count);
+      const windows = [...root.querySelectorAll("[data-testid^='window-health-']")];
+      expect(windows).toHaveLength(10);
+      expect(windows.reduce((total, window) => total + Number(window.getAttribute("data-error-count")), 0)).toBe(count);
+      expect(badge).toHaveAttribute("data-cell-error-count", String(count));
+      expect(header).toHaveAttribute("data-error-count", String(count));
+    };
+    await waitFor(() => expectCount(35));
+    expect(badge).toHaveTextContent("오류 35칸 · 정상 35");
+    expect(header).toHaveTextContent("수집 오류 35칸");
+    expect(root.querySelectorAll("[data-cell-state^='live-']")).toHaveLength(35);
+    expect(badge).toHaveAttribute("data-cell-unavailable-count", "30");
+    fireEvent.click(badge);
+    fireEvent.click(screen.getByRole("button", { name: "오류 셀" }));
+    expect(screen.getByTestId("cell-health-summary")).toHaveTextContent("오류 35칸");
+    const first = screen.getByRole("button", { name: new RegExp(`^${cells[0].cell_id} `) });
+    first.focus();
+    fireEvent.click(first);
+    expect(await screen.findByTestId("cell-evidence-status")).toHaveTextContent(cells[0].error_detail_ko ?? "");
+    fireEvent.click(screen.getByRole("button", { name: "원천 근거 닫기" }));
+    expect(first).toHaveFocus();
+    await act(async () => {
+      notifyTick(normalizeTick({ type: "cockpit:tick", dirty_cells: [
+        { cell_id: cells[0].cell_id, u: 0, active: false, collection_status: "VERIFIED_LIVE" },
+      ] })!);
+    });
+    expectCount(34);
+    expect(cell(cells[0].cell_id)).toHaveTextContent("0곳 · 정상");
+  });
+
+  it("전칸이 조용히 검증된 경우에도 정상 100칸을 표시한다", async () => {
+    const cells = CELL_CATALOG.map(({ cellId }) => ({ cell_id: cellId, u: 0, collection_status: "VERIFIED_LIVE" }));
+    vi.mocked(ApiClient.prototype.getInitialSnapshot).mockResolvedValue(normalizeSnapshot({ ...initial, cells }));
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("data-integrity-badge")).toHaveTextContent("정상 100칸"));
+    expect(screen.getByTestId("signal-convergence-core")).not.toHaveTextContent("수집 오류");
+  });
+
+  it.each(["0", "-3", "abc"])("계좌 번호 %s는 제출 전에 거부한다", async (seq) => {
+    vi.spyOn(ApiClient.prototype, "canConfigureTossSession", "get").mockReturnValue(true);
+    const save = vi.spyOn(ApiClient.prototype, "saveTossCredentials");
+    render(<App />);
+    await act(async () => {});
+    fireEvent.click(screen.getByTestId("toss-connect-settings"));
+    const dialog = within(screen.getByTestId("toss-connect-modal"));
+    fireEvent.change(dialog.getByLabelText("Client ID"), { target: { value: "fixture-id" } });
+    fireEvent.change(dialog.getByLabelText("Client Secret"), { target: { value: "fixture-secret" } });
+    fireEvent.change(dialog.getByLabelText("계좌 식별 번호"), { target: { value: seq } });
+    fireEvent.click(dialog.getByTestId("toss-connect-submit"));
+    expect(dialog.getByTestId("toss-connect-result")).toHaveTextContent("올바른 계좌 식별 번호");
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["toss_ip_not_allowed", "허용 IP 확인", "토스증권 WTS > 설정 > Open API > 허용 IP 관리에서 현재 PC 공인 IP를 등록하세요"],
+    ["toss_auth_failed", "API 키 확인", "토스 API 인증에 실패했습니다."],
+    ["toss_account_not_found", "계좌 확인", "이 키로 조회할 수 있는 토스 계좌를 찾지 못했습니다."],
+  ])("%s를 스트립과 모달에 같은 안내로 표시한다", async (code, label, detail) => {
+    vi.spyOn(ApiClient.prototype, "canConfigureTossSession", "get").mockReturnValue(true);
+    vi.spyOn(ApiClient.prototype, "saveTossCredentials").mockRejectedValue(new Error(code));
+    render(<App />);
+    const opener = screen.getByTestId("toss-connect-settings");
+    opener.focus();
+    fireEvent.click(opener);
+    const modal = screen.getByTestId("toss-connect-modal");
+    const dialog = within(modal);
+    fireEvent.change(dialog.getByLabelText("Client ID"), { target: { value: "fixture-id" } });
+    fireEvent.change(dialog.getByLabelText("Client Secret"), { target: { value: "fixture-secret" } });
+    fireEvent.click(dialog.getByTestId("toss-connect-submit"));
+    await waitFor(() => expect(dialog.getByTestId("toss-connect-result")).toHaveTextContent(detail));
+    expect(screen.getByTestId("toss-connection-status")).toHaveTextContent(label);
+    expect(modal).not.toHaveTextContent("fixture-secret");
+    expect(dialog.getByLabelText("Client Secret")).toHaveValue("");
+    fireEvent.keyDown(modal, { key: "Escape" });
+    expect(opener).toHaveFocus();
+    expect(screen.queryByTestId("toss-connect-modal")).toBeNull();
   });
 
   it("전진채점 합계가 0이면 적중률과 행을 채점 대기로 보여 준다", async () => {

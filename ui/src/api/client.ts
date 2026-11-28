@@ -49,6 +49,7 @@ import type {
   GlobalMoneyFlowView,
   RotationRow,
   TossSessionCredentials,
+  TossConnectionIssue,
   TraceResponse,
   UpsertHoldingResponse,
   WatchlistHoldingView,
@@ -154,6 +155,10 @@ export class ApiClient {
     });
     if (!res.ok) {
       const body: unknown = await res.json().catch(() => null);
+      if (path === "/api/v1/toss/credentials" || path === "/api/v1/account/summary") {
+        const issue = normalizeTossConnectionIssue(body);
+        if (issue) throw new Error(issue);
+      }
       if (isRecord(body) && typeof body.error === "string") throw new Error(body.error);
       throw new Error(`REST ${path} → HTTP ${res.status}`);
     }
@@ -206,6 +211,8 @@ export class ApiClient {
       return normalizeAccountSummary(raw);
     } catch (error) {
       if (String(error).endsWith("toss_keys_missing")) return normalizeAccountSummary({ error: "toss_keys_missing" });
+      const issue = normalizeTossConnectionIssue(error);
+      if (issue) return normalizeAccountSummary({ connection_error_code: issue });
       if (!/HTTP (?:404|405|501)$/.test(String(error))) throw error;
       const readiness = await this.getTossOrderReadiness();
       return readiness.account_summary ?? normalizeAccountSummary({
@@ -216,18 +223,25 @@ export class ApiClient {
     }
   }
 
-  async saveTossCredentials(credentials: TossSessionCredentials): Promise<void> {
+  async saveTossCredentials({ client_id, client_secret, account_seq }: TossSessionCredentials): Promise<AccountSummaryView | undefined> {
     if (!this.canConfigureTossSession) throw new Error("local_session_required");
-    let raw: unknown;
+    const seq = account_seq?.trim();
+    if (seq && !isPositiveAccountSeq(seq)) throw new Error("invalid_credentials");
+    const credentials = { client_id, client_secret, ...(seq ? { account_seq: seq } : {}) };
     try {
-      raw = this.isTauri()
-        ? await this.invoke("save_toss_credentials", { ...credentials })
-        : await this.rest("/api/v1/toss/credentials", { ...orderPost(credentials), cache: "no-store" });
-      assertResponseOk(raw, "credential_connect_failed");
+      const raw = this.isTauri()
+        ? await this.invoke<unknown>("save_toss_credentials", credentials)
+        : await this.rest<unknown>("/api/v1/toss/credentials", { ...orderPost(credentials), cache: "no-store" });
+      const issue = normalizeTossConnectionIssue(raw);
+      if (issue || (isRecord(raw) && raw.ok === false)) throw new Error(issue ?? "credential_connect_failed");
+      if (isRecord(raw)) {
+        if (raw.connected === false) return normalizeAccountSummary({ connection_error_code: "credential_connect_failed" });
+        if (isRecord(raw.summary) || isRecord(raw.account_summary)) return normalizeAccountSummary(raw);
+      }
     } catch (error) {
       const code = error instanceof Error ? error.message : String(error);
-      if (["service_restart_required", "toss_auth_failed", "toss_ip_not_allowed", "toss_account_not_found"].includes(code))
-        throw new Error(code);
+      const issue = normalizeTossConnectionIssue(error);
+      if (issue) throw new Error(issue);
       if (/HTTP (?:404|405|501)$|^command save_toss_credentials not found\.?$/i.test(code))
         throw new Error("service_restart_required");
       throw new Error("credential_connect_failed");
@@ -563,16 +577,9 @@ export class ApiClient {
         // 문자열 id diff: 기존 상태에 +0.1 증가(테스트 계약 유지).
         const cellId = dirty;
         const prev = merged.get(cellId);
-        merged.set(cellId, {
-          cell_id: cellId,
-          u: prev?.u ?? 0,
-          k: prev?.k ?? 0,
-          v5m: prev?.v5m ?? 0,
-          polarity: prev?.polarity ?? 0,
-          attention_score: prev ? Math.min(1, prev.attention_score + 0.1) : 0.1,
-          w_pin: prev?.w_pin ?? 1.0,
-          active: true,
-        });
+        merged.set(cellId, normalizeCell({
+          cell_id: cellId, attention_score: (prev?.attention_score ?? 0) + 0.1, active: true,
+        }, prev));
         continue;
       }
       // DirtyCellDto(서버 실측값): 정확히 병합·갱신.
@@ -767,25 +774,80 @@ function accountDecimal(value: unknown): string | null {
   return text && /^-?\d+(?:\.\d+)?$/.test(text) ? text : null;
 }
 
+export const TOSS_CONNECTION_GUIDANCE: Record<TossConnectionIssue, { label: string; detail: string }> = {
+  toss_ip_not_allowed: {
+    label: "허용 IP 확인",
+    detail: "토스증권 WTS > 설정 > Open API > 허용 IP 관리에서 현재 PC 공인 IP를 등록하세요",
+  },
+  toss_auth_failed: {
+    label: "API 키 확인",
+    detail: "토스 API 인증에 실패했습니다. WTS에서 Client ID와 Client Secret을 확인하세요.",
+  },
+  toss_account_not_found: {
+    label: "계좌 확인",
+    detail: "이 키로 조회할 수 있는 토스 계좌를 찾지 못했습니다. 계좌 식별 번호와 계좌 접근 권한을 확인하세요.",
+  },
+  toss_account_selection_required: {
+    label: "계좌 선택 필요",
+    detail: "연결 가능한 계좌가 여러 개입니다. 연결할 계좌의 식별 번호를 입력하세요.",
+  },
+  service_restart_required: {
+    label: "로컬 설정 확인",
+    detail: "로컬 .env를 설정한 뒤 서비스를 재시작하고 연결 상태를 확인하세요.",
+  },
+  credential_connect_failed: {
+    label: "연결 확인 필요",
+    detail: "토스 연결에 실패했습니다. 연결 상태를 다시 확인하세요.",
+  },
+};
+
+function isTossConnectionIssue(value: unknown): value is TossConnectionIssue {
+  return typeof value === "string" && Object.hasOwn(TOSS_CONNECTION_GUIDANCE, value);
+}
+
+export function normalizeTossConnectionIssue(raw: unknown): TossConnectionIssue | undefined {
+  if (raw instanceof Error) return isTossConnectionIssue(raw.message) ? raw.message : undefined;
+  if (!isRecord(raw)) return isTossConnectionIssue(raw) ? raw : undefined;
+  const nested = raw.account_summary ?? raw.summary ?? raw.account;
+  const account = isRecord(nested) ? nested : {};
+  const code = raw.connection_error_code ?? account.connection_error_code ??
+    raw.unavailable_reason_code ?? account.unavailable_reason_code ??
+    raw.error ?? account.error ?? raw.error_code ?? account.error_code;
+  return isTossConnectionIssue(code) ? code : undefined;
+}
+
+export function isPositiveAccountSeq(value: string): boolean {
+  return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+}
+
 export function normalizeAccountSummary(raw: unknown): AccountSummaryView {
   const root = isRecord(raw) ? raw : {};
   const account = root.account_summary ?? root.summary ?? root.account;
   const r = isRecord(account) ? account : root;
   const statusText = str(r.status ?? r.connection_status ?? root.connection_status)?.toLowerCase();
   const missing = strArray(r.missingNames ?? r.missing_env_keys ?? root.missing_env_keys ?? root.missing_keys) ?? [];
-  const status = ACCOUNT_STATUSES.find((value) => value === statusText) ??
-    (missing.length || root.error === "toss_keys_missing" ? "unconfigured" : "limited");
+  const connectionIssue = normalizeTossConnectionIssue(root);
+  const connected = bool(r.connected ?? root.connected);
+  const mode = str(r.mode ?? root.mode)?.toUpperCase();
+  const status = connected === true && mode === "DEGRADED" ? "limited"
+    : connectionIssue && connected !== true ? "error"
+    : ACCOUNT_STATUSES.find((value) => value === statusText) ??
+      (missing.length || root.error === "toss_keys_missing" ? "unconfigured"
+        : connected === true && mode !== "DEGRADED" ? "connected"
+        : connected === false ? "unconfigured" : "limited");
   const scope = r.currencyScope ?? r.currency_scope;
   const showValues = status === "connected" || status === "limited";
   return {
     status,
     asOf: str(r.asOf ?? r.as_of ?? root.account_as_of),
-    cashBalanceKrw: showValues ? accountDecimal(r.cashBalanceKrw ?? r.cash_balance_krw) : null,
-    totalValuationKrw: showValues ? accountDecimal(r.totalValuationKrw ?? r.total_valuation_krw) : null,
-    unrealizedPnlKrw: showValues ? accountDecimal(r.unrealizedPnlKrw ?? r.unrealized_pnl_krw) : null,
-    returnPct: showValues ? accountDecimal(r.returnPct ?? r.return_pct) : null,
+    cashBalanceKrw: showValues ? accountDecimal(r.cashBalanceKrw ?? r.cash_balance_krw ?? r.cash_krw) : null,
+    totalValuationKrw: showValues ? accountDecimal(r.totalValuationKrw ?? r.total_valuation_krw ?? r.total_eval_krw) : null,
+    unrealizedPnlKrw: showValues ? accountDecimal(r.unrealizedPnlKrw ?? r.unrealized_pnl_krw ?? r.total_pnl_krw) : null,
+    returnPct: showValues ? accountDecimal(r.returnPct ?? r.return_pct ?? r.return_rate_pct) : null,
     currencyScope: scope === "KRW_POSITIONS" || scope === "KRW_CONVERTED_POSITIONS" ? scope : null,
-    unavailableReason: str(r.unavailableReason ?? r.unavailable_reason_ko ?? r.unavailable_reason) ?? undefined,
+    unavailableReason: connectionIssue ? TOSS_CONNECTION_GUIDANCE[connectionIssue].detail
+      : connected !== false ? str(r.unavailableReason ?? r.unavailable_reason_ko ?? r.unavailable_reason) ?? undefined : undefined,
+    connectionIssue,
     cashUnavailableReason: str(r.cash_unavailable_reason_ko ?? r.cash_unavailable_reason) ?? undefined,
     missingNames: missing.filter((name) => TOSS_ENV_NAMES.includes(name)),
     regularSessionOpen: bool(r.regularSessionOpen ?? r.regular_session_open ?? root.regular_session_open) ?? undefined,
@@ -858,12 +920,13 @@ export function normalizeCell(raw: Record<string, unknown>, prev?: CellView): Ce
   const hasTelemetry = ["active", "u", "independent_sources", "u_independent", "attention_score", "score"]
     .some((key) => key in raw);
   const active = bool(raw.active) ?? (!hasTelemetry && prev ? prev.active : attention > 0 || u > 0);
-  const collectionStatus = raw.collection_status === "VERIFIED_LIVE" || raw.collection_status === "VERIFIED"
-    ? "VERIFIED_LIVE" : raw.collection_status === "ERROR" || !active || u === 0 ? "ERROR"
-      : !hasTelemetry || prev?.collection_status === "VERIFIED_LIVE" ? prev?.collection_status : undefined;
-  const sameStatus = collectionStatus === prev?.collection_status;
+  const status = str(raw.collection_status)?.trim().toUpperCase();
+  const collectionStatus = !("collection_status" in raw) ? prev?.collection_status
+    : status === "VERIFIED_LIVE" || status === "VERIFIED" ? "VERIFIED_LIVE"
+    : status === "ERROR" ? "ERROR" : undefined;
+  const sameStatus = collectionStatus === prev?.collection_status && (!("collection_status" in raw) || collectionStatus !== undefined);
   const textField = (key: "error_reason_code" | "collection_error" | "error_reason_ko" | "error_detail_ko" | "last_verified_at") =>
-    key in raw ? str(raw[key]) : sameStatus ? prev?.[key] : undefined;
+    key in raw ? str(raw[key])?.trim().slice(0, 240) || null : sameStatus ? prev?.[key] : undefined;
   return {
     cell_id: str(raw.cell_id) ?? prev?.cell_id ?? "",
     u,
@@ -1108,6 +1171,7 @@ export function normalizeConnectorSummary(value: unknown): ConnectorsSummary {
     degraded,
     waiting_key: num(raw.waiting_key) ?? 0,
     verified_live_ok: num(raw.verified_live_ok) ?? undefined,
+    cells_error_count: num(raw.cells_error_count) ?? undefined,
     error_count: num(raw.error_count) ?? degraded,
     open_circuit_count: num(raw.open_circuit_count) ?? undefined,
     error_sites: Array.isArray(raw.error_sites) ? raw.error_sites.filter(isRecord).flatMap((row) => {

@@ -11,6 +11,7 @@ import {
   kstClock,
   phaseFromKstClock,
   normalizeTick,
+  normalizeAccountSummary,
   normalizeCell,
   normalizeSnapshot,
   normalizeConnectorHealth,
@@ -717,6 +718,82 @@ describe("Wave 10 account and verified signals", () => {
     expect(failed).toMatchObject({ collection_status: "ERROR", error_reason_code: "FETCH_FAILED", collection_error: "수집실패" });
     expect(failed.verified_sources).toBeUndefined();
     expect(failed.last_verified_at).toBeUndefined();
+    const tick = normalizeTick({ type: "cockpit:tick", dirty_cells: [
+      "C03-02", { cell_id: "C03-02", active: false, u: 0 }, "C03-03",
+    ] })!;
+    const merged = mkClient().mergeDirtyCells(new Map([[live.cell_id, live]]), tick);
+    expect(merged.get(live.cell_id)).toMatchObject({
+      active: false, u: 0, collection_status: "VERIFIED_LIVE", verified_sources: ["c03_sec_edgar"],
+    });
+    expect(merged.get("C03-03")?.collection_status).toBeUndefined();
+    expect(normalizeCell({ active: false, u: 0 }).collection_status).toBeUndefined();
+    expect(normalizeCell({ collection_status: "UNKNOWN" }, live).verified_sources).toBeUndefined();
+    const restored = normalizeCell({ collection_status: "VERIFIED", active: false, u: 0 }, failed);
+    expect(restored.collection_status).toBe("VERIFIED_LIVE");
+    expect(restored.error_reason_code).toBeUndefined();
+    expect(normalizeConnectorSummary({ cells_error_count: 35, error_count: 0 })).toMatchObject({
+      cells_error_count: 35, error_count: 0,
+    });
+  });
+
+  it("omits a blank account sequence in REST and IPC and returns a normalized summary", async () => {
+    const credentials = { client_id: "fixture-id", client_secret: "fixture-secret" };
+    const raw = { connected: true, summary: { connected: true, mode: "LIVE_TOSS", cash_krw: "0", total_eval_krw: 42 } };
+    const invoke = vi.fn().mockResolvedValue(raw);
+    const fetchFn = vi.fn(async () => Response.json(raw));
+    const native = new ApiClient({ hasTauri: () => true, tauriInvoke: invoke });
+    expect(await native.saveTossCredentials({ ...credentials, account_seq: " " }))
+      .toMatchObject({ status: "connected", cashBalanceKrw: "0", totalValuationKrw: "42" });
+    expect(invoke).toHaveBeenCalledWith("save_toss_credentials", credentials);
+    await native.saveTossCredentials({ ...credentials, account_seq: " 42 " });
+    expect(invoke).toHaveBeenLastCalledWith("save_toss_credentials", { ...credentials, account_seq: "42" });
+    for (const account_seq of ["0", "-3", "abc"]) {
+      await expect(native.saveTossCredentials({ ...credentials, account_seq })).rejects.toThrow(/^invalid_credentials$/);
+    }
+    expect(invoke).toHaveBeenCalledTimes(2);
+    vi.stubGlobal("location", { hostname: "127.0.0.1" });
+    try {
+      const rest = new ApiClient({ fetchFn, hasTauri: () => false });
+      await rest.saveTossCredentials(credentials);
+      expect(fetchFn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body: JSON.stringify(credentials) }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("normalizes safe codes across 2xx and REST/IPC failures and suppresses raw messages", async () => {
+    const credentials = { client_id: "fixture-id", client_secret: "fixture-secret" };
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(Response.json({ connection_error_code: "toss_ip_not_allowed", error: "fixture-secret" }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ unavailable_reason_code: "toss_auth_failed" }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ error: "toss_account_not_found" }, { status: 404 }))
+      .mockResolvedValueOnce(new Response("missing route", { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ connected: false, unavailable_reason_code: "toss_account_selection_required" }))
+      .mockResolvedValueOnce(Response.json({ connected: false, message: "fixture-secret", summary: { connected: false } }))
+      .mockResolvedValueOnce(Response.json({ error: "fixture-secret" }, { status: 403 }));
+    vi.stubGlobal("location", { hostname: "127.0.0.1" });
+    try {
+      const client = new ApiClient({ fetchFn, hasTauri: () => false });
+      for (const code of ["toss_ip_not_allowed", "toss_auth_failed", "toss_account_not_found",
+        "service_restart_required", "toss_account_selection_required"]) {
+        await expect(client.saveTossCredentials(credentials)).rejects.toThrow(new RegExp(`^${code}$`));
+      }
+      const failed = await client.saveTossCredentials(credentials);
+      expect(failed).toMatchObject({ status: "error", connectionIssue: "credential_connect_failed" });
+      expect(JSON.stringify(failed)).not.toContain(credentials.client_secret);
+      await expect(client.saveTossCredentials(credentials)).rejects.toThrow(/^credential_connect_failed$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const client = new ApiClient({ hasTauri: () => true, tauriInvoke: vi.fn().mockRejectedValue({
+      unavailable_reason_code: "toss_ip_not_allowed", error: "fixture-secret",
+    }) });
+    await expect(client.saveTossCredentials(credentials)).rejects.toThrow(/^toss_ip_not_allowed$/);
+    const model = normalizeAccountSummary({ connected: false, error_code: "toss_ip_not_allowed", error_message: "fixture-secret" });
+    expect(model).toMatchObject({ status: "error", connectionIssue: "toss_ip_not_allowed", unavailableReason: expect.stringContaining("허용 IP 관리") });
+    expect(JSON.stringify(model)).not.toContain(credentials.client_secret);
+    expect(normalizeAccountSummary({ connected: true, mode: "DEGRADED", cash_krw: 14 }))
+      .toMatchObject({ status: "limited", cashBalanceKrw: "14" });
   });
 
   it("labels backend sector scores as signals and preserves only live KOSPI evidence mappings", () => {

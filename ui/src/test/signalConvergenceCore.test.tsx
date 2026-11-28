@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { normalizeCell } from "../api/client";
 import type { BreakingFlashVerdict, FlashStockSelection } from "../api/types";
 import { SignalConvergenceCore } from "../components/SignalConvergenceCore";
+import { deriveCellPresentation } from "../App";
 
 it("검증된 셀과 출처만 수렴시키고 TRACE와 원천 클릭을 전달한다", () => {
   const cells = new Map([
@@ -27,23 +28,61 @@ it("검증된 셀과 출처만 수렴시키고 TRACE와 원천 클릭을 전달�
   };
   const onTraceTicker = vi.fn();
   const onSelectCell = vi.fn();
-  const { container } = render(<SignalConvergenceCore cells={cells} errorCellCount={98} verifiedConnectorsCount={2}
+  const cellPresentation = new Map([...cells].map(([id, cell]) => [id, deriveCellPresentation(cell)]));
+  const { container } = render(<SignalConvergenceCore cells={cells} cellPresentation={cellPresentation}
+    cellCounts={{ normal: 70, error: 20, unavailable: 10 }} verifiedConnectorsCount={2}
     breakingFlashes={[flash, { ...flash, flash_id: "shadow", title: "그림자 헤드라인", site_id: "c10_shadow_feed" }]}
     onTraceTicker={onTraceTicker} onSelectCell={onSelectCell} />);
-  expect(container.querySelectorAll("[data-signal-rail]")).toHaveLength(2);
+  const header = container.querySelector(".scc-header");
+  expect(header).toHaveAttribute("data-error-count", "20");
+  expect(header).toHaveTextContent("수집 오류 20칸");
+  expect(header?.nextElementSibling).toHaveAttribute("data-flow-crossbar");
+  expect(container.querySelector(".scc-grid > [data-flow-aperture]")).toBeInTheDocument();
   const bullish = screen.getByTestId("scc-bull-intake");
   expect(bullish).toHaveTextContent("FRED");
+  expect(bullish).toHaveAttribute("data-flow-mask", "text");
   expect(bullish).not.toHaveTextContent("C05-01");
   expect(bullish).not.toHaveTextContent("그림자 헤드라인");
   const bearish = screen.getByTestId("scc-bear-intake");
   expect(bearish).toHaveTextContent("DART");
+  expect(bearish).toHaveAttribute("data-flow-mask", "text");
   expect(bearish).toHaveTextContent("C09-06");
   expect(bearish).not.toHaveTextContent("C10-06");
   expect(screen.getByTestId("scc-net-momentum")).toHaveTextContent("호재 1 : 악재 1");
-  expect(screen.getByTestId("signal-bullish").querySelector('[data-evidence-cell-id="C03-01"]')).toHaveAttribute("data-flow-mask", "text");
+  expect(screen.getByTestId("scc-card-fred:C03-01")).toHaveAttribute("data-flow-mask", "text");
+  expect(screen.getByTestId("convergence-orb-readout")).toHaveTextContent("정상 70/100");
   expect(screen.getByTestId("convergence-orb-readout")).toContainElement(screen.getByTestId("signal-evidence-content"));
   fireEvent.click(within(bullish).getByRole("button", { name: /TRACE FLOW/ }));
   expect(onTraceTicker).toHaveBeenCalledWith("005930");
   fireEvent.click(screen.getByTestId("signal-evidence-open"));
   expect(onSelectCell).toHaveBeenCalledWith("C03-01");
+});
+
+it("호재와 악재 목록을 기본 2장, 넓은 화면 3장으로 제한한다", () => {
+  const cells = new Map(Array.from({ length: 8 }, (_, index) => {
+    const id = `C03-0${index + 1}`;
+    return [id, normalizeCell({
+      cell_id: id, collection_status: "VERIFIED_LIVE", verified_sources: ["c03_sec_edgar"],
+      u: 1, active: true, attention_score: 0.6, polarity: index < 4 ? 0.6 : -0.6,
+    })];
+  }));
+  const props = {
+    cells, cellPresentation: new Map([...cells].map(([id, cell]) => [id, deriveCellPresentation(cell)])),
+    cellCounts: { normal: 100, error: 0, unavailable: 0 }, verifiedConnectorsCount: 1,
+    onTraceTicker: vi.fn(), onSelectCell: vi.fn(),
+  };
+  const countCards = () => ["bull", "bear"].map((side) =>
+    within(screen.getByTestId(`scc-${side}-intake`)).getAllByRole("listitem").length);
+  const compact = render(<SignalConvergenceCore {...props} />);
+  expect(countCards()).toEqual([2, 2]);
+  expect(screen.getByTestId("signal-convergence-core")).not.toHaveTextContent("수집 오류");
+  compact.unmount();
+  const initialMatchMedia = window.matchMedia;
+  const media = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...initialMatchMedia(query), matches: true,
+  }));
+  const wide = render(<SignalConvergenceCore {...props} />);
+  expect(countCards()).toEqual([3, 3]);
+  wide.unmount();
+  media.mockRestore();
 });

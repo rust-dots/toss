@@ -41,6 +41,14 @@ export interface SnapshotResponse {
 
 export type AccountStatus = "unconfigured" | "checking" | "connected" | "limited" | "offline" | "error";
 
+export type TossConnectionIssue =
+  | "toss_ip_not_allowed"
+  | "toss_auth_failed"
+  | "toss_account_not_found"
+  | "toss_account_selection_required"
+  | "service_restart_required"
+  | "credential_connect_failed";
+
 export interface AccountSummaryView {
   status: AccountStatus;
   asOf: string | null;
@@ -50,6 +58,7 @@ export interface AccountSummaryView {
   returnPct: string | null;
   currencyScope: "KRW_POSITIONS" | "KRW_CONVERTED_POSITIONS" | null;
   unavailableReason?: string;
+  connectionIssue?: TossConnectionIssue;
   cashUnavailableReason?: string;
   missingNames?: string[];
   regularSessionOpen?: boolean;
@@ -59,7 +68,7 @@ export interface AccountSummaryView {
 export interface TossSessionCredentials {
   client_id: string;
   client_secret: string;
-  account_seq: string;
+  account_seq?: string;
 }
 
 export interface RotationRow {
@@ -283,6 +292,18 @@ export interface CellView {
   last_verified_at?: string | null;
 }
 
+export type CellPresentation =
+  | { kind: "live-active"; view: CellView; meterPct: number }
+  | { kind: "live-quiet"; view: CellView }
+  | { kind: "error"; keyword: "IP" | "키" | "끊김" | "지연" | "수집"; detailKo: string }
+  | { kind: "unavailable"; label: "확인 중" | "연결 대기" | "출처 대기" | "검증 대기" | "키 대기"; detailKo: string };
+
+export interface CellCounts {
+  normal: number;
+  error: number;
+  unavailable: number;
+}
+
 /** GET /api/picks?date=YYYYMMDD | get_recommended_picks */
 export interface PicksResponse {
   ok: boolean;
@@ -325,6 +346,9 @@ export interface TraceFlowView {
   weight: number; // 굵기 ∝ U
   speed_ms: number; // 속도 ∝ V5m
   polarity: number;
+  collection_status?: string;
+  collectionStatus?: string;
+  verified?: boolean;
 }
 
 /** POST /api/pin | set_cell_pin */
@@ -551,6 +575,7 @@ export interface ConnectorsSummary {
   degraded: number;
   waiting_key: number;
   verified_live_ok?: number;
+  cells_error_count?: number;
   error_count?: number;
   open_circuit_count?: number;
   error_sites?: ConnectorErrorSite[];
