@@ -308,26 +308,26 @@ Wave 12는 실사용 Tauri 스크린샷(`2242×1436`)에서 식별된 레일 협
 
 | 뷰포트 (`width × height`) | DPR 범위 | Wave 11 레일 / 허브 폭 | Wave 12 목표·실측 레일 / 허브 폭 | `.cell-name` 말줄임 (`100/100`) | 스크롤 / 가림 픽셀 |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`1480 × 920`** (표준 데스크톱) | `1.0`, `1.5` | `343px` / `750px` | 좌/우 각 `>= 440px` / 허브 `>= 480px` *(실측치 기입)* | `0`건 (`100/100` 완전 표시) | `0` / `0 px` |
-| **`2242 × 1436`** (실사용 Tauri 창) | `1.0`, `1.25`, `1.5` | `343px` / `1,516px` | 좌/우 각 `>= 640px` (`>=1.85×`) / 허브 `640px..880px` *(실측치 기입)* | `0`건 (`100/100` 완전 표시) | `0` / `0 px` |
-| **`3462 × 1390`** (울트라와이드) | `1.0`, `2.0` | `554px` / `2,310px` | 좌/우 각 `>= 960px` (`~2×`) / 허브 `920px..1,350px` *(실측치 기입)* | `0`건 (`100/100` 완전 표시) | `0` / `0 px` |
+| **`1480 × 920`** (표준 데스크톱) | `1.0`, `1.5` | `343px` / `750px` | 좌/우 각 **`466px`** / 허브 **`516px`** (셀 최소 `89×68px`) | `0`건 (`100/100` 완전 표시) | `0` / `0 px` |
+| **`2242 × 1436`** (실사용 Tauri 창) | `1.0`, `1.25`, `1.5` | `343px` / `1,516px` | 좌/우 각 **`706px`** (**`2.06×`**) / 허브 **`769px`** (셀 최소 `135×111px`) | `0`건 (`100/100` 완전 표시) | `0` / `0 px` |
+| **`3462 × 1390`** (울트라와이드) | `1.0`, `2.0` | `554px` / `2,310px` | 좌/우 각 **`1,091px`** (**`1.97×`**) / 허브 **`1,209px`** (셀 최소 `211×107px`) | `0`건 (`100/100` 완전 표시) | `0` / `0 px` |
 
 1. **100셀 무말줄임(Zero-Truncation) 이중 판정**: `el.scrollWidth/Height`, 부모/글자 `Range` `DOMRect` 포함 검사, 형제 배지 비겹침에 더해 오프스크린 비클램프 측정 프로브로 `-webkit-line-clamp`·`text-overflow: ellipsis` 숨김 절단까지 `0`건 검증.
 2. **무탭(Tabless) 7대 모듈 단일 화면 완결성**: `.hub-tabs`/`hub-mode-switcher` DOM 0건, 계좌 요약 · 1H 정세/수급 · 전진 채점 & 커넥터 헬스 · 수렴 코어 & 속보 · KOSPI 대형주 후보 · 토스 수동 주문 · 보유/감시 대응책 7모듈 동시 뷰포트 내 렌더링 + Zero-Scroll + 채도 있는 에메랄드/크림슨 플라즈마 도관 유지.
 3. **토스 키 재확인 & 시크릿 무노출 계약**: `keys_configured` 불리언 일관성 계약, `?refresh=1` 캐시 우회(`Cache-Control: no-store` 및 `as_of` 갱신) 실증, `ts[cs]k_` 패턴 `0`건, `.env` 바이트 무변조, `ANY /api/orders*` HTTP `403` 및 `verify_zero_order_surface.mjs` 위반 `0`건 유지.
 4. **`C10` WS `dirty_cells` 실시간 진실 동기화 & 도메인 정확성**: `DirtyCellDto` 의 `collection_status`·`collection_reason_code`·`collection_reason_ko`·`verified_sources`·`last_verified_at` 직렬화로 부트 `검증 대기` 고착 제거 및 `C01..C06`/`C08..C10` 내 `c07_`·`ECB`/`PCB`·`blockade` 오매칭 `0`건 검증.
 
-### 8.3 Wave 12 10대 통합 검증 게이트 매트릭스 (`main @ <merge-sha>`)
+### 8.3 Wave 12 10대 통합 검증 게이트 매트릭스 (`main` 통합 완료)
 
 | # | 검증 게이트 | 실행 명령 | Wave 12 통과 기준 | 실측 결과 |
 | :---: | :--- | :--- | :--- | :--- |
-| **1** | **Rust 포맷 & Clippy** | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings` | `0` diffs, `0` warnings (`exit 0`) | `<실측 기록>` |
-| **2** | **Rust 워크스페이스 테스트** | `cargo test --workspace` | 전 테스트 PASS (`0 failed`), `?refresh=1`·`keys_configured`·`DirtyCellDto` 진실·도메인 경계 매칭 포함 | `<실측 기록>` |
-| **3** | **UI Vitest & 프로덕션 빌드** | `npm --prefix ui test && npm --prefix ui run build` | 전 파일 PASS (`0 failed`), 무탭·`keysConfigured`·`C10` 동기화 포함, `tsc && vite build` `exit 0` | `<실측 기록>` |
-| **4** | **Tauri v2 셸 게이트** | `cargo fmt/clippy/test/build --release --manifest-path src-tauri/Cargo.toml` | 경고 `0`, 22 IPC(`19` 읽기 + `3` 수동) 계약 PASS, `find_dev_root_from` 포함, release 빌드 완료 | `<실측 기록>` |
-| **5** | **Zero Unattended Guard** | `node scripts/verify_zero_order_surface.mjs` | 위반 `0`건 (`exit 0`), `ManualOrderWindow.tsx` 타이머 `0`건 | `<실측 기록>` |
-| **6** | **40커넥터 & 100셀 라우트 감사** | `node scripts/verify_routes.mjs --strict-100cells` | 스펙 `40/40`, `100/100` 셀 커버, 무키 라이브 HTTP `200` | `<실측 기록>` |
-| **7** | **실데이터 품질 감사** | `node scripts/verify_data_quality.mjs` | `READY_NO_KEY` `19/19 (100%)`, Soft Error `0`, 파싱 오류 `0` | `<실측 기록>` |
-| **8** | **라이브 18단계 E2E 하네스** | `node scripts/verify_e2e_cockpit.mjs` | **PASS 18 / FAIL 0 / SKIP 0**, `keys_configured`·`?refresh=1`·WS `dirty_cells` 진실·`C10` 라이브 전환·도메인 정확성(`c07_`/`ECB`/`PCB`/`blockade` `0`건)·시크릿 `0`·`.env` 무변조 | `<실측 기록>` |
-| **9** | **3중 뷰포트 × 다중 DPR 픽셀·기하·무말줄임 게이트** | `EXPECT_HEALTHY_DB=1 node scripts/verify_w11_pixel_occlusion.mjs --screenshots-dir ...` (`HTTP 7회 + WebView2 CDP 7회 = 14회`) | 14회 전수 `occludedPx=0`, `maxAlpha=0`, 2× 레일/허브 폭 준수, `.cell-name` 잘림 `0/100`, 무탭 7모듈 동시 가시, `overflow=0`, `overlap=0`, 4자간 오류 수 일치, PNG IHDR·채도 Flow FX 검증 통과 | `<실측 기록>` |
-| **10** | **Git 위생 & 시크릿 안전** | `git status --short && git diff --check` | `.env`·DB·빌드 산출물 미추적 (`0`건), `git diff --check` 클린 | `<실측 기록>` |
+| **1** | **Rust 포맷 & Clippy** | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings` | `0` diffs, `0` warnings (`exit 0`) | **PASS** — `fmt` diff 0건, `clippy --workspace --all-targets -- -D warnings` 경고 0건 |
+| **2** | **Rust 워크스페이스 테스트** | `cargo test --workspace` | 전 테스트 PASS (`0 failed`), `?refresh=1`·`keys_configured`·`DirtyCellDto` 진실·도메인 경계 매칭 포함 | **PASS** — **470 passed, 0 failed, 1 ignored doc-test** (`app 68`, `collector 57`, `core 87`, `engine 104`, `parsers 89`, `toss 65`), `cockpit-server.exe` (`12,657,664`B) |
+| **3** | **UI Vitest & 프로덕션 빌드** | `npm --prefix ui test && npm --prefix ui run build` | 전 파일 PASS (`0 failed`), 무탭·`keysConfigured`·`C10` 동기화 포함, `tsc && vite build` `exit 0` | **PASS** — **11 files / 159 passed**, `tsc && vite build` **1.14s** (`54` modules) |
+| **4** | **Tauri v2 셸 게이트** | `cargo fmt/clippy/test/build --release --manifest-path src-tauri/Cargo.toml` | 경고 `0`, 22 IPC(`19` 읽기 + `3` 수동) 계약 PASS, `find_dev_root_from` 포함, release 빌드 완료 | **PASS** — fmt/clippy OK, **18 passed, 0 failed** (`3` lib + `15` contract, 총 Rust+Tauri **488 passed, 0 failed, 1 ignored**), `radial-cockpit-tauri.exe` (`19,245,568`B) |
+| **5** | **Zero Unattended Guard** | `node scripts/verify_zero_order_surface.mjs` | 위반 `0`건 (`exit 0`), `ManualOrderWindow.tsx` 타이머 `0`건 | **PASS** — **159 files (107 text / 52 JSON), 76,247 lines, 위반 0건** (`exit 0`) |
+| **6** | **40커넥터 & 100셀 라우트 감사** | `node scripts/verify_routes.mjs --strict-100cells` | 스펙 `40/40`, `100/100` 셀 커버, 무키 라이브 HTTP `200` | **PASS** — **100/100 cells covered** (`exit 0`) |
+| **7** | **실데이터 품질 감사** | `node scripts/verify_data_quality.mjs` | `READY_NO_KEY` `19/19 (100%)`, Soft Error `0`, 파싱 오류 `0` | **PASS** — `40 = 25 live + 14 waiting_key + 1 local`, **25/25 OK**, **`READY_NO_KEY 19/19 (100%)`**, Soft Error `0`, parse `0` |
+| **8** | **라이브 18단계 E2E 하네스** | `node scripts/verify_e2e_cockpit.mjs` | **PASS 18 / FAIL 0 / SKIP 0**, `keys_configured`·`?refresh=1`·WS `dirty_cells` 진실·`C10` 라이브 전환·도메인 정확성(`c07_`/`ECB`/`PCB`/`blockade` `0`건)·시크릿 `0`·`.env` 무변조 | **PASS 18 / FAIL 0 / SKIP 0 (661ms)** — `PUBLIC_KRX`, `C10-01=VERIFIED_LIVE`, `V=94/E=6`, `keys_configured=true`, `?refresh=1` OK, 도메인 오매칭 `0`건, 시크릿 `0`건, `.env` 미변조 |
+| **9** | **3중 뷰포트 × 다중 DPR 픽셀·기하·무말줄임 게이트** | `EXPECT_HEALTHY_DB=1 node scripts/verify_w11_pixel_occlusion.mjs --screenshots-dir ...` (`HTTP 7회 + WebView2 CDP 7회 = 14회`) | 14회 전수 `occludedPx=0`, `maxAlpha=0`, 2× 레일/허브 폭 준수, `.cell-name` 잘림 `0/100`, 무탭 7모듈 동시 가시, `overflow=0`, `overlap=0`, 4자간 오류 수 일치, PNG IHDR·채도 Flow FX 검증 통과 | **PASS (HTTP Edge 7/7 + Native WebView2 CDP `Edg/158.0.4370.45` 7/7 = 14/14)** — 전수 **`titleTrunc=0, tabs=0, missingMod=0, occludedPx=0, maxAlpha=0, overflows=0, overlaps=0, truncated=0`**, `V=94, active=77, E=5`, `skywayPx=11,905..59,090` (`em/cr > 0`) |
+| **10** | **Git 위생 & 시크릿 안전** | `git status --short && git diff --check` | `.env`·DB·빌드 산출물 미추적 (`0`건), `git diff --check` 클린 | **PASS** — `.env`·DB·빌드 산출물 미추적 (`0`건), `git diff --check` 클린 |
