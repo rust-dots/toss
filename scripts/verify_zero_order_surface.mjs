@@ -1,799 +1,404 @@
 #!/usr/bin/env node
-/**
- * verify_zero_order_surface.mjs — 실제 주문 실행 표면 0건 자동 감사 (Phase 3 QA 하네스)
- *
- * 최상위 원칙 (소유자 결정 2026-11-27, msg_58d21a08066b):
- *   자동매매·대체 주문 실행은 전체 금지 — 100% 읽기 전용 추천 조종사.
- *   실제 주문은 이 앱 밖에서 사용자가 토스증권 앱/WTS에서 직접 실행한다.
- *
- * 검사 대상: crates/, src-tauri/, ui/src/, connectors/, config/ 를 재귀 스캔.
- *
- * 금지 패턴:
- *   - REST 주문 경로: "POST /api/v1/orders", "POST /api/v1/conditional-orders",
- *     "DELETE /api/v1/conditional-orders", "/orders/{orderId}/modify",
- *     "/orders/{orderId}/cancel"
- *   - 주문 실행 코드: "submit_shadow_order", "place_order"
- *   - 주문 모의 테이블: "CREATE TABLE ... shadow_orders"
- *   - WS 구독 채널: "realtime-order", "realtime-conditional-order",
- *     "personal:order", "personal:conditional-order" (구독 선언/사용)
- *
- * 오탐 방지 설계 (허위 반응 0건 요구):
- *   1. JSON 파일은 파싱 후 "키 경로" 단위로 판정한다.
- *      - connectors/c10_*.spec.json 계약상 명시 예외: "excluded_*",
- *        "order_surface"(하위 전체), "order_rest_errors_never_seen",
- *        "submit_shadow_order*", "shadow_orders", "limitations", "scope_note",
- *        "note(s)", "comment", "statement", "policy", "description", "title",
- *        "summary", "usage_notes", "used_by_paths", "delivery_guarantees",
- *        "resync_after_reconnect", "order_guardrails", "oauth_single_token_lock",
- *        "four_twenty_nine_policy", "error_codes_observed", "reason(s)",
- *        "$comment", "source", "topic_counting", "notes", "peak_limit"
- *      - 단, 구독 선언 키("spec_channels", "subscribed_channels",
- *        "declared_channels", "channels"...)와 실행 뜻의 키("url", "path",
- *        "endpoint", "spec_paths", "spec_methods", "method", "headers", "body*")
- *        는 문서 키 아래에 있어도 항상 검사한다 (진짜 사용은 문서로 위장 불가).
- *   2. 테스트 파일: 경로에 "tests" 디렉터리가 있으면 전체 제외.
- *      ".rs" 파일은 "#[cfg(test)]" 블록(중괄호 균형 추적)을 제외하고,
- *      "assert_read_only" 가 붙은 줄(거부 테스트)은 개별 제외.
- *   3. 코드 파일(.rs/.mjs/.js/.ts/.tsx): 줄 단위 정규식 판정.
- *      주석("//", "///", "//!", "#", "--" SQL, 슬래시-별표 블록)과 문자열 리터럴 안의
- *      "거부 문장"("assert_read_only", "must not", "금지", "위반", "violation"...)
- *      은 오탐으로 세지 않는다.
- *
- * 위반 1건이라도 있으면 파일:줄 출력 후 즉시 exit 1, 0건이면 요약 표 + exit 0.
- *
- * 사용법:
- *   node scripts/verify_zero_order_surface.mjs [--json <report-path>]
- */
+// Usage: node scripts/verify_zero_order_surface.mjs [--json <report-path>]
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import fs from "fs";
-import path from "path";
-import process from "process";
-import { fileURLToPath } from "url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(__dirname, "..");
-
-// ---------------------------------------------------------------- 스캔 대상
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SCAN_DIRS = ["crates", "src-tauri", "ui/src", "connectors", "config"];
-const TEXT_EXTS = new Set([".rs", ".mjs", ".js", ".ts", ".tsx", ".jsx", ".json", ".sql", ".toml", ".md"]);
+const SCAN_FILES = ["scripts/openbot_runner.mjs", "scripts/verify_e2e_cockpit.mjs"];
+const SOURCE_EXTS = new Set([
+  ".rs", ".mjs", ".js", ".mts", ".cjs", ".ts", ".tsx", ".jsx", ".json",
+  ".sql", ".toml", ".md", ".css", ".html",
+]);
 const SKIP_DIRS = new Set(["target", "node_modules", ".git", "dist", "tmp"]);
 
-// ---------------------------------------------------------------- 금지 패턴
-// 문자열 리터럴 안 "거부 문장" 오탐 방지용 부정 맥락 단어
-const NEGATION_WORDS = [
-  "assert_read_only",
-  "must not",
-  "금지",
-  "위반",
-  "거부",
-  "차단",
-  "제외",
-  "삭제",
-  "금하고",
-  "excluded",
-  "forbidden",
-  "violation",
-  "never",
-  "removed",
-  "not use",
-  "no order",
-  "zero_order_surface",
-  "zero order surface",
-  "read-only",
-  "read_only",
-  "read only",
-  "_READONLY",
-  "읽기 전용",
-];
+const HARD_DENY_PATH = /^(?:crates\/cockpit-(?:collector|parsers|engine)\/|crates\/cockpit-app\/src\/background\.rs$|scripts\/openbot_runner\.mjs$)/;
+const MANUAL_PATHS = new Set([
+  "crates/cockpit-toss/src/order.rs",
+  "crates/cockpit-toss/src/lib.rs",
+  "crates/cockpit-app/src/service.rs",
+  "crates/cockpit-app/src/server.rs",
+  "src-tauri/src/lib.rs",
+  "connectors/c10_toss_openapi_rest.spec.json",
+  "ui/src/api/types.ts",
+  "ui/src/api/client.ts",
+  "ui/src/components/ManualOrderWindow.tsx",
+  "ui/src/components/SectorOrderDeck.tsx",
+]);
+const MANUAL_TEST_PATH = /^(?:crates\/cockpit-(?:toss|app)\/tests\/|src-tauri\/tests\/|ui\/src\/test\/)/;
+const MANUAL_WINDOW = "ui/src/components/ManualOrderWindow.tsx";
+const WINDOW_NOTICE = "사람이 확인한 뒤에만 토스 OpenAPI로 전송됩니다. 자동 주문은 없습니다.";
 
-/** REST 주문 실행 경로.
- *  실행 메서드(POST/PUT/PATCH/DELETE)와 결합된 주문 경로 = 강한 위반.
- *  `/orders/{orderId}/modify|cancel`, `/conditional-orders/.../modify` 는 공식 스펙상
- *  GET 이 존재하지 않는 실행 전용 경로이므로 경로 단독으로도 위반. */
-const REST_ORDER_PATHS = [
-  { pattern: /POST\s+\/api\/v1\/orders(?![\w-])/i, id: "POST /api/v1/orders" },
-  { pattern: /POST\s+\/api\/v1\/conditional-orders(?![\w-])/i, id: "POST /api/v1/conditional-orders" },
-  { pattern: /DELETE\s+\/api\/v1\/conditional-orders(?![\w-])/i, id: "DELETE /api/v1/conditional-orders" },
-  { pattern: /\/orders\/\{?orderId\}?\/modify/i, id: "/orders/{orderId}/modify" },
-  { pattern: /\/orders\/\{?orderId\}?\/cancel/i, id: "/orders/{orderId}/cancel" },
-  { pattern: /\/conditional-orders\/\{?conditionalOrderId\}?\/modify/i, id: "/conditional-orders/{conditionalOrderId}/modify" },
-];
+const GLOBAL_BAN = /(?<![\w-])(?:conditional-orders|realtime-conditional-order|realtime-order|personal:order|personal:conditional-order)(?![\w-])|\b(?:place_order|submit_shadow_order|shadow_orders|auto_trade|autoTrade|execute_auto_order)\b|(?:[/-]|(?<![\w-]))orders\/(?:[^\s"'`]*\/)?modify(?![\w-])/i;
+const MANUAL_MARKER = /\b(?:TossOrderClient|ManualOrderConfirmation|user_confirmed|submit_manual_order|cancel_manual_order|get_toss_order_readiness)\b|\/api\/v1\/orders(?![\w-])|\/api\/toss\/(?:manual-orders|order-readiness)(?![\w-])|(?<![\w-])(?:buying-power|sellable-quantity)(?![\w-])/i;
+const LEGACY_ROUTE = /\/api\/orders(?![\w-])/i;
+const UI_BAN = /\b1-CLICK\s*ROTATE\b|\bTOSS\s*LIMIT\b|\binvoke\s*(?:<[^<>]+>\s*)?\(\s*["'](?:submit_order|send_order)["']/i;
+const UI_CONFIRMATION = /(?:["']user_confirmed["']|\buser_confirmed\b)\s*:\s*true\b/;
 
-/** 주문 실행 메서드 토큰 (같은 줄에서 주문 경로와 결합되면 위반) */
-const ORDER_EXEC_METHOD = /\b(POST|PUT|PATCH|DELETE)\b/i;
-
-/** 주문 실행 함수/명령 이름 */
-const ORDER_EXEC_IDENTIFIERS = [
-  { pattern: /\bsubmit_shadow_order\b/, id: "submit_shadow_order" },
-  { pattern: /\bplace_order\b/, id: "place_order" },
-];
-
-/** 주문 모의 테이블 부활 */
-const SHADOW_TABLE = { pattern: /CREATE\s+TABLE[^\n;]*shadow_orders/i, id: "CREATE TABLE ... shadow_orders" };
-
-/** WS 주문 이벤트 채널 — 구독 선언 키 아래(또는 실행 뜻의 문맥)에서만 위반 */
-const FORBIDDEN_WS_CHANNELS = [
-  "realtime-order",
-  "realtime-conditional-order",
-  "personal:order",
-  "personal:conditional-order",
-];
-
-/** 구독 선언/사용을 뜻하는 JSON 키 (문서 키 아래에 있어도 항상 검사) */
-const CHANNEL_DECLARE_KEYS = new Set([
-  "spec_channels",
-  "subscribed_channels",
-  "declared_channels",
-  "channels",
-  "ws_channels",
-  "subscription_scope",
-  "subscriptions",
-  "topics",
-  "topic_format",
+// These are the existing deny-list entries and rejection fixtures. Keep each
+// exception tied to its expression and file, including in tests.
+const READ_ONLY_REFS = new Map([
+  ["crates/cockpit-toss/src/rest.rs", [
+    /const BANNED_SEGMENTS: &\[&str\] = &\[[\s\S]*?\];/g,
+    /for p in \[[\s\S]*?\]\s*\{\s*let err = assert_read_only_path\(p\)\.expect_err\(p\);\s*assert!\(matches!\(err, TossError::OrderSurfaceForbidden\(_\)\)\);/g,
+  ]],
+  ["crates/cockpit-toss/src/ws.rs", [
+    /validate_topic_type\("personal:(?:conditional-)?order"\)\.expect_err\("must refuse"\)/g,
+    /let text = r#"\{"type":"message","topic":"personal:order:3","data":\{\}\}"#;\s*let err = parse_inbound\(text\)\.expect_err\("must refuse"\);/g,
+  ]],
+  ["crates/cockpit-toss/tests/mock_toss_e2e.rs", [
+    /\.get_json_public_for_tests\("\/api\/v1\/conditional-orders"\)\s*\.await\s*\.unwrap_err\(\)/g,
+    /WsSubscriptionPlan::new\("personal:(?:conditional-)?order", vec!\["3"\.into\(\)\]\)\.unwrap_err\(\)/g,
+    /let text = r#"\{"type":"message","topic":"personal:order:3","data":\{\}\}"#;\s*let err = cockpit_toss::ws::parse_inbound\(text\)\.unwrap_err\(\);/g,
+  ]],
+]);
+const READ_ONLY_SEGMENTS = new Set(["conditional-orders", "buying-power", "sellable-quantity"]);
+const READ_ONLY_TEST_PATHS = new Set([
+  "/api/v1/orders", "/api/v1/orders/123", "/api/v1/orders/123/modify",
+  "/api/v1/orders/123/cancel", "/api/v1/orders?status=OPEN",
+  "/api/v1/conditional-orders", "/api/v1/conditional-orders/5/modify",
+  "/api/v1/buying-power", "/api/v1/sellable-quantity",
 ]);
 
-/** 실행 뜻의 JSON 키 (문서 키 아래에 있어도 항상 검사) */
-const EXECUTION_KEYS = new Set([
-  "url",
-  "path",
-  "paths",
-  "endpoint",
-  "spec_paths",
-  "spec_methods",
-  "method",
-  "methods",
-  "headers",
-  "body",
-  "body_template",
-  "extractors",
-  "default_cells",
-  "poll_sec",
-  "token_bucket_per_min",
-  "command",
-  "cmd",
-  "fn",
-  "function",
-  "ipc",
-  "handler",
-  "invoke",
-]);
-
-/** 문서/계약 메타 키 — 이 키의 "값"은 문서 언급이므로 위반으로 세지 않는다.
- *  단, 그 값 안에 "구독 선언 키"나 "실행 뜻의 키"로 시작하는 하위 객체는 다시 검사한다. */
-const DOC_META_KEYS = new Set([
-  "excluded_write_paths",
-  "excluded_order_read_paths",
-  "excluded_order_read_paths_reason",
-  "excluded_channels",
-  "excluded_asyncapi_channels",
-  "excluded_channels_reason",
-  "order_rest_errors_never_seen",
-  "order_surface",
-  "submit_shadow_order_removed",
-  "shadow_orders",
-  "limitations",
-  "limitation",
-  "scope_note",
-  "note",
-  "notes",
-  "note_ko",
-  "comment",
-  "$comment",
-  "statement",
-  "policy",
-  "description",
-  "title",
-  "summary",
-  "usage_notes",
-  "used_by_paths",
-  "ws_constraints",
-  "delivery_guarantees",
-  "resync_after_reconnect",
-  "order_guardrails",
-  "oauth_single_token_lock",
-  "four_twenty_nine_policy",
-  "error_codes_observed",
-  "reason",
-  "reasons",
-  "source",
-  "source_specs",
-  "topic_counting",
-  "design_ref",
-  "read_only_contract",
-  "read_only_contract_reason",
-  "user_ordering",
-  "probe",
-  "probe_note",
-  "probe_override_url",
-  "auth_contract",
-  "client_generation_rule",
-  "connection_overflow_behavior",
-  "subscription_model",
-  "rate_limit_breach",
-  "idle_timeout_note",
-  "ping_form",
-  "resync_note",
-  "guard",
-  "contract_note",
-  "recovery_note",
-  "c10_note",
-  "toss_note",
-]);
-
-/** 문서 메타 키 아래에서도 다시 검사해야 하는 하위 객체 키 */
-const REINSPECT_UNDER_DOC = new Set([
-  "spec_channels",
-  "subscribed_channels",
-  "declared_channels",
-  "spec_methods",
-  "spec_paths",
-  "method",
-  "methods",
-  "url",
-  "path",
-  "endpoint",
-  "headers",
-  "body_template",
-  "command",
-  "fn",
-  "function",
-  "ipc",
-  "handler",
-  "invoke",
-  "topic_format",
-]);
-
-// ---------------------------------------------------------------- 유틸
-
-/** 부정 맥락(문서 언급/거부 문장)인지 휴리스틱 판정 */
-function isNegationContext(line) {
-  const lower = line.toLowerCase();
-  return NEGATION_WORDS.some((w) => lower.includes(w.toLowerCase()));
+function blank(text) {
+  return text.replace(/[^\r\n]/g, " ");
 }
 
-/** 위반 기록 */
-function record(violations, { file, line, lineno, id, kind }) {
-  violations.push({ file, lineno, line: line.trim().slice(0, 160), pattern: id, kind });
+function sourceView(source, file, keepStrings) {
+  const comments = file.endsWith(".toml") ? /#[^\r\n]*/
+    : file.endsWith(".sql") ? /--[^\r\n]*|\/\*[\s\S]*?\*\//
+      : /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/;
+  const strings = /r(#+)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`/;
+  const tokens = new RegExp(`${strings.source}|(?:${comments.source})`, "g");
+  return source.replace(tokens, (token) => {
+    const isComment = /^(?:\/\/|\/\*|<!--|--|#)/.test(token);
+    return keepStrings && !isComment ? token : blank(token);
+  });
 }
 
-// ---------------------------------------------------------------- JSON 키-경로 판정
+function scanPattern(source, pattern, kind) {
+  const match = pattern.exec(source);
+  return match && { index: match.index, kind, pattern: match[0] };
+}
 
-/** JSON 파일 재귀 순회 — 키 경로로 문서 메타인지 판정 */
-function scanJson(node, keyPath, file, violations, keyPathSet) {
-  if (Array.isArray(node)) {
-    // 배열: 키 경로 유지한 채 요소 순회 (문서 메타 배열의 원소는 문서로 취급)
-    for (const item of node) scanJson(item, keyPath, file, violations, keyPathSet);
-    return;
+function maskReadOnlyReferences(source, active, file) {
+  for (const pattern of READ_ONLY_REFS.get(file) ?? []) {
+    source = source.replace(pattern, (reference) => {
+      if (!file.endsWith("/rest.rs")) return blank(reference);
+      const allowed = reference.startsWith("const ") ? READ_ONLY_SEGMENTS : READ_ONLY_TEST_PATHS;
+      return reference.replace(/"([^"\r\n]*)"/g, (literal, value) =>
+        allowed.has(value) ? blank(literal) : literal);
+    });
   }
-  if (node && typeof node === "object") {
-    // 현재 노드가 "문서 메타" 컨텍스트인지: 키 경로의 마지막 세그먼트 기준
-    const pathSegs = keyPath.split(".").filter(Boolean);
-    const parentKey = pathSegs.length > 0 ? pathSegs[pathSegs.length - 1].toLowerCase() : "";
-    const underDocMeta = DOC_META_KEYS.has(parentKey);
+  if (file === "crates/cockpit-collector/tests/load_real_specs.rs") {
+    // The current collector test checks that the connector URL rejects this segment.
+    source = source.replace(
+      /(!lower_url\.contains\("\/orders"\)\s*&& !lower_url\.contains\(")\/conditional-orders("\)\s*&& !lower_url\.contains\("\/modify"\))/g,
+      (reference, before, after, index) => active.slice(index, index + reference.length) === reference
+        ? before + blank("/conditional-orders") + after : reference,
+    );
+  }
+  if (file === "ui/src/test/zeroOrder.test.ts") {
+    // Regex patterns are inputs to the UI's prohibition test.
+    source = source.replace(/(\{\s*re:\s*)(\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\r\n])+\/[a-z]*)(?=\s*,\s*why:)/g,
+      (_, prefix, regex) => prefix + blank(regex));
+  }
+  if (file === "src-tauri/tests/contract.rs" || file === "src-tauri/src/lib.rs") {
+    source = source.replace(/assert!\(\s*!\s*\w+\.contains\(\s*"(?:place_order|auto_trade)"\s*\)/g, blank);
+    source = source.replace(/for (\w+) in \[(?:(?:\s*"[\w-]+"\s*,?)+)\]\s*\{\s*assert!\(\s*!\s*\w+\.contains\(\s*\1\s*\)/g, blank);
+  }
+  return source;
+}
 
-    for (const [k, v] of Object.entries(node)) {
-      const nextPath = `${keyPath}.${k}`;
-      const leafKey = k.toLowerCase();
+function closingBrace(syntax, opening) {
+  let depth = 0;
+  for (let index = opening; index < syntax.length; index++) {
+    if (syntax[index] === "{") depth++;
+    if (syntax[index] === "}" && --depth === 0) return index;
+  }
+  return -1;
+}
 
-      // (a) 실행 뜻의 키 or 구독 선언 키 → 항상 값 검사
-      const isExecKey = EXECUTION_KEYS.has(leafKey);
-      const isDeclareKey = CHANNEL_DECLARE_KEYS.has(leafKey);
-
-      // (b) 문서 메타 키 → 값 자체는 건너뛰되, 하위에 재검사 대상이 있으면 들어간다
-      const isDocKey = DOC_META_KEYS.has(leafKey);
-
-      // 문서 메타(ws_constraints 등) 안의 channels 배열은 공식 계약 문서 열거이므로
-      // 구독 선언으로 보지 않는다 (단순 스칼라 순회로 넘긴다).
-      if (isDeclareKey && !underDocMeta) {
-        // 구독 선언 값: 배열/문자열 모두 채널 검사
-        checkChannelValue(v, file, nextPath, violations);
-        if (v && typeof v === "object" && !Array.isArray(v)) {
-          scanJson(v, nextPath, file, violations, keyPathSet);
-        }
-        continue;
-      }
-
-      if (isDocKey && !REINSPECT_UNDER_DOC.has(leafKey)) {
-        // 값이 객체면 재검사 키만 골라 다시 들어감
-        if (v && typeof v === "object" && !Array.isArray(v)) {
-          scanJson(v, nextPath, file, violations, keyPathSet);
-        }
-        continue;
-      }
-
-      if (isExecKey) {
-        checkExecutionValue(k, v, file, nextPath, violations);
-        // 실행 키 아래에 더 구조가 있으면 계속 순회 (예: spec_methods 맵)
-        if (v && typeof v === "object") scanJson(v, nextPath, file, violations, keyPathSet);
-        continue;
-      }
-
-      // 일반 객체/배열/스칼라: 계속 순회
-      if (v && typeof v === "object") {
-        scanJson(v, nextPath, file, violations, keyPathSet);
-      } else if (typeof v === "string" && keyPathSet) {
-        // 스칼라 문자열: 키 이름이 실행 뜻이 아니면 문서 가능성 검토
-        checkScalarString(k, v, file, nextPath, violations);
-      }
-    }
+function* blocks(syntax, startPattern) {
+  for (const match of syntax.matchAll(startPattern)) {
+    const start = match.index + match[0].length - 1;
+    const end = closingBrace(syntax, start);
+    if (end !== -1) yield { start, end, name: match[1], declaration: match.index };
   }
 }
 
-/** 문서 메타가 아닌 임의 키의 스칼라 문자열 — 채널/경로 패턴 직접 검사 */
-function checkScalarString(key, value, file, keyPath, violations) {
-  const leafKey = key.toLowerCase();
-  if (DOC_META_KEYS.has(leafKey)) return; // 이미 위에서 처리
-  if (EXECUTION_KEYS.has(leafKey)) return; // checkExecutionValue 에서 처리
-  if (CHANNEL_DECLARE_KEYS.has(leafKey)) return;
-
-  // 값 안에 금지 채널이 "구독 뜻"으로 쓰였는지: 키가 구독성 키가 아니면 문서일 확률이 높다.
-  // 임의 키(예: "event_stream")의 문자열에 채널명이 있으면 주의 대상이므로 검사한다.
-  for (const ch of FORBIDDEN_WS_CHANNELS) {
-    if (typeof value === "string" && value.includes(ch)) {
-      // 키 자체가 문서성이면 스킵
-      if (isDocishKey(key)) continue;
-      record(violations, {
-        file,
-        line: `"${key}": "${String(value).slice(0, 120)}"`,
-        lineno: 0,
-        id: `WS 채널 사용 의심: ${ch}`,
-        kind: "json_scalar",
-      });
+function maskLegacyReferences(active, syntax, file) {
+  if (file === "crates/cockpit-app/src/server.rs") {
+    for (const { start, end } of blocks(syntax, /\bfn\s+orders_forbidden\s*\(\s*\)\s*->\s*Response\s*\{/g)) {
+      const body = active.slice(start + 1, end);
+      if (/^\s*error_json\(\s*StatusCode::FORBIDDEN\s*,\s*"order_submission_disabled"\s*,?\s*\)\s*$/.test(body)) {
+        return active.replace(/(\.route\(\s*")\/api\/orders(?:\/\*rest|\/\{\*rest\})?("\s*,\s*any\(\s*orders_forbidden\s*\)\s*,?\s*\))/g, blank);
+      }
     }
+    return active;
   }
+
+  const testBlocks = new Map([
+    ["crates/cockpit-app/tests/api_contract.rs", /\bfn\s+orders_are_structurally_forbidden\s*\(\s*\)\s*\{/g],
+    ["src-tauri/tests/contract.rs", /\bfn\s+\w+\s*\(\s*\)\s*\{/g],
+    ["ui/src/test/zeroOrder.test.ts", /\b(?:it|test)\s*\(\s*,\s*(?:async\s+)?\(\s*\)\s*=>\s*\{/g],
+    ["scripts/verify_e2e_cockpit.mjs", /\bfunction\s+step9_ordersForbidden\s*\(\s*\)\s*\{/g],
+  ]);
+  const startPattern = testBlocks.get(file);
+  if (!startPattern) return active;
+
+  for (const { start, end } of blocks(syntax, startPattern)) {
+    const body = active.slice(start, end);
+    const checksStatus = /(?:assert_eq!\([^;\n]*status[^;\n]*,\s*(?:403|StatusCode::FORBIDDEN)\b|expect\([^;\n]*status[^;\n]*\)\.toBe\(\s*403\s*\)|\bstatus\s*!==\s*403\b)/.test(body);
+    const checksError = /(?:assert_eq!\([^;\n]*"error"[^;\n]*,\s*"order_submission_disabled"|expect\([^;\n]*error[^;\n]*\)\.toBe\(\s*"order_submission_disabled"\s*\)|\berrCode\s*!==\s*"order_submission_disabled")/.test(body);
+    if (!checksStatus || !checksError) continue;
+    const checked = body.replace(/\/api\/orders(?![\w/-])/g, blank);
+    // Current integration test also probes the prohibited modify subpath.
+    const withSubpath = file === "crates/cockpit-app/tests/api_contract.rs"
+      ? checked.replace(/(\.post\(format!\("\{base\})\/api\/orders\/123\/modify("\)\)\s*\.send\(\)\s*\.await\s*\.unwrap\(\);\s*assert_eq!\(res\.status\(\)\.as_u16\(\), 403\);)/g,
+        (_, before, after) => before + blank("/api/orders/123/modify") + after)
+      : checked;
+    active = active.slice(0, start) + withSubpath + active.slice(end);
+  }
+  return active;
 }
 
-function isDocishKey(key) {
-  const k = key.toLowerCase();
-  if (DOC_META_KEYS.has(k)) return true;
-  return /note|comment|desc|title|summary|reason|policy|statement|doc|guide|hint|limitation|scope|policy|ref$|reference/.test(k);
-}
-
-/** 실행 뜻의 키 값 검사 (url/path/method/spec_methods 등) */
-function checkExecutionValue(key, value, file, keyPath, violations) {
-  const leafKey = key.toLowerCase();
-  if (leafKey === "method" || leafKey === "methods") {
-    // method: "POST" 단독은 위반 아님 — 주문 경로와 결합될 때만 의미
-    return;
-  }
-  if (leafKey === "headers") return;
-
-  const strs = [];
-  const collect = (v) => {
-    if (typeof v === "string") strs.push(v);
-    else if (Array.isArray(v)) v.forEach(collect);
-    else if (v && typeof v === "object") Object.values(v).forEach(collect);
-  };
-  collect(value);
-
-  for (const s of strs) {
-    // REST 주문 경로 검사
-    for (const { pattern, id } of REST_ORDER_PATHS) {
-      if (pattern.test(s)) {
-        record(violations, { file, line: s, lineno: 0, id, kind: `json:${keyPath}` });
-        return;
-      }
-    }
-    // 금지 채널 검사 (url/paths 값 안에 채널 선언이 있으면 위반) — 부분 문자열 오탐 방지:
-    // 토큰 경계(공백, 쉼표, +, |, 괄호, 따옴표)로 분리해 정확 일치만 위반
-    const tokens = s.split(/[\s,+|[\]()"'`]+/).filter(Boolean);
-    for (const ch of FORBIDDEN_WS_CHANNELS) {
-      if (tokens.includes(ch)) {
-        record(violations, { file, line: s, lineno: 0, id: `WS 채널 사용: ${ch}`, kind: `json:${keyPath}` });
-        return;
-    }
+function clickExpressions(syntax) {
+  const expressions = [];
+  const attribute = />|\bonClick\s*=\s*\{|\{/g;
+  for (const tag of syntax.matchAll(/<[A-Za-z][\w.:-]*(?=[\s/>])/g)) {
+    attribute.lastIndex = tag.index + tag[0].length;
+    for (let match = attribute.exec(syntax); match && match[0] !== ">"; match = attribute.exec(syntax)) {
+      const start = attribute.lastIndex - 1;
+      const end = closingBrace(syntax, start);
+      if (end === -1) break;
+      if (match[0] !== "{") expressions.push({ start, end, text: syntax.slice(start + 1, end).trim() });
+      attribute.lastIndex = end + 1;
     }
   }
+  return expressions;
 }
 
-function vexecution_record_args(a) {
-  // 하위 호환 래퍼 — record(violations, args) 형태로 통일됨
-  return a;
+function visibleWindowNotice(active) {
+  const notice = WINDOW_NOTICE.replaceAll(".", "\\.");
+  if (new RegExp(`>\\s*(?:${notice}|\\{\\s*["']${notice}["']\\s*\\})\\s*<`).test(active)) return true;
+  for (const { 1: name } of active.matchAll(new RegExp(`\\bconst\\s+([\\w$]+)\\s*=\\s*["']${notice}["']`, "g"))) {
+    if (new RegExp(`>\\s*\\{\\s*${name.replaceAll("$", "\\$")}\\s*\\}\\s*<`).test(active)) return true;
+  }
+  return false;
 }
-void vexecution_record_args;
 
-/** 구독 선언 키 값 검사 */
-function checkChannelValue(value, file, keyPath, violations) {
-  const strs = [];
-  const collect = (v) => {
-    if (typeof v === "string") strs.push(v);
-    else if (Array.isArray(v)) v.forEach(collect);
-    else if (v && typeof v === "object") Object.values(v).forEach(collect);
-  };
-  collect(value);
-  for (const s of strs) {
-    // 부분 문자열 오탐 방지(realtime-order vs realtime-orderbook):
-    // 토큰 경계(공백, 쉼표, +, |, 괄호, 따옴표)로 분리해 정확 일치만 위반
-    const tokens = s.split(/[\s,+|[\]()"'`]+/).filter(Boolean);
-    for (const ch of FORBIDDEN_WS_CHANNELS) {
-      if (tokens.includes(ch)) {
-        record(violations, {
-          file,
-          line: `"${keyPath}": "${s.slice(0, 120)}"`,
-          lineno: 0,
-          id: `WS 채널 구독 선언: ${ch}`,
-          kind: "json_channel",
-        });
-      }
+function checkManualWindow(source, active, syntax) {
+  const timer = scanPattern(source, /\b(?:useEffect|setInterval|setTimeout)\b/, "manual_window");
+  if (timer) return timer;
+
+  const clicks = clickExpressions(syntax);
+  const arrow = /^(?:async\s+)?(?:\([^{}]*\)|[\w$]+)\s*=>\s*/;
+  const handlerNames = new Set(clicks.flatMap(({ text }) => {
+    if (/^[A-Za-z_$][\w$]*$/.test(text)) return [text];
+    const body = text.replace(arrow, "").trim().replace(/^\{\s*|\s*;?\s*\}$/g, "");
+    const call = /^(?:(?:return|void|await)\s+)*([A-Za-z_$][\w$]*)\s*\([^{};]*\)\s*;?$/.exec(body);
+    return arrow.test(text) && call ? [call[1]] : [];
+  }));
+  const handlers = [
+    ...clicks.filter(({ text }) => arrow.test(text)),
+    ...[...blocks(syntax, /\bfunction\s+([\w$]+)\s*\([^{}]*?\)\s*(?::\s*[^{}=]+)?\{/g)]
+      .filter(({ name }) => handlerNames.has(name)),
+    ...[...blocks(syntax, /\b(?:const|let)\s+([\w$]+)\s*=\s*(?:async\s+)?(?:\([^{}]*?\)|\w+)\s*(?::\s*[^{}=]+)?=>\s*\{/g)]
+      .filter(({ name }) => handlerNames.has(name)),
+  ];
+
+  const confirmations = [...active.matchAll(new RegExp(UI_CONFIRMATION, "g"))];
+  const outsideClick = confirmations.find(({ index }) => !handlers.some(({ start, end }) => start < index && index < end));
+  if (outsideClick || confirmations.length === 0) {
+    return { index: outsideClick?.index ?? 0, kind: "manual_window", pattern: "user_confirmed: true requires a click handler" };
+  }
+  for (const { name, declaration, start, end } of handlers) {
+    if (!name || !confirmations.some(({ index }) => start < index && index < end)) continue;
+    const calls = syntax.matchAll(new RegExp(`(?<![\\w$])${name.replaceAll("$", "\\$")}\\s*\\(`, "g"));
+    for (const { index } of calls) {
+      if (declaration <= index && index < start) continue;
+      if (clicks.some((click) => click.start < index && index < click.end)) continue;
+      return { index, kind: "manual_window", pattern: `${name}() must be called from onClick` };
     }
   }
+  if (!visibleWindowNotice(active)) {
+    return { index: 0, kind: "manual_window", pattern: WINDOW_NOTICE };
+  }
+  return null;
 }
 
-// ---------------------------------------------------------------- 텍스트(코드) 파일 판정
-
-/** .rs 파일에서 #[cfg(test)] 블록 제거 (중괄호 균형 추적) */
-function stripRustTestBlocks(text) {
-  const lines = text.split(/\r?\n/);
-  const out = [];
-  let inTest = false;
-  let braceDepth = 0;
-  let testHeader = false;
-
-  for (const line of lines) {
-    if (!inTest) {
-      if (/#\[\s*cfg\s*\(\s*test\s*\)\s*\]/.test(line)) {
-        // 다음 non-empty 줄이 fn 또는 mod 이면 테스트 블록 시작
-        testHeader = true;
-        out.push(null);
-        continue;
-      }
-      if (testHeader && /\b(?:fn|mod)\b/.test(line)) {
-        testHeader = false;
-        inTest = true;
-        braceDepth = 0;
-        // 이 줄의 중괄호부터 센다
-        braceDepth += countChar(line, "{") - countChar(line, "}");
-        if (braceDepth <= 0 && line.includes("}")) {
-          inTest = false;
-        }
-        out.push(null);
-        continue;
-      }
-      if (
-        testHeader &&
-        line.trim() !== "" &&
-        !/\b(?:fn|mod)\b/.test(line) &&
-        !line.trim().startsWith("//") &&
-        !line.trim().startsWith("#[")
-      ) {
-        testHeader = false; // fn/mod 가 안 나오고 다른 코드 → 헤더 취소
-      }
-      out.push(line);
-    } else {
-      braceDepth += countChar(line, "{") - countChar(line, "}");
-      out.push(null);
-      if (braceDepth <= 0 && line.includes("}")) {
-        inTest = false;
-      }
-    }
+// Published Toss rate-limit references and explicit exclusions are inert JSON
+// fields. Check the exact field and token; nested active fields still get scanned.
+function publishedReference(file, field, token) {
+  const wsExclusion = /^(?:realtime-order|realtime-conditional-order)$/.test(token);
+  if (file === "connectors/c10_toss_openapi_ws.spec.json") {
+    if (/^(?:order_surface\.excluded_channels|excluded_asyncapi_channels|read_only_contract\.excluded_channels)\.\[\]$/.test(field)) return wsExclusion;
+    if (field === "read_only_contract.statement") return /^(?:personal:order|personal:conditional-order)$/.test(token);
+    return field === "limitations.[]" && wsExclusion;
   }
-  return out.map((l, i) => ({ line: l, lineno: i + 1 }));
+  if (file === "connectors/c10_toss_openapi_rest.spec.json") {
+    if (/^order_surface\.excluded_(?:write_paths|order_read_paths)\.\[\]$/.test(field)) {
+      return /^(?:conditional-orders|\/orders\/\{orderId\}\/modify)$/.test(token);
+    }
+    return /^(?:order_surface\.excluded_channels|limitations)\.\[\]$/.test(field) && wsExclusion;
+  }
+  if (file === "connectors/registry.json") {
+    return field === "connectors.[].limitations.[]" && wsExclusion;
+  }
+  if (file === "connectors/c10_shadow_feed.spec.json") {
+    return /^(?:extractors\.shadow_orders(?:\.scope_note)?|extractors\.shadow_orders\.submit_shadow_order_removed)$/.test(field)
+      && /^(?:shadow_orders|submit_shadow_order)$/.test(token);
+  }
+  if (file === "config/toss_rate_limits.json") {
+    if (/^rest_rate_limit_groups_tps\.(?:ORDER|ORDER_HISTORY|ORDER_INFO|CONDITIONAL_ORDER|CONDITIONAL_ORDER_HISTORY)\.used_by_paths\.\[\]$/.test(field)) {
+      return /^(?:\/api\/v1\/orders|\/orders\/\{orderId\}\/modify|conditional-orders|buying-power|sellable-quantity)$/.test(token);
+    }
+    if (field === "rest_rate_limit_groups_tps.ORDER_INFO.peak_limit.note") return /^(?:buying-power|sellable-quantity)$/.test(token);
+    if (field === "ws_constraints.channels.[]") return wsExclusion;
+    if (/^ws_constraints\.(?:topic_counting|delivery_guarantees\.personal:(?:conditional-)?order)$/.test(field)) {
+      return /^(?:personal:order|personal:conditional-order)$/.test(token);
+    }
+    return field === "ws_constraints.resync_after_reconnect" && /^(?:\/api\/v1\/orders|conditional-orders)$/.test(token);
+  }
+  return false;
 }
 
-function countChar(str, ch) {
-  let n =  braceDepth_unused_ignore(str, ch);
-  return n;
-}
-
-function braceDepth_unused_ignore(str, ch) {
-  let n = 0;
-  for (const c of str) if (c === ch) n++;
-  return n;
-}
-
-/** 코드 줄에서 주석/문자열 제거 (간이 토크나이저) */
-function stripCommentsAndStrings(line, lang) {
-  let s = line;
-  if (lang === "sql") {
-    const idx = s.indexOf("--");
-    if (idx >= 0) s = s.slice(0, idx);
-    return s;
-  }
-  if (lang === "toml" || lang === "py" || lang === "sh") {
-    const idx = s.indexOf("#");
-    if (idx >= 0) s = s.slice(0, idx);
-    return s;
-  }
-  // rs / mjs / js / ts / tsx / json: // 및 /* */ 주석, 문자열 리터럴 제거
-  let out = "";
-  let i = 0;
-  let inStr = null; // 큰따옴표 / 작은따옴표 / 백틱
-  while (i < s.length) {
-    const c = s[i];
-    const next = s[i + 1];
-    if (inStr) {
-      if (c === "\\") {
-        i += 2;
-        continue;
-      }
-      if (c === inStr) {
-        inStr = null;
-      }
-      i++;
-      continue;
-    }
-    if (c === '"' || c === "'" || c === "`") {
-      inStr = c;
-      out += " ";
-      i++;
-      continue;
-    }
-    if (c === "/" && next === "/") {
-      break; // // 주석
-    }
-    if (c === "/" && next === "*") {
-      const end = s.indexOf("*/", i + 2);
-      if (end >= 0) {
-        i = end + 2;
-        continue;
-      }
-      break;
-    }
-    out += c;
-    i++;
-  }
-  return out;
-}
-
-/** 문자열 리터럴만 추출 */
-function extractStrings(line) {
-  const strs = [];
-  const re = /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g;
-  let m;
-  while ((m = re.exec(line)) !== null) {
-    strs.push(m[1] ?? m[2] ?? m[3] ?? "");
-  }
-  return strs;
-}
-
-// ---------------------------------------------------------------- 메인 스캔
-
-/** 파일을 한 줄씩 텍스트로 스캔 (rs/mjs/js/ts/tsx/sql/toml/md) */
-function scanTextFile(absPath, relPath, violations, scanned) {
-  if (/(^|[\\/])tests?[\\/]/i.test(relPath)) return;
-  const text = fs.readFileSync(absPath, "utf8");
-  if (text.length === 0) return;
-  const ext = path.extname(relPath).toLowerCase();
-  const lang = ext === ".sql" ? "sql" : ext === ".toml" ? "toml" : ext === ".md" ? "md" : "code";
-
-  let lines;
-  if (ext === ".rs") {
-    lines = stripRustTestBlocks(text); // { line, lineno }
-  } else {
-    lines = text.split(/\r?\n/).map((l, i) => ({ line: l, lineno: i + 1 }));
-  }
-  if (text.endsWith("\n")) lines.pop();
-
-  for (const { line, lineno } of lines) {
-    if (line == null) continue; // 테스트 블록 제외분
-
-    // -- assert_read_only 거부 테스트 문자열 제외
-    if (line.includes("assert_read_only")) continue;
-    scanned.lines++;
-
-    // ---- SQL: CREATE TABLE shadow_orders 검사
-    if (lang === "sql" || ext === ".sql") {
-      const codeOnly = stripCommentsAndStrings(line, "sql");
-      if (SHADOW_TABLE.pattern.test(codeOnly)) {
-        record(violations, { file: relPath, line, lineno, id: SHADOW_TABLE.id, kind: "sql" });
-        return;
-      }
-      // SQL 주석은 문서이므로 나머지 패턴 검사 제외
-      continue;
-    }
-
-    // ---- 코드/마크다운: 줄 단위 검사
-    const codeOnly = lang === "md" ? line : stripCommentsAndStrings(line, "code");
-    const stringsInLine = extractStrings(line);
-
-    // ---- CREATE TABLE shadow_orders 검사 (문자열 안의 DDL도 위반)
-    {
-      const shadowInCode = SHADOW_TABLE.pattern.test(codeOnly);
-      const shadowInStr = stringsInLine.some((s) => SHADOW_TABLE.pattern.test(s));
-      if (shadowInCode || shadowInStr) {
-        if (isNegationContext(line) && !shadowInCode) continue;
-        record(violations, { file: relPath, line, lineno, id: SHADOW_TABLE.id, kind: "sql" });
-        return;
-      }
-    }
-
-    const hasExecMethod = ORDER_EXEC_METHOD.test(codeOnly) || stringsInLine.some((s) => ORDER_EXEC_METHOD.test(s));
-    void hasExecMethod;
-
-    // (1) 주문 실행 식별자
-    for (const { pattern, id } of ORDER_EXEC_IDENTIFIERS) {
-      if (pattern.test(codeOnly) || (lang === "md" && pattern.test(line))) {
-        // 부정 맥락이면 스킵 (문서/거부 문장)
-        if (isNegationContext(line)) continue;
-        record(violations, { file: relPath, line, lineno, id, kind: "code" });
-        return;
-      }
-    }
-
-    // (2) REST 주문 경로 — 실행 메서드 결합 판정
-    // 주문 경로(/api/v1/orders|conditional-orders)와 실행 메서드(POST/PUT/PATCH/DELETE)가
-    // 같은 줄에서 결합되면 위반. 메서드는 코드, 짧은 문자열("POST"), `method: "POST"`
-    // 키-값 어디에 있어도 인정한다. GET 조회 경로 단독은 위반이 아니다.
-    // `/orders/{orderId}/modify|cancel` 계열은 GET 이 없는 실행 전용 경로이므로
-    // 경로 단독으로도 위반.
-    {
-      const orderPathRe = /\/api\/v1\/(?:orders|conditional-orders)(?![\w-])/i;
-      const methodValueRe = /method\s*:\s*["'](?:POST|PUT|PATCH|DELETE)["']/i;
-      const hasOrderPath =
-        orderPathRe.test(codeOnly) || stringsInLine.some((s) => orderPathRe.test(s));
-      const hasExecMethod =
-        ORDER_EXEC_METHOD.test(codeOnly) ||
-        stringsInLine.some((s) => s.length <= 12 && ORDER_EXEC_METHOD.test(s)) ||
-        methodValueRe.test(line);
-      for (const { pattern, id } of REST_ORDER_PATHS) {
-        const hitCode = pattern.test(codeOnly);
-        const hitStr = stringsInLine.some((s) => pattern.test(s));
-        if (hitCode || hitStr) {
-          // 부정 맥락이면 스킵
-          if (isNegationContext(line)) continue;
-          const isExecOnlyPath = /modify|cancel/i.test(id);
-          if (!isExecOnlyPath && !(hasOrderPath && hasExecMethod)) continue;
-          record(violations, { file: relPath, line, lineno, id, kind: "code_path" });
-          return;
-        }
-      }
-      // 결합 판정: 주문 경로 + 실행 메서드가 같은 줄에 있으면 (패턴이 떨어져 있어도) 위반.
-      // 예: fetch("/api/v1/orders", { method: "POST" })
-      if (hasOrderPath && hasExecMethod) {
-        if (!isNegationContext(line)) {
-          record(violations, {
-            file: relPath,
-            line,
-            lineno,
-            id: "주문 경로 + 실행 메서드 결합 (orders|conditional-orders)",
-            kind: "code_path_combined",
-          });
-          return;
-        }
-      }
-    }
-
-    // (3) 금지 WS 채널 (구독 선언/사용 맥락)
-    for (const ch of FORBIDDEN_WS_CHANNELS) {
-      const inCode = codeOnly.includes(ch);
-      const inStr = stringsInLine.some((s) => s.includes(ch));
-      if (inCode || inStr) {
-        if (isNegationContext(line)) continue;
-        // 구독/선언 맥락 단어가 있어야 위반 (채널명 단독 언급은 문서일 수 있음)
-        const subscribeCtx = /subscribe|subscrib|declare|declara|구독|선언|channel|채널|topic|connect|연결/i.test(codeOnly);
-        if (!subscribeCtx && !inCode) continue;
-        record(violations, { file: relPath, line, lineno, id: `WS 채널: ${ch}`, kind: "ws_channel" });
-        return;
-      }
-    }
-  }
-}
-
-/** JSON 파일 스캔 (키 경로 판정) */
-function scanJsonFile(absPath, relPath, violations, scanned) {
-  let data;
+function scanJson(source, file, patterns) {
   try {
-    data = JSON.parse(fs.readFileSync(absPath, "utf8"));
-  } catch (err) {
-    // JSON 파싱 실패 시 텍스트 폴백(엄격 모드 아님): 문서 키가 없는 일반 텍스트 검사
-    scanTextFile(absPath, relPath, violations, scanned);
-    return;
+    JSON.parse(source);
+  } catch {
+    return { index: 0, kind: "json", pattern: "invalid JSON" };
   }
-  scanJson(data, "", relPath, violations, null);
-}
-
-/** 디렉터리 재귀 수집 */
-function collectFiles(dirAbs, dirRel, files) {
-  if (!fs.existsSync(dirAbs)) return;
-  for (const entry of fs.readdirSync(dirAbs, { withFileTypes: true })) {
-    const abs = path.join(dirAbs, entry.name);
-    const rel = path.join(dirRel, entry.name);
-    if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) continue;
-      collectFiles(abs, rel, files);
-    } else if (entry.isFile()) {
-      const ext = path.extname(entry.name).toLowerCase();
-      if (TEXT_EXTS.has(ext)) files.push({ abs, rel });
+  // Walk the source tokens to retain locations and inspect duplicate keys too.
+  const tokens = source.matchAll(/"(?:\\.|[^"\\])*"|[{}[\]:,]|[^\s{}[\]:,"]+/g);
+  let next = tokens.next().value;
+  const take = () => {
+    const token = next;
+    next = tokens.next().value;
+    return token;
+  };
+  function check(token, field) {
+    const value = JSON.parse(token[0]);
+    const fieldPath = field.map((key) => key === null ? "[]" : key.replace(/[.[\]\\]/g, "\\$&")).join(".");
+    for (const [kind, pattern] of patterns) {
+      for (const match of value.matchAll(new RegExp(pattern, "g" + pattern.flags))) {
+        if (kind !== "hard_deny" && publishedReference(file, fieldPath, match[0])) continue;
+        return { index: token.index, kind, pattern: match[0] };
+      }
     }
-    // 심볼릭 링크 등은 무시
+    return null;
+  }
+  function visit(field) {
+    const token = take();
+    if (token[0] === "{" || token[0] === "[") {
+      const object = token[0] === "{";
+      const closing = object ? "}" : "]";
+      while (next[0] !== closing) {
+        const key = object ? take() : null;
+        const child = [...field, key ? JSON.parse(key[0]) : null];
+        if (key) take(); // colon
+        const hit = (key && check(key, child)) || visit(child);
+        if (hit) return hit;
+        if (next[0] === ",") take();
+      }
+      take();
+    } else if (token[0].startsWith('"')) {
+      return check(token, field);
+    }
+    return null;
+  }
+  return visit([]);
+}
+
+function scanFile(source, file) {
+  const hardDeny = HARD_DENY_PATH.test(file);
+  const isManualPath = MANUAL_PATHS.has(file) || MANUAL_TEST_PATH.test(file);
+  const patterns = [
+    [hardDeny ? "hard_deny" : "global_ban", GLOBAL_BAN],
+    ["legacy_route", LEGACY_ROUTE],
+  ];
+  if (hardDeny || !isManualPath) patterns.push([hardDeny ? "hard_deny" : "manual_allow_list", MANUAL_MARKER]);
+  if (file.startsWith("ui/src/") && !MANUAL_TEST_PATH.test(file)) patterns.push(["ui_ban", UI_BAN]);
+  if (file.toLowerCase().endsWith(".json")) return scanJson(source, file, patterns);
+
+  const active = sourceView(source, file, true);
+  const syntax = sourceView(source, file, false);
+  const referencesMasked = maskReadOnlyReferences(hardDeny ? source : active, active, file);
+  const searchable = maskLegacyReferences(referencesMasked, syntax, file);
+  for (const [kind, pattern] of patterns) {
+    const hit = scanPattern(searchable, pattern, kind);
+    if (hit) return hit;
+  }
+  if (file === MANUAL_WINDOW) return checkManualWindow(source, active, syntax);
+  if (file === "ui/src/api/client.ts" || file === "ui/src/components/SectorOrderDeck.tsx") {
+    return scanPattern(active, UI_CONFIRMATION, "manual_window");
+  }
+  return null;
+}
+
+function* collectFiles(dir) {
+  if (!fs.existsSync(path.join(ROOT, dir))) return;
+  for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+    const file = path.posix.join(dir, entry.name);
+    if (entry.isDirectory() && !SKIP_DIRS.has(entry.name)) {
+      yield* collectFiles(file);
+    } else if (entry.isFile() && SOURCE_EXTS.has(path.extname(entry.name).toLowerCase())) {
+      yield file;
+    }
   }
 }
 
-// ---------------------------------------------------------------- 리포트 출력
-
-function printSummaryTable(scanned, violations, byKind) {
-  const line = "─".repeat(78);
-  console.log(line);
-  console.log("  ZERO ORDER SURFACE 감사 결과 — 실제 주문 실행 표면");
-  console.log(line);
-  console.log("  원칙: 자동매매·대체 주문 실행 전체 금지 — 100% 읽기 전용 추천 조종사");
-  console.log("        실제 주문은 사용자가 토스증권 앱/WTS에서 직접 실행");
-  console.log(line);
-  console.log(`  스캔 대상   : crates/, src-tauri/, ui/src/, connectors/, config/`);
+function printSummary(scanned, violations) {
+  const separator = "─".repeat(78);
+  console.log(separator);
+  console.log("  Zero Unattended Auto-Trading 감사 결과");
+  console.log(separator);
+  console.log(`  스캔 대상   : ${[...SCAN_DIRS.map((dir) => dir + "/"), ...SCAN_FILES].join(", ")}`);
   console.log(`  스캔 파일   : ${scanned.files}개 (텍스트 ${scanned.text} / JSON ${scanned.json})`);
   console.log(`  스캔 라인   : ${scanned.lines.toLocaleString()}줄`);
   console.log(`  위반        : ${violations.length}건`);
-  console.log(line);
-
-  if (violations.length === 0) {
-    console.log("  [패턴별 통과 요약]");
-    const rows = [
-      ["REST 주문 경로 (POST/DELETE /api/v1/orders|conditional-orders...)"],
-      ["주문 실행 코드 (submit_shadow_order, place_order)"],
-      ["주문 모의 테이블 (CREATE TABLE ... shadow_orders)"],
-      ["WS 주문 채널 (realtime-order, realtime-conditional-order, personal:order...)"],
-    ];
-    for (const [label] of rows) {
-      console.log(`    ✓ ${label} — 위반 0건`);
-    }
-    console.log(line);
-    console.log("  결론: 실제 주문 실행 표면 0건 — 100% 읽기 전용 계약 준수");
-    console.log(line);
+  if (violations.length) {
+    const [hit] = violations;
+    console.log(`    ✗ ${hit.file}:${hit.lineno}  [${hit.kind}: ${hit.pattern}]`);
+    console.log(`      ${hit.line}`);
   } else {
-    console.log("  [위반 목록]");
-    for (const v of violations) {
-      console.log(`    ✗ ${v.file}:${v.lineno}  [${v.pattern}]`);
-      console.log(`      ${v.line}`);
-    }
-    console.log(line);
-    console.log(`  결론: 위반 ${violations.length}건 — 즉시 조치 필요`);
-    console.log(line);
+    console.log("  결론: 무인 자동매매 표면 0건. 수동 확인 주문은 허용 목록에서만 사용.");
+  }
+  console.log(separator);
+}
+
+const scanned = { files: 0, text: 0, json: 0, lines: 0 };
+const violations = [];
+for (const file of [...SCAN_DIRS.flatMap((dir) => [...collectFiles(dir)]), ...SCAN_FILES]) {
+  const absolute = path.join(ROOT, file);
+  if (!fs.existsSync(absolute)) continue;
+  const source = fs.readFileSync(absolute, "utf8");
+  const lines = source.split(/\r?\n/);
+  scanned.files++;
+  scanned[file.toLowerCase().endsWith(".json") ? "json" : "text"]++;
+  scanned.lines += lines.length;
+  const hit = scanFile(source, file);
+  if (hit) {
+    const lineno = source.slice(0, hit.index).split("\n").length;
+    violations.push({ file, lineno, line: lines[lineno - 1].trim().slice(0, 160), pattern: hit.pattern, kind: hit.kind });
+    break;
   }
 }
 
-// ---------------------------------------------------------------- 진입점
-
-function main() {
-  const violations = [];
-  const scanned = { files: 0, text: 0, json: 0, lines: 0 };
-
-  const files = [];
-  for (const dir of SCAN_DIRS) {
-    collectFiles(path.join(ROOT, dir), dir, files);
-  }
-
-  for (const { abs, rel } of files) {
-    scanned.files++;
-    const ext = path.extname(rel).toLowerCase();
-    if (ext === ".json") {
-      scanned.json++;
-      scanJsonFile(abs, rel, violations, scanned);
-    } else {
-      scanned.text++;
-      const before = violations.length;
-      scanTextFile(abs, rel, violations, scanned);
-      if (violations.length > before) break; // 첫 위반 시 즉시 중단 — exit 1
-    }
-    if (violations.length > 0) break; // 즉시 exit 1 (파일·줄 출력 후)
-  }
-
-  printSummaryTable(scanned, violations, null);
-
-  // --json 옵션: 리포트 파일 저장
-  const jsonIdx = process.argv.indexOf("--json");
-  if (jsonIdx >= 0 && process.argv[jsonIdx + 1]) {
-    const reportPath = path.resolve(process.argv[jsonIdx + 1]);
-    fs.writeFileSync(
-      reportPath,
-      JSON.stringify(
-        {
-          tool: "scripts/verify_zero_order_surface.mjs",
-          generated_at: new Date().toISOString(),
-          scanned,
-          violations,
-          ok: violations.length === 0,
-        },
-        null,
-        2
-      ) + "\n"
-    );
-    console.log(`  리포트 저장: ${path.relative(ROOT, reportPath)}`);
-  }
-
-  if (violations.length > 0) {
-    process.exit(1);
-  }
-  process.exit(0);
+printSummary(scanned, violations);
+const reportArg = process.argv.indexOf("--json");
+if (reportArg !== -1 && process.argv[reportArg + 1]) {
+  const reportPath = path.resolve(process.argv[reportArg + 1]);
+  const report = {
+    tool: "scripts/verify_zero_order_surface.mjs",
+    generated_at: new Date().toISOString(),
+    scanned,
+    violations,
+    ok: violations.length === 0,
+  };
+  fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n");
+  console.log(`  리포트 저장: ${path.relative(ROOT, reportPath)}`);
 }
-
-main();
+process.exitCode = violations.length ? 1 : 0;
