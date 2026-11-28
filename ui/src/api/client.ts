@@ -12,17 +12,21 @@
 import type { MarketPhase } from "../data/cells";
 import { WATCHLIST_ALERT_LEVELS } from "./types";
 import type {
+  BreakingFlashesResponse,
+  BreakingFlashVerdict,
   CellDeltaItem,
   CellView,
   ConnectorHealthResponse,
   ConnectorsSummary,
   EvidenceHeadline,
+  FlashStockSelection,
   FocusHoldingResponse,
   HoldingInput,
   HoldingPlaybook,
   HourlyCheckResponse,
   HourlySituationResponse,
   HourlySituationSnapshot,
+  JarvisCommandBriefing,
   MarketRegime,
   MarketDataMode,
   PicksResponse,
@@ -153,6 +157,15 @@ export class ApiClient {
   async getInitialSnapshot(): Promise<SnapshotResponse> {
     const raw = await this.both<unknown>("get_initial_snapshot", "/api/snapshot");
     return normalizeSnapshot(raw);
+  }
+
+  async getBreakingFlashes(signal?: AbortSignal): Promise<BreakingFlashesResponse> {
+    const raw = await this.rest<unknown>("/api/breaking", { signal });
+    assertResponseOk(raw, "breaking_failed");
+    const body = isRecord(raw) ? raw : {};
+    const flashes = normalizeBreakingFlashes(body.breaking_flashes ?? body.flashes ?? raw);
+    if (!flashes) throw new Error("invalid_breaking_payload");
+    return { ok: true, breaking_flashes: flashes, jarvis_briefing: normalizeJarvisBriefing(body.jarvis_briefing) };
   }
 
   async getRecommendedPicks(date: string): Promise<PicksResponse> {
@@ -503,6 +516,130 @@ function strArray(v: unknown): string[] | null {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null;
 }
 
+export const JARVIS_READ_ONLY_NOTICE = "100% 읽기 전용 · 실제 매매는 토스 앱/WTS에서 직접 수행";
+
+function normalizeJarvisBriefing(raw: unknown): JarvisCommandBriefing | undefined {
+  if (!isRecord(raw)) return undefined;
+  const world = str(raw.world_headline_ko)?.trim();
+  const buy = str(raw.buy_directive_ko)?.trim();
+  const sell = str(raw.sell_directive_ko)?.trim();
+  if (!world || !buy || !sell) return undefined;
+  const notice = str(raw.read_only_notice_ko)?.trim();
+  return {
+    generated_at: str(raw.generated_at) ?? "",
+    kst_phase: str(raw.kst_phase) ?? "UNKNOWN",
+    market_data_mode: str(raw.market_data_mode) ?? "UNKNOWN",
+    regime: str(raw.regime) ?? "NEUTRAL",
+    world_headline_ko: world,
+    buy_directive_ko: buy,
+    sell_directive_ko: sell,
+    top_buy_ticker: str(raw.top_buy_ticker)?.trim() || null,
+    urgent_sell_tickers: strArray(raw.urgent_sell_tickers) ?? [],
+    active_flash_count: Math.max(0, Math.trunc(num(raw.active_flash_count) ?? 0)),
+    read_only_notice_ko: !notice ? JARVIS_READ_ONLY_NOTICE
+      : notice.includes("100% 읽기 전용") ? notice : `100% 읽기 전용 · ${notice}`,
+  };
+}
+
+function normalizeFlashSelections(raw: unknown, side: "buy" | "sell"): FlashStockSelection[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isRecord).flatMap((row) => {
+    const ticker = str(row.ticker)?.trim();
+    const action = row.action;
+    if (!ticker || (action !== "BUY_CANDIDATE" && action !== "SELL_HELD" && action !== "AVOID_ENTRY")) return [];
+    if ((action === "BUY_CANDIDATE") !== (side === "buy")) return [];
+    return [{
+      ticker,
+      name_ko: str(row.name_ko) || ticker,
+      action,
+      is_direct_mention: bool(row.is_direct_mention) ?? false,
+      is_held: bool(row.is_held) ?? false,
+      is_mine: bool(row.is_mine) ?? false,
+      current_price: num(row.current_price),
+      entry_guide: num(row.entry_guide),
+      take_profit_guide: num(row.take_profit_guide),
+      stop_loss_guide: num(row.stop_loss_guide),
+      reason_ko: str(row.reason_ko) ?? "",
+      matched_cells: strArray(row.matched_cells) ?? [],
+    }];
+  });
+}
+
+function normalizeBreakingFlashes(raw: unknown): BreakingFlashVerdict[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.filter(isRecord).flatMap((row) => {
+    const flashId = str(row.flash_id)?.trim();
+    const title = str(row.title)?.trim();
+    if (!flashId || !title) return [];
+    return [{
+      flash_id: flashId,
+      title,
+      published_at: str(row.published_at) ?? "",
+      site_id: str(row.site_id) ?? "",
+      source_domain: str(row.source_domain) ?? "",
+      category: str(row.category) ?? "",
+      url: str(row.url) ?? "",
+      polarity: num(row.polarity) ?? 0,
+      quality_grade: str(row.quality_grade) ?? "",
+      quality_score: num(row.quality_score) ?? 0,
+      matched_cells: strArray(row.matched_cells) ?? [],
+      urgency: str(row.urgency) ?? "MEDIUM",
+      jarvis_verdict_ko: str(row.jarvis_verdict_ko) ?? "",
+      buy_candidates: normalizeFlashSelections(row.buy_candidates, "buy"),
+      sell_avoid_candidates: normalizeFlashSelections(row.sell_avoid_candidates, "sell"),
+    }];
+  });
+}
+
+/** 구형 백엔드의 기존 판단과 근거가 확인된 범위에서만 요약한다. */
+export function deriveJarvisBriefing(context: {
+  generatedAt: string;
+  phase: MarketPhase;
+  marketMode?: MarketDataMode;
+  offline: boolean;
+  dartReady: boolean;
+  picks: PicksResponse["picks"];
+  hourly: HourlySituationSnapshot | null;
+  holdings: WatchlistHoldingView[];
+  playbooks: HoldingPlaybook[];
+  flashCount: number;
+}): JarvisCommandBriefing {
+  const { generatedAt, phase, marketMode, offline, dartReady, picks, hourly, holdings, playbooks, flashCount } = context;
+  const regime = hourly?.regime ?? "NEUTRAL";
+  const liveQuotes = !offline && (marketMode === "LIVE_TOSS" || marketMode === "PUBLIC_KRX");
+  const buyPause = !liveQuotes ? "시장 데이터 연결 또는 시세 확인 대기"
+    : phase !== "ACTIVE" ? "시장 활성 시간 대기"
+    : !dartReady ? "DART 공시 신선도 확인 대기"
+    : !hourly ? "1H 정세 확인 대기"
+    : regime === "RISK_OFF" || regime === "CAUTION" ? "방어·주의 국면"
+    : null;
+  const buy = buyPause ? undefined : picks.find((pick) => pick.ticker && pick.jev_verdict === "BUY");
+  const held = holdings.filter((row) => row.active && row.kind !== "WATCH");
+  const heldTickers = new Set(held.map((row) => row.ticker));
+  const urgent = new Set([
+    ...held.filter((row) => row.alert_level === "ALERT" || row.alert_level === "ROTATE").map((row) => row.ticker),
+    ...playbooks.filter((pb) => pb.kind === "HOLDING" && heldTickers.has(pb.ticker)
+      && (pb.urgency === "HIGH" || pb.urgency === "CRITICAL")).map((pb) => pb.ticker),
+  ]);
+  const buyName = buy && (buy.name_ko || buy.ticker);
+  const buyEntry = buy?.ref_entry == null ? "진입 참고가 확인 대기" : `진입 참고가 ${buy.ref_entry.toLocaleString("ko-KR")}원`;
+  return {
+    generated_at: generatedAt,
+    kst_phase: phase,
+    market_data_mode: marketMode ?? "UNKNOWN",
+    regime,
+    world_headline_ko: hourly?.summary_ko || "1H 정세 업데이트를 기다리는 중입니다.",
+    buy_directive_ko: buyName ? `${buyName} 매수 후보 · ${buyEntry}` : `관망 · ${buyPause ?? "확인된 매수 후보 없음"}`,
+    sell_directive_ko: urgent.size > 0 ? `${[...urgent].join(", ")} 보유 경보 · 대응책을 확인하세요.`
+      : held.length > 0 ? `등록 보유 ${held.length}종목 · 대응책에서 유지·리스크 조건을 확인하세요.`
+      : "등록된 보유종목이 없습니다.",
+    top_buy_ticker: buy?.ticker ?? null,
+    urgent_sell_tickers: [...urgent],
+    active_flash_count: flashCount,
+    read_only_notice_ko: JARVIS_READ_ONLY_NOTICE,
+  };
+}
+
 /** key_configured(0/1) 또는 env_var 유실 여부로 .env 키 상태를 판정한다. */
 function envVarMissing(c: Record<string, unknown>): boolean {
   if (c.key_configured !== undefined) return (num(c.key_configured) ?? 1) === 0;
@@ -584,6 +721,8 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
     ...(liveItems != null ? { live_items_ingested: liveItems } : {}),
     ...(qualitySummary ? { quality_summary: qualitySummary } : {}),
     ...(playbooks ? { playbooks } : {}),
+    jarvis_briefing: normalizeJarvisBriefing(raw.jarvis_briefing),
+    breaking_flashes: normalizeBreakingFlashes(raw.breaking_flashes),
   };
 }
 
@@ -1054,6 +1193,8 @@ export function normalizeTick(raw: unknown): TickMessage | null {
     watchlist_alert: normalizeWatchlistAlert(raw.watchlist_alert),
     picks_ref: str(ref?.date) ?? str(raw.picks_ref) ?? "",
     picks_count: num(ref?.count) ?? undefined,
+    jarvis_briefing: normalizeJarvisBriefing(raw.jarvis_briefing),
+    breaking_flashes: normalizeBreakingFlashes(raw.breaking_flashes),
   };
 }
 

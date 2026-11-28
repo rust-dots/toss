@@ -9,11 +9,14 @@
  * 100% 읽기 전용 폼(주문 기능 없음)만 연다.
  */
 
-import { useState } from "react";
+import { useState, type Ref } from "react";
+import { JARVIS_READ_ONLY_NOTICE } from "../api/client";
 import type {
+  BreakingFlashVerdict,
   CellDeltaItem,
   ConnectorHealthResponse,
   EvidenceHeadline,
+  FlashStockSelection,
   HoldingInput,
   HoldingPlaybook,
   HourlySituationResponse,
@@ -24,8 +27,6 @@ import type {
   WatchlistHoldingView,
 } from "../api/types";
 import { CELL_BY_ID } from "../data/cells";
-
-export type HubTab = "cockpit" | "situation" | "scorecard" | "health";
 
 interface CockpitTabProps {
   picks: RecommendedPickView[];
@@ -45,13 +46,14 @@ interface CockpitTabProps {
   cellEvidence: EvidenceHeadline[];
   evidenceStatus: string | null;
   pinError: string | null;
+  playbookHeadingRef?: Ref<HTMLHeadingElement>;
 }
 
 export function CockpitTab(props: CockpitTabProps): JSX.Element {
   const {
     picks, traceTicker, traceError, onToggleTrace, holdings, onSaveHolding, onRemoveHolding,
     onSetFocus, holdingBusy, holdingError, watchAlert, offline, playbooks, selectedCell,
-    cellEvidence, evidenceStatus, pinError,
+    cellEvidence, evidenceStatus, pinError, playbookHeadingRef,
   } = props;
   const [ticker, setTicker] = useState("");
   const [nameKo, setNameKo] = useState("");
@@ -96,7 +98,7 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
         ))
       )}
 
-      <div className="section-title">보유·관리 종목 대응책</div>
+      <h2 ref={playbookHeadingRef} tabIndex={-1} className="section-title playbook-heading">보유·관리 종목 대응책</h2>
       {playbooks.length > 0 ? (
         <div className="playbook-list" data-testid="playbook-list">
           {playbooks.map((pb) => (
@@ -275,6 +277,124 @@ function HoldingRecordForm({
 
 function won(value: number | null | undefined): string {
   return value == null ? "—" : `${value.toLocaleString("ko-KR")}원`;
+}
+
+const BREAKING_FILTERS = [
+  { id: "all", label: "전체" },
+  { id: "buy", label: "매수 선별" },
+  { id: "sell", label: "매도·회피" },
+  { id: "held", label: "내 보유 직결" },
+] as const;
+
+type FlashTrace = (flash: BreakingFlashVerdict, selection: FlashStockSelection, cells: string[]) => void;
+
+export function flashTraceKey(flash: BreakingFlashVerdict, selection: FlashStockSelection): string {
+  return JSON.stringify([flash.flash_id, selection.ticker, selection.action]);
+}
+
+const FLASH_TIME = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+export function BreakingTab({ flashes, activeTrace, onTrace }: {
+  flashes?: BreakingFlashVerdict[];
+  activeTrace?: string | null;
+  onTrace: FlashTrace;
+}): JSX.Element {
+  const [filter, setFilter] = useState<(typeof BREAKING_FILTERS)[number]["id"]>("all");
+  const rows = (flashes ?? []).flatMap((flash) => {
+    const buy = filter === "sell" ? [] : flash.buy_candidates.filter((row) => filter !== "held" || row.is_held);
+    const sell = filter === "buy" ? [] : flash.sell_avoid_candidates.filter((row) => filter !== "held" || row.is_held);
+    return filter === "all" || buy.length > 0 || sell.length > 0 ? [{ flash, buy, sell }] : [];
+  });
+  return (
+    <section className="breaking-feed" aria-label="속보 대응" data-testid="tab-breaking">
+      <div className="breaking-controls">
+        <div className="breaking-filters" role="group" aria-label="속보 필터">
+          {BREAKING_FILTERS.map(({ id, label }) => (
+            <button type="button" className="tb-btn" key={id} aria-pressed={id === filter} onClick={() => setFilter(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="jarvis-notice">{JARVIS_READ_ONLY_NOTICE}</p>
+      </div>
+      {rows.length === 0 && (
+        <p className="empty-hint">
+          {flashes === undefined ? "속보 데이터 수신 대기 중입니다." : "표시할 속보가 없습니다."}
+        </p>
+      )}
+      {rows.map(({ flash, buy, sell }) => {
+        const published = Date.parse(flash.published_at);
+        const urgencyTone = flash.urgency === "CRITICAL" ? "critical" : flash.urgency === "HIGH" ? "high" : "normal";
+        return (
+          <article className="flash-card" key={flash.flash_id}>
+            <div className="flash-meta">
+              <span className={`flash-urgency flash-${urgencyTone}`}>{flash.urgency}</span>
+              <span title={flash.site_id}>{flash.source_domain || flash.site_id}</span>
+              <span>{flash.category}</span>
+              <span>{flash.quality_grade ? `품질 ${flash.quality_grade} · ${Math.round(flash.quality_score)}점` : "품질 미확인"}</span>
+              {Number.isFinite(published) ? (
+                <time dateTime={flash.published_at}>{FLASH_TIME.format(published)} KST</time>
+              ) : <span>발행 시각 미확인</span>}
+            </div>
+            <h3>
+              {/^https?:\/\//i.test(flash.url)
+                ? <a href={flash.url} target="_blank" rel="noreferrer">{flash.title}</a>
+                : flash.title}
+            </h3>
+            {flash.jarvis_verdict_ko && <p className="flash-verdict">{flash.jarvis_verdict_ko}</p>}
+            <FlashSelections flash={flash} selections={buy} tone="buy" activeTrace={activeTrace} onTrace={onTrace} />
+            <FlashSelections flash={flash} selections={sell} tone="sell" activeTrace={activeTrace} onTrace={onTrace} />
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+function FlashSelections({ flash, selections, tone, activeTrace, onTrace }: {
+  flash: BreakingFlashVerdict;
+  selections: FlashStockSelection[];
+  tone: "buy" | "sell";
+  activeTrace?: string | null;
+  onTrace: FlashTrace;
+}): JSX.Element | null {
+  if (!selections.length) return null;
+  return (
+    <div className={`flash-selections flash-${tone}`}>
+      <h4>{tone === "buy" ? "[매수 선별]" : "[매도·회피 선별]"}</h4>
+      <ul>
+        {selections.map((row) => {
+          const key = flashTraceKey(flash, row);
+          const active = key === activeTrace;
+          return (
+            <li className="flash-stock" key={key}>
+              <div className="flash-stock-head">
+                <b>{row.name_ko}({row.ticker})</b>
+                {tone === "sell" && row.is_held && <span className="flash-urgent-tag">[보유중 즉시 대응]</span>}
+                {tone === "sell" && row.is_mine && <span className="flash-urgent-tag">[지뢰 진입금지]</span>}
+                <button type="button" className={`trace-toggle${active ? " on" : ""}`}
+                  aria-label={`${row.name_ko}(${row.ticker}) [TRACE FLOW]`} aria-pressed={active}
+                  onClick={() => onTrace(flash, row, [...new Set([...flash.matched_cells, ...row.matched_cells])])}>
+                  [TRACE FLOW]
+                </button>
+              </div>
+              <dl className="flash-prices">
+                {tone === "buy" && <>
+                  <div><dt>KRX 현재가</dt><dd>{won(row.current_price)}</dd></div>
+                  <div><dt>진입 참고가</dt><dd>{won(row.entry_guide)}</dd></div>
+                  <div><dt>목표 참고가</dt><dd>{won(row.take_profit_guide)}</dd></div>
+                </>}
+                <div><dt>손절 참고가</dt><dd>{won(row.stop_loss_guide)}</dd></div>
+              </dl>
+              {row.reason_ko && <p>{row.reason_ko}</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
 /** 정보 품질 배지 문구: "품질 A 85점 · U4 · 공식근거". */

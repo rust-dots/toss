@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiClient, kstClock, kstDateToday, kstDayOfWeek, normalizeCell, normalizeMarketPhase, phaseFromKstClock } from "./api/client";
+import { ApiClient, deriveJarvisBriefing, kstClock, kstDateToday, kstDayOfWeek, normalizeCell, normalizeMarketPhase, phaseFromKstClock } from "./api/client";
 import {
   demoConnectorsFallback,
   demoHoldingPlaybooks,
@@ -14,12 +14,15 @@ import {
   demoTick,
 } from "./api/demo";
 import type {
+  BreakingFlashVerdict,
   CellView,
   ConnectorHealthResponse,
   EvidenceHeadline,
+  FlashStockSelection,
   HoldingInput,
   HoldingPlaybook,
   HourlySituationResponse,
+  JarvisCommandBriefing,
   MarketDataMode,
   PicksResponse,
   ScorecardResponse,
@@ -29,6 +32,7 @@ import type {
   WatchlistHoldingView,
 } from "./api/types";
 import {
+  CELL_BY_ID,
   CELL_CATALOG,
   HUB_TABS,
   PHASE_LABEL_KO,
@@ -36,16 +40,20 @@ import {
   WINDOWS,
   nextPinWeight,
 } from "./data/cells";
-import type { HubTab } from "./components/HubTabs";
-import { CockpitTab, HealthTab, ScorecardTab, SituationTab } from "./components/HubTabs";
+import { BreakingTab, CockpitTab, flashTraceKey, HealthTab, ScorecardTab, SituationTab } from "./components/HubTabs";
 import { FlowCanvas, type FlowArc } from "./components/FlowCanvas";
+import { JarvisCommandBar } from "./components/JarvisCommandBar";
 import { RadialWindow } from "./components/RadialWindow";
-import type { MarketPhase, ShadowScenario } from "./data/cells";
+import type { HubTabId, MarketPhase, ShadowScenario } from "./data/cells";
 
 const client = new ApiClient();
 
 /** 평시(!traceMode) 대기 흐름선 최대 표시 수 — 중앙 픽 텍스트 가독성 보호. */
 const MAX_IDLE_ARCS = 8;
+const BREAKING_POLL_MS = 15_000;
+
+type JarvisPayload = Pick<SnapshotResponse, "jarvis_briefing" | "breaking_flashes">;
+type JarvisRevision = { briefing: number; flashes: number };
 
 const MARKET_MODE_LABEL: Record<MarketDataMode, string> = {
   LIVE_TOSS: "LIVE",
@@ -74,6 +82,10 @@ export default function App(): JSX.Element {
   const [trace, setTrace] = useState<TraceResponse | null>(null);
   const [traceTicker, setTraceTicker] = useState<string | null>(null);
   const [traceError, setTraceError] = useState<string | null>(null);
+  const [activeFlashTrace, setActiveFlashTrace] = useState<string | null>(null);
+  const [jarvisBriefing, setJarvisBriefing] = useState<JarvisCommandBriefing>();
+  const [breakingFlashes, setBreakingFlashes] = useState<BreakingFlashVerdict[]>();
+  const [flashesOnStream, setFlashesOnStream] = useState(false);
   const [situation, setSituation] = useState<HourlySituationResponse | null>(null);
   const [playbooks, setPlaybooks] = useState<HoldingPlaybook[]>([]);
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
@@ -91,7 +103,8 @@ export default function App(): JSX.Element {
   const [marketMode, setMarketMode] = useState<MarketDataMode>();
   const [serverPhase, setServerPhase] = useState<MarketPhase>();
 
-  const [tab, setTab] = useState<HubTab>("cockpit");
+  const [tab, setTab] = useState<HubTabId>("cockpit");
+  const [playbookFocusRequest, setPlaybookFocusRequest] = useState(0);
   const [scenario, setScenario] = useState<string>("normal");
   const [shadowRunning, setShadowRunning] = useState(false);
   const [tickSeq, setTickSeq] = useState(0);
@@ -115,8 +128,24 @@ export default function App(): JSX.Element {
   const situationRequest = useRef(0);
   const pinPending = useRef(new Set<string>());
   const holdingPending = useRef(false);
+  const playbookHeading = useRef<HTMLHeadingElement>(null);
+  const pendingPlaybookFocus = useRef(0);
+  const briefingOnStream = useRef(false);
+  const jarvisRevision = useRef<JarvisRevision>({ briefing: 0, flashes: 0 });
 
-  const applySnapshot = useCallback((snap: SnapshotResponse): void => {
+  const applyJarvisPayload = useCallback((payload: JarvisPayload, since = jarvisRevision.current): void => {
+    const current = jarvisRevision.current;
+    if (payload.jarvis_briefing && since.briefing === current.briefing) {
+      jarvisRevision.current = { ...jarvisRevision.current, briefing: current.briefing + 1 };
+      setJarvisBriefing(payload.jarvis_briefing);
+    }
+    if (payload.breaking_flashes !== undefined && since.flashes === current.flashes) {
+      jarvisRevision.current = { ...jarvisRevision.current, flashes: current.flashes + 1 };
+      setBreakingFlashes(payload.breaking_flashes);
+    }
+  }, []);
+
+  const applySnapshot = useCallback((snap: SnapshotResponse, since?: JarvisRevision): void => {
     setCells(new Map(snap.cells.map((cell) => [cell.cell_id, cell])));
     setPicks(snap.picks);
     setHoldings(snap.holdings.filter((holding) => holding.active));
@@ -128,7 +157,8 @@ export default function App(): JSX.Element {
     setLiveItemsIngested(snap.live_items_ingested ?? null);
     setAvgQuality(snap.quality_summary?.avg_score ?? null);
     if (snap.playbooks) setPlaybooks(snap.playbooks);
-  }, []);
+    applyJarvisPayload(snap, since);
+  }, [applyJarvisPayload]);
 
   const refreshPicks = useCallback(async (date = kstDateToday()): Promise<void> => {
     const request = ++picksRequest.current;
@@ -154,10 +184,11 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     let disposed = false;
+    const since = jarvisRevision.current;
     client.getInitialSnapshot().then((snap) => {
       if (!snap.ok) throw new Error("snapshot_failed");
       if (disposed) return;
-      applySnapshot(snap);
+      applySnapshot(snap, since);
       connectedRef.current = true;
       demoRef.current = false;
       setOffline(false);
@@ -196,8 +227,10 @@ export default function App(): JSX.Element {
         setScorecard(null);
         setHealth(null);
         setAvgQuality(null);
+        const since = jarvisRevision.current;
         void client.getInitialSnapshot().then((snapshot) => {
           if (!snapshot.ok || !connectedRef.current) return;
+          applyJarvisPayload(snapshot, since);
           setHoldings(snapshot.holdings.filter((holding) => holding.active));
           setCells((previous) => {
             const recovered = new Map(snapshot.cells.map((cell) => [cell.cell_id, cell]));
@@ -206,6 +239,9 @@ export default function App(): JSX.Element {
           });
         }).catch(() => undefined);
       }
+      applyJarvisPayload(tick);
+      if (tick.jarvis_briefing) briefingOnStream.current = true;
+      if (tick.breaking_flashes !== undefined) setFlashesOnStream(true);
       setTickSeq(tick.tick_seq);
       setCells((prev) => client.mergeDirtyCells(wasDemo ? new Map() : prev, tick));
       setServerPhase(normalizeMarketPhase(tick.kst_phase));
@@ -225,9 +261,52 @@ export default function App(): JSX.Element {
     },
     () => {
       connectedRef.current = false;
+      briefingOnStream.current = false;
+      setFlashesOnStream(false);
       setOffline(true);
     },
-  ), [refreshPicks, refreshPlaybooks]);
+  ), [applyJarvisPayload, refreshPicks, refreshPlaybooks]);
+
+  useEffect(() => {
+    if (client.transport !== "rest" || demo || flashesOnStream) return;
+    const controller = new AbortController();
+    let inFlight = false;
+    async function pollBreaking(): Promise<void> {
+      if (inFlight) return;
+      inFlight = true;
+      const since = jarvisRevision.current;
+      try {
+        const result = await client.getBreakingFlashes(controller.signal);
+        if (!controller.signal.aborted && result.ok) {
+          applyJarvisPayload({
+            breaking_flashes: result.breaking_flashes,
+            jarvis_briefing: briefingOnStream.current ? undefined : result.jarvis_briefing,
+          }, since);
+        }
+      } catch {
+        // Older servers may omit the route. Keep any snapshot already received.
+      } finally {
+        inFlight = false;
+      }
+    }
+    void pollBreaking();
+    const timer = setInterval(() => void pollBreaking(), BREAKING_POLL_MS);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [applyJarvisPayload, demo, flashesOnStream]);
+
+  const loadFallbackSituation = !jarvisBriefing && tab !== "situation";
+  useEffect(() => {
+    if (!demo && loadFallbackSituation) void refreshSituation().catch(() => undefined);
+  }, [dataRevision, demo, loadFallbackSituation, refreshSituation]);
+
+  useEffect(() => {
+    if (tab !== "cockpit" || playbookFocusRequest === pendingPlaybookFocus.current) return;
+    pendingPlaybookFocus.current = playbookFocusRequest;
+    playbookHeading.current?.focus();
+  }, [playbookFocusRequest, tab]);
 
   useEffect(() => {
     const iv = setInterval(() => setClockTime(Date.now()), 1000);
@@ -329,7 +408,8 @@ export default function App(): JSX.Element {
     const request = ++traceRequest.current;
     setTrace(null);
     setTraceError(null);
-    if (traceTicker === ticker) {
+    setActiveFlashTrace(null);
+    if (!activeFlashTrace && traceTicker === ticker) {
       setTraceTicker(null);
       return;
     }
@@ -341,6 +421,37 @@ export default function App(): JSX.Element {
     } catch (error) {
       if (request === traceRequest.current) setTraceError(`TRACE FLOW 조회 실패 — ${errorMessage(error)}`);
     }
+  }
+
+  function traceFlash(flash: BreakingFlashVerdict, stock: FlashStockSelection, matchedCells: string[]): void {
+    ++traceRequest.current;
+    setTraceError(null);
+    const key = flashTraceKey(flash, stock);
+    if (key === activeFlashTrace) {
+      setActiveFlashTrace(null);
+      setTraceTicker(null);
+      setTrace(null);
+      return;
+    }
+    const causeCells = matchedCells.filter((id) => CELL_BY_ID.has(id));
+    setActiveFlashTrace(key);
+    setTraceTicker(stock.ticker);
+    setTrace({
+      ok: true,
+      ticker: stock.ticker,
+      name_ko: stock.name_ko,
+      cause_cells: causeCells,
+      risk_cells: [],
+      flows: causeCells.map((id) => {
+        const cell = cells.get(id);
+        return {
+          from_cell: id,
+          weight: cell?.u ?? 1,
+          speed_ms: Math.max(400, 1800 - (cell?.v5m ?? 0) * 220),
+          polarity: flash.polarity,
+        };
+      }),
+    });
   }
 
   const traceLitCells = useMemo(() => new Set(trace?.cause_cells ?? []), [trace]);
@@ -365,10 +476,11 @@ export default function App(): JSX.Element {
 
   async function runShadowCycle(): Promise<void> {
     setShadowRunning(true);
+    const since = jarvisRevision.current;
     try {
       const result = await client.triggerShadowCycle(scenario === "normal" ? undefined : scenario);
       if (!result.ok) throw new Error("shadow_cycle_failed");
-      if (result.snapshot) applySnapshot(result.snapshot);
+      if (result.snapshot) applySnapshot(result.snapshot, since);
       else await refreshPicks();
       setTickSeq((seq) => seq + 1);
       setOffline(false);
@@ -490,6 +602,18 @@ export default function App(): JSX.Element {
       : dartFresh === true || dartFreshSec !== null ? "최신" : "신선도 미확인";
   const modeLabel = offline ? (demo ? "OFFLINE DEMO (읽기 전용)" : "연결 끊김")
     : marketMode ? MARKET_MODE_LABEL[marketMode] : "시세 모드 미확인";
+  const briefing = jarvisBriefing ?? deriveJarvisBriefing({
+    generatedAt: new Date(clockTime).toISOString(),
+    phase,
+    marketMode,
+    offline,
+    dartReady: dartFailClosed === false && dartStatus === "최신",
+    picks,
+    hourly: situation?.latest ?? null,
+    holdings,
+    playbooks,
+    flashCount: breakingFlashes?.length ?? 0,
+  });
 
   return (
     <div className="radial-root" data-testid="radial-root">
@@ -548,7 +672,7 @@ export default function App(): JSX.Element {
       </header>
 
       {/* 단일 canvas 흐름선 오버레이 */}
-      <FlowCanvas arcs={tab === "cockpit" ? arcs : []} trace={tab === "cockpit" ? trace : null} />
+      <FlowCanvas arcs={tab === "cockpit" ? arcs : []} trace={tab === "cockpit" || tab === "breaking" ? trace : null} />
 
       {/* 외곽 10개 창 */}
       {WINDOWS.map((w) => (
@@ -569,6 +693,18 @@ export default function App(): JSX.Element {
 
       {/* 중앙 허브 */}
       <section className="center-hub" data-testid="center-hub" data-hub-anchor>
+        <JarvisCommandBar
+          briefing={briefing}
+          activeTicker={activeFlashTrace ? null : traceTicker}
+          onTrace={(ticker) => {
+            setTab("cockpit");
+            void toggleTrace(ticker);
+          }}
+          onViewPlaybooks={() => {
+            setTab("cockpit");
+            setPlaybookFocusRequest((request) => request + 1);
+          }}
+        />
         <nav className="hub-tabs" role="tablist">
           {HUB_TABS.map((t) => (
             <button
@@ -581,6 +717,7 @@ export default function App(): JSX.Element {
               data-testid={`hub-tab-${t.id}`}
             >
               {t.labelKo}
+              {t.id === "breaking" && <span className="hub-tab-count">{breakingFlashes?.length ?? briefing.active_flash_count}</span>}
             </button>
           ))}
         </nav>
@@ -590,7 +727,7 @@ export default function App(): JSX.Element {
           {tab === "cockpit" && (
             <CockpitTab
               picks={picks}
-              traceTicker={traceTicker}
+              traceTicker={activeFlashTrace ? null : traceTicker}
               traceError={traceError}
               onToggleTrace={(ticker) => void toggleTrace(ticker)}
               holdings={holdings}
@@ -606,11 +743,13 @@ export default function App(): JSX.Element {
               cellEvidence={cellEvidence}
               evidenceStatus={evidenceStatus}
               pinError={pinError}
+              playbookHeadingRef={playbookHeading}
             />
           )}
           {tab === "situation" && <SituationTab situation={situation} />}
           {tab === "scorecard" && <ScorecardTab scorecard={scorecard} />}
           {tab === "health" && <HealthTab health={health} />}
+          {tab === "breaking" && <BreakingTab flashes={breakingFlashes} activeTrace={activeFlashTrace} onTrace={traceFlash} />}
         </div>
       </section>
     </div>

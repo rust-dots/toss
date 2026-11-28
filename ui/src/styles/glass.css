@@ -283,6 +283,15 @@ body {
   background: rgba(77, 159, 255, 0.14);
   border-color: var(--glass-border-strong);
 }
+.hub-tab-count {
+  display: inline-block;
+  margin-inline-start: 4px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: rgba(77, 159, 255, 0.16);
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
 
 .hub-body {
   flex: 1;
@@ -291,6 +300,125 @@ body {
   padding: 10px;
   font-size: 11px;
 }
+
+.jarvis-hud {
+  flex: 0 0 auto;
+  max-height: 57%;
+  overflow-y: auto;
+  padding: 9px 10px 5px;
+  border-bottom: 1px solid var(--glass-border);
+  background: linear-gradient(125deg, rgba(77, 159, 255, 0.12), rgba(10, 17, 35, 0.2) 70%);
+}
+.jarvis-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.jarvis-card {
+  --jarvis-accent: var(--accent-blue);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--glass-border);
+  border-top-color: var(--jarvis-accent);
+  border-radius: 8px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.07), rgba(9, 17, 32, 0.45));
+}
+.jarvis-buy { --jarvis-accent: var(--emerald); }
+.jarvis-sell { --jarvis-accent: var(--text-mid); }
+.jarvis-card.jarvis-urgent {
+  --jarvis-accent: var(--crimson);
+  background: linear-gradient(155deg, rgba(255, 84, 112, 0.17), rgba(32, 16, 29, 0.45));
+}
+.jarvis-card h2 {
+  margin: 0;
+  color: var(--jarvis-accent);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+.jarvis-card p {
+  margin: 0;
+  color: var(--text-bright);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.jarvis-card button { margin-top: auto; }
+.jarvis-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.jarvis-flash-count, .jarvis-notice {
+  color: var(--text-mid);
+  font-size: 10px;
+}
+.jarvis-notice { margin: 6px 0 0; }
+.playbook-heading:focus {
+  outline: 1px solid var(--accent-blue);
+  outline-offset: 3px;
+}
+
+.breaking-controls { margin-bottom: 8px; }
+.breaking-filters, .flash-meta, .flash-stock-head, .flash-prices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.breaking-filters button[aria-pressed="true"] {
+  border-color: var(--accent-blue);
+  background: rgba(77, 159, 255, 0.16);
+  color: var(--text-bright);
+}
+.flash-card {
+  padding: 9px;
+  margin-bottom: 8px;
+  border: 1px solid var(--glass-border);
+  border-radius: 9px;
+  background: rgba(9, 17, 32, 0.52);
+  overflow-wrap: anywhere;
+}
+.flash-meta { color: var(--text-mid); font-size: 10px; }
+.flash-meta time { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.flash-urgency, .flash-urgent-tag {
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding-inline: 4px;
+  font-size: 9px;
+  font-weight: 800;
+}
+.flash-urgency.flash-critical, .flash-urgent-tag { color: var(--crimson); }
+.flash-urgency.flash-high { color: var(--amber); }
+.flash-card h3 { margin: 5px 0; font-size: 13px; }
+.flash-card h3 a { color: var(--text-bright); text-decoration-color: var(--accent-blue); }
+.flash-card h3 a:hover { color: var(--accent-blue); }
+.flash-verdict {
+  margin: 0;
+  padding-inline-start: 7px;
+  border-inline-start: 2px solid var(--accent-blue);
+  color: var(--text-mid);
+}
+.flash-selections { --flash-accent: var(--emerald); margin-top: 8px; }
+.flash-selections.flash-sell { --flash-accent: var(--crimson); }
+.flash-selections h4 { margin: 0 0 4px; color: var(--flash-accent); font-size: 10px; }
+.flash-selections ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.flash-stock {
+  padding: 5px 7px;
+  border: 1px solid var(--glass-border);
+  border-inline-start-color: var(--flash-accent);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.flash-stock-head button { margin-inline-start: auto; }
+.flash-prices { margin: 4px 0 0; color: var(--text-mid); font-variant-numeric: tabular-nums; }
+.flash-prices div { display: flex; gap: 4px; }
+.flash-prices dd { margin: 0; color: var(--text-bright); }
+.flash-stock p { margin: 4px 0 0; color: var(--text-mid); }
 
 /* ── 상단 상태바 ──────────────────────────────────────────────── */
 .top-bar {

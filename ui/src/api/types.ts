@@ -30,6 +30,8 @@ export interface SnapshotResponse {
   live_items_ingested?: number;
   quality_summary?: { total: number; grade_a: number; grade_b: number; avg_score: number };
   playbooks?: HoldingPlaybook[];
+  jarvis_briefing?: JarvisCommandBriefing;
+  breaking_flashes?: BreakingFlashVerdict[];
 }
 
 export interface CellView {
@@ -243,6 +245,62 @@ export interface TickMessage {
   } | null;
   picks_ref: string;
   picks_count?: number;
+  jarvis_briefing?: JarvisCommandBriefing;
+  breaking_flashes?: BreakingFlashVerdict[];
+}
+
+export interface JarvisCommandBriefing {
+  generated_at: string;
+  kst_phase: string;
+  market_data_mode: string;
+  regime: string;
+  world_headline_ko: string;
+  buy_directive_ko: string;
+  sell_directive_ko: string;
+  top_buy_ticker: string | null;
+  urgent_sell_tickers: string[];
+  active_flash_count: number;
+  read_only_notice_ko: string;
+}
+
+export interface FlashStockSelection {
+  ticker: string;
+  name_ko: string;
+  action: "BUY_CANDIDATE" | "SELL_HELD" | "AVOID_ENTRY";
+  is_direct_mention: boolean;
+  is_held: boolean;
+  is_mine: boolean;
+  current_price: number | null;
+  entry_guide: number | null;
+  take_profit_guide: number | null;
+  stop_loss_guide: number | null;
+  reason_ko: string;
+  matched_cells: string[];
+}
+
+export interface BreakingFlashVerdict {
+  flash_id: string;
+  published_at: string;
+  site_id: string;
+  source_domain: string;
+  category: string;
+  title: string;
+  url: string;
+  polarity: number;
+  quality_grade: string;
+  quality_score: number;
+  matched_cells: string[];
+  urgency: string;
+  jarvis_verdict_ko: string;
+  buy_candidates: FlashStockSelection[];
+  sell_avoid_candidates: FlashStockSelection[];
+}
+
+/** GET /api/breaking */
+export interface BreakingFlashesResponse {
+  ok: boolean;
+  breaking_flashes: BreakingFlashVerdict[];
+  jarvis_briefing?: JarvisCommandBriefing;
 }
 
 /** 커넥터 요약 (스냅샷 헤더용). */
