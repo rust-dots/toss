@@ -15,13 +15,6 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const COCKPIT = "http://127.0.0.1:8787";
 const MINE_IDS = ["C09-06", "C09-07"];
 const KOSDAQ = new Set(["247540", "196170", "035760"]);
-// The seed catalog still uses three legacy ticker/name pairings. Keep the
-// candidate identity and Yahoo symbol aligned while reusing its cell mappings.
-const KRX_CODES = new Map([
-  ["051630:현대로템", "064350"],
-  ["051900:LS", "006260"],
-  ["032350:에스케이텔레콤", "017670"],
-]);
 const ATR_PERIOD = 14;
 const LOOKBACK_MS = 72 * 60 * 60 * 1000;
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -368,10 +361,7 @@ async function main() {
   const date = args.date ?? today;
   const catalog = readJson(path.join(ROOT, "config", "cell_catalog.json"));
   const tickerMap = readJson(path.join(ROOT, "config", "ticker_cell_map.json"));
-  const universe = [...tickerMap.equities, ...list(tickerMap.etfs_zero_commission_seed)].map((row) => ({
-    ...row,
-    ticker: KRX_CODES.get(`${row.ticker}:${row.name_ko}`) ?? row.ticker,
-  }));
+  const universe = [...tickerMap.equities, ...list(tickerMap.etfs_zero_commission_seed)];
   const titles = new Map(catalog.cells.map((cell) => [cell.cell_id, cell.title_ko]));
   const market = await loadMarket(args, universe);
   const { ranked, rejected } = rankUniverse(universe, market, titles);

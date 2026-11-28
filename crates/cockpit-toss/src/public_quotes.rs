@@ -50,6 +50,8 @@ pub struct PublicQuoteSnapshot {
 ///
 /// - KOSDAQ (`"247540"`, `"196170"`, `"035760"`) -> `"{ticker}.KQ"`
 /// - Legacy SKT (`"032350"`) -> `"017670.KS"`
+/// - Hyundai Rotem (`"064350"`, legacy `"051630"`) -> `"064350.KS"`
+/// - LS (`"006260"`, legacy `"051900"`) -> `"006260.KS"`
 /// - Other 6-digit KRX stocks/ETFs -> `"{ticker}.KS"`
 pub fn yahoo_symbol_for_krx(ticker: &str) -> String {
     let t = ticker.trim();
@@ -58,6 +60,8 @@ pub fn yahoo_symbol_for_krx(ticker: &str) -> String {
     }
     match t {
         "032350" => "017670.KS".to_string(),
+        "064350" | "051630" => "064350.KS".to_string(),
+        "006260" | "051900" => "006260.KS".to_string(),
         "247540" | "196170" | "035760" => format!("{t}.KQ"),
         _ => format!("{t}.KS"),
     }
@@ -286,8 +290,17 @@ mod tests {
         assert_eq!(yahoo_symbol_for_krx("196170"), "196170.KQ");
         assert_eq!(yahoo_symbol_for_krx("035760"), "035760.KQ");
         assert_eq!(yahoo_symbol_for_krx("032350"), "017670.KS");
+        assert_eq!(yahoo_symbol_for_krx("017670"), "017670.KS");
         assert_eq!(yahoo_symbol_for_krx("005930"), "005930.KS");
         assert_eq!(yahoo_symbol_for_krx("069500"), "069500.KS");
+    }
+
+    #[test]
+    fn yahoo_symbol_for_krx_maps_rotem_ls_and_legacy_aliases() {
+        assert_eq!(yahoo_symbol_for_krx("064350"), "064350.KS");
+        assert_eq!(yahoo_symbol_for_krx("051630"), "064350.KS");
+        assert_eq!(yahoo_symbol_for_krx("006260"), "006260.KS");
+        assert_eq!(yahoo_symbol_for_krx("051900"), "006260.KS");
     }
 
     fn build_chart_json(

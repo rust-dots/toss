@@ -69,7 +69,7 @@ const REGIME_SHIFT_STRONG: &[&str] = &[
     "091160", // KODEX 반도체
     "471760", // TIGER AI반도체핵심공정
     "012450", // 한화에어로스페이스
-    "051630", // 현대로템
+    "064350", // 현대로템
     "449450", // PLUS K방산
     "105560", // KB금융
     "138040", // 메리츠금융지주
@@ -184,7 +184,7 @@ const TICKERS: &[TickerSpec] = &[
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "051630",
+        symbol: "064350",
         name: "현대로템",
         base_price: 90_000,
         base_volume: 800_000,
@@ -303,7 +303,7 @@ const TICKERS: &[TickerSpec] = &[
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "051900",
+        symbol: "006260",
         name: "LS",
         base_price: 90_000,
         base_volume: 400_000,
@@ -324,7 +324,7 @@ const TICKERS: &[TickerSpec] = &[
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "032350",
+        symbol: "017670",
         name: "SK텔레콤",
         base_price: 60_000,
         base_volume: 500_000,
@@ -1014,6 +1014,27 @@ mod tests {
         let feed = ShadowFeed::new();
         assert_eq!(feed.symbols().len(), 41);
         assert_eq!(feed.scenario(), ShadowScenario::Normal);
+    }
+
+    #[test]
+    fn symbols_match_default_embedded_catalog() {
+        use std::collections::BTreeSet;
+
+        let feed = ShadowFeed::new();
+        let catalog = cockpit_core::Catalog::default_embedded();
+        let feed_symbols: BTreeSet<_> = feed.symbols().iter().cloned().collect();
+        let catalog_symbols: BTreeSet<_> = catalog
+            .all_tickers()
+            .iter()
+            .map(|meta| meta.ticker.clone())
+            .collect();
+        assert_eq!(feed_symbols, catalog_symbols);
+        assert!(feed_symbols.contains("064350"));
+        assert!(feed_symbols.contains("006260"));
+        assert!(feed_symbols.contains("017670"));
+        assert!(!feed_symbols.contains("051630"));
+        assert!(!feed_symbols.contains("051900"));
+        assert!(!feed_symbols.contains("032350"));
     }
 
     #[test]
