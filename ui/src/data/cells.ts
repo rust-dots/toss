@@ -4,7 +4,7 @@
  * 위치: 상단 C01·C02·C03, 좌측 C09·C10, 우측 C04·C05, 하단 C06·C07·C08.
  */
 
-export type HubTabId = "cockpit" | "situation" | "scorecard" | "health";
+export type HubTabId = "cockpit" | "situation" | "scorecard" | "health" | "breaking";
 
 export type Polarity = number; // [-1.0, +1.0]
 
@@ -22,12 +22,13 @@ export interface WindowDef {
   gridArea: string; // CSS grid-area
 }
 
-/** 중앙 허브 4탭 (설계서 §1 중앙 [사용자] 정보창 + Wave 4 정세 변화 1H). */
+/** 중앙 허브 탭. */
 export const HUB_TABS: { id: HubTabId; labelKo: string }[] = [
   { id: "cockpit", labelKo: "추천 & 감시" },
   { id: "situation", labelKo: "정세 변화 1H" },
   { id: "scorecard", labelKo: "전진 채점" },
   { id: "health", labelKo: "커넥터 헬스" },
+  { id: "breaking", labelKo: "속보 대응" },
 ];
 
 /** Shadow 시나리오 셀렉터 (trigger_shadow_cycle `scenario`). */

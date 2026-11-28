@@ -46,6 +46,7 @@ export function FlowCanvas({ arcs, trace, paused = false }: FlowCanvasProps): JS
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const commandBar = document.querySelector<HTMLElement>("[data-jarvis-hud]");
 
     let raf = 0;
     let disposed = false;
@@ -140,6 +141,10 @@ export function FlowCanvas({ arcs, trace, paused = false }: FlowCanvasProps): JS
         }
       }
 
+      if (commandBar) {
+        const { left, top, width, height } = commandBar.getBoundingClientRect();
+        ctx.clearRect(left, top, width, height);
+      }
       raf = requestAnimationFrame(draw);
     };
 
