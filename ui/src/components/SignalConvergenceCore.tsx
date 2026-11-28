@@ -1,0 +1,171 @@
+import { useSyncExternalStore } from "react";
+import type { BreakingFlashVerdict, CellView, FlashStockSelection } from "../api/types";
+import { CELL_BY_ID } from "../data/cells";
+
+const SOURCE_LABEL: Record<string, string> = {
+  c01_fred_api: "FRED", c01_fred_csv: "FRED", c01_bok_ecos: "BOK", c01_koreaexim_fx: "EXIM",
+  c01_binance_ws: "BINANCE", c01_upbit_ws: "UPBIT", c01_investing_kr_rss: "INVESTING", c01_yahoo_macro: "YAHOO",
+  c02_gdelt_v2_bulk: "GDELT", c02_ustr_rss: "USTR", c02_whitehouse_rss: "WH.GOV", c02_korea_gov_press: "KR.GOV",
+  c02_bbc_world_rss: "BBC", c02_aljazeera_rss: "ALJAZEERA",
+  c03_sec_edgar: "SEC", c03_trendforce: "TRENDFORCE", c03_yahoo_semi: "SOXX",
+  c04_eia_api: "EIA", c04_yahoo_commodities: "COMMODITY",
+  c05_customs_10d: "관세청", c05_customs_hs_monthly: "관세청", c05_sse_scfi: "SCFI",
+  c07_openfda: "FDA", c07_clinicaltrials_v2: "NIH", c08_fsc_stock_price: "금융위",
+  c08_opendart_financials: "DART", c08_kr_policy_press: "정책브리핑", c09_opendart_list: "DART",
+  c09_krx_kind_today: "KRX", c09_naver_news_api: "NAVER", c09_einfomax_rss: "연합인포맥스",
+  c09_edaily_rss: "이데일리", c09_hankyung_rss: "한경", c09_mk_rss: "매경",
+  c10_toss_openapi_rest: "TOSS", c10_toss_openapi_ws: "TOSS",
+};
+
+interface IntakeEntry {
+  id: string;
+  side: "bull" | "bear";
+  source: string;
+  cellId: string;
+  headline: string;
+  strength: number;
+  stock?: FlashStockSelection;
+  flash?: BreakingFlashVerdict;
+}
+
+export interface SignalConvergenceCoreProps {
+  cells: ReadonlyMap<string, CellView>;
+  breakingFlashes?: readonly BreakingFlashVerdict[];
+  verifiedConnectorsCount: number;
+  errorCellCount: number;
+  activeTraceTicker?: string | null;
+  onSelectCell: (cellId: string) => void;
+  onTraceTicker: (ticker: string) => void;
+  onTraceFlash?: (flash: BreakingFlashVerdict, stock: FlashStockSelection, cells: string[]) => void;
+}
+
+export function isVerifiedSignal(cell: CellView): boolean {
+  if (!cell.active || cell.u <= 0 || cell.collection_status === "ERROR") return false;
+  if (cell.verified_sources?.length && cell.verified_sources.every((id) => id === "c10_shadow_feed")) return false;
+  return cell.collection_status === "VERIFIED_LIVE" || cell.u >= 2 ||
+    !!cell.verified_sources?.some((id) => id in SOURCE_LABEL);
+}
+
+function intakeEntries(cells: ReadonlyMap<string, CellView>, flashes: readonly BreakingFlashVerdict[]): IntakeEntry[] {
+  const verified = new Map([...cells].filter(([, cell]) => isVerifiedSignal(cell)));
+  const entries = new Map<string, IntakeEntry>();
+  const seenStories = new Set<string>();
+  for (const flash of [...flashes].sort((a, b) => b.quality_score - a.quality_score ||
+    b.published_at.localeCompare(a.published_at) || a.flash_id.localeCompare(b.flash_id))) {
+    if (flash.site_id === "c10_shadow_feed" || !["A", "B"].includes(flash.quality_grade)) continue;
+    const story = flash.url || flash.title;
+    if (seenStories.has(story)) continue;
+    const candidates = [...flash.buy_candidates, ...flash.sell_avoid_candidates];
+    for (const cellId of new Set([...flash.matched_cells, ...candidates.flatMap((stock) => stock.matched_cells)])) {
+      const cell = verified.get(cellId);
+      if (!cell || (!SOURCE_LABEL[flash.site_id] && cell.u < 2 && !cell.verified_sources?.includes(flash.site_id))) continue;
+      const isMine = CELL_BY_ID.get(cellId)?.isMineShield === true || candidates.some((stock) =>
+        stock.is_mine && stock.matched_cells.includes(cellId));
+      if (!isMine && Math.abs(flash.polarity) < 0.15) continue;
+      const side = isMine || flash.polarity < 0 ? "bear" : "bull";
+      const stock = (side === "bull" ? flash.buy_candidates : flash.sell_avoid_candidates)
+        .find((candidate) => candidate.matched_cells.includes(cellId));
+      const id = `${flash.flash_id}:${cellId}`;
+      entries.set(id, {
+        id, side, cellId, stock, flash, strength: flash.quality_score / 100,
+        source: SOURCE_LABEL[flash.site_id] ?? flash.source_domain ?? flash.site_id, headline: flash.title,
+      });
+      seenStories.add(story);
+      break;
+    }
+  }
+  const matched = new Set([...entries.values()].map(({ cellId }) => cellId));
+  for (const [cellId, cell] of verified) {
+    const catalog = CELL_BY_ID.get(cellId);
+    const isMine = catalog?.isMineShield === true;
+    if (matched.has(cellId) || (!isMine && Math.abs(cell.polarity) < 0.15)) continue;
+    const source = cell.verified_sources?.find((id) => id !== "c10_shadow_feed");
+    entries.set(cellId, {
+      id: cellId, cellId, side: isMine || cell.polarity < 0 ? "bear" : "bull",
+      source: source ? SOURCE_LABEL[source] ?? source : `출처 ${cell.u}`,
+      headline: catalog?.titleKo ?? cellId,
+      strength: (isMine ? 1 : Math.abs(cell.polarity)) * cell.attention_score,
+    });
+  }
+  return [...entries.values()].sort((a, b) => b.strength - a.strength || a.cellId.localeCompare(b.cellId));
+}
+
+const WIDE_QUERY = "(min-width: 2400px) and (min-height: 1100px)";
+function subscribeWide(callback: () => void): () => void {
+  const media = window.matchMedia?.(WIDE_QUERY);
+  media?.addEventListener("change", callback);
+  return () => media?.removeEventListener("change", callback);
+}
+
+export function SignalConvergenceCore({
+  cells, breakingFlashes = [], verifiedConnectorsCount, errorCellCount, activeTraceTicker,
+  onSelectCell, onTraceTicker, onTraceFlash,
+}: SignalConvergenceCoreProps): JSX.Element {
+  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia?.(WIDE_QUERY).matches ?? false);
+  const entries = intakeEntries(cells, breakingFlashes);
+  const bullish = entries.filter((item) => item.side === "bull");
+  const bearish = entries.filter((item) => item.side === "bear");
+  const verifiedCount = [...cells.values()].filter(isVerifiedSignal).length;
+  const bullShare = entries.length ? bullish.length / entries.length : 0;
+  const bearShare = entries.length ? bearish.length / entries.length : 0;
+  const leading = entries[0];
+
+  function renderIntake(side: "bull" | "bear", items: IntakeEntry[]): JSX.Element {
+    const label = side === "bull" ? "호재" : "악재";
+    return <div className={`scc-col scc-col-${side}`} data-testid={`scc-${side}-intake`}>
+      <div className="scc-col-head" data-flow-mask="text">
+        <span className={`scc-dot ${side}`} aria-hidden="true" />
+        <strong>{label}</strong><span className="scc-col-count">{items.length}</span>
+      </div>
+      <ul className="scc-list" data-testid={side === "bull" ? "signal-bullish" : "signal-bearish"}>
+        {items.slice(0, wide ? 3 : 2).map((item) => {
+          const { stock, flash } = item;
+          return <li key={item.id} className={`scc-item scc-item-${side}`} data-flow-mask="text" data-evidence-cell-id={item.cellId}>
+            <button type="button" className="scc-item-main" onClick={() => onSelectCell(item.cellId)}
+              title={`${item.source} · ${item.cellId} · ${item.headline}`}>
+              <span className="scc-source-tag">{item.source}</span>
+              <span className="scc-cell-id">{item.cellId}</span>
+              <span className="scc-headline">{item.headline}</span>
+            </button>
+            {stock && <button type="button" className={`scc-trace-btn${activeTraceTicker === stock.ticker ? " on" : ""}`}
+              aria-label={`${item.cellId} ${stock.ticker} TRACE FLOW`} aria-pressed={activeTraceTicker === stock.ticker}
+              onClick={() => flash && onTraceFlash ? onTraceFlash(flash, stock, [item.cellId]) : onTraceTicker(stock.ticker)}>TRACE FLOW</button>}
+          </li>;
+        })}
+        {!items.length && <li className="scc-empty" data-flow-mask="text">검증된 {label} 없음</li>}
+      </ul>
+    </div>;
+  }
+
+  return <section className="signal-convergence-core" data-testid="signal-convergence-core" aria-label="검증 신호 수렴">
+    <div data-signal-rail="left" aria-hidden="true" />
+    <header className="scc-header" data-flow-mask="text">
+      <strong>검증 신호 수렴</strong>
+      <span>검증 커넥터 {verifiedConnectorsCount}개 · <span className="signal-risk">수집 오류 {errorCellCount}칸</span></span>
+    </header>
+    <div className="scc-grid">
+      {renderIntake("bull", bullish)}
+      <div className="scc-orb-shell" data-testid="convergence-orb">
+        <svg className="scc-orb-svg" viewBox="0 0 120 120" aria-hidden="true">
+          <circle className="scc-orb-track" cx="60" cy="60" r="52" />
+          {bullShare > 0 && <circle className="scc-orb-arc-bull" cx="60" cy="60" r="52" pathLength="100"
+            strokeDasharray={`${100 * bullShare} 100`} />}
+          {bearShare > 0 && <circle className="scc-orb-arc-bear" cx="60" cy="60" r="52" pathLength="100"
+            strokeDasharray={`${100 * bearShare} 100`} strokeDashoffset={-100 * bullShare} />}
+        </svg>
+        <div className="scc-orb-readout" data-testid="convergence-orb-readout" data-flow-mask="text">
+          <span className="scc-orb-kicker">검증 {verifiedCount}/100</span>
+          <strong className="scc-orb-momentum" data-testid="scc-net-momentum">
+            <span className="signal-good">호재 {bullish.length}</span>{" : "}<span className="signal-risk">악재 {bearish.length}</span>
+          </strong>
+          <div data-testid="signal-evidence-content">
+            <button type="button" className="scc-trace-btn" data-testid="signal-evidence-open" disabled={!leading}
+              onClick={() => { if (leading) onSelectCell(leading.cellId); }}>원천 근거</button>
+          </div>
+        </div>
+      </div>
+      {renderIntake("bear", bearish)}
+    </div>
+    <div data-signal-rail="right" aria-hidden="true" />
+  </section>;
+}

@@ -33,7 +33,65 @@ export interface SnapshotResponse {
   jarvis_briefing?: JarvisCommandBriefing;
   breaking_flashes?: BreakingFlashVerdict[];
   sector_desk?: PromisingSectorDeskReport;
+  global_money_flow?: GlobalMoneyFlowView;
+  kospi_prime_picks?: SectorStockDeskItem[];
+  hourly_situation?: HourlySituationResponse;
+  regular_session_open?: boolean;
 }
+
+export type AccountStatus = "unconfigured" | "checking" | "connected" | "limited" | "offline" | "error";
+
+export interface AccountSummaryView {
+  status: AccountStatus;
+  asOf: string | null;
+  cashBalanceKrw: string | null;
+  totalValuationKrw: string | null;
+  unrealizedPnlKrw: string | null;
+  returnPct: string | null;
+  currencyScope: "KRW_POSITIONS" | "KRW_CONVERTED_POSITIONS" | null;
+  unavailableReason?: string;
+  cashUnavailableReason?: string;
+  missingNames?: string[];
+  regularSessionOpen?: boolean;
+  canConfigureInApp?: boolean;
+}
+
+export interface TossSessionCredentials {
+  client_id: string;
+  client_secret: string;
+  account_seq: string;
+}
+
+export interface RotationRow {
+  sectorKey: string;
+  labelKo: string;
+  metric?: number;
+  unit?: string;
+  marketScope?: string;
+  investorScope?: string;
+  observedAt?: string;
+  sourceIds?: string[];
+  windowIds?: string[];
+}
+
+export interface VerifiedBlueChipView {
+  ticker: string;
+  traceCells: string[];
+}
+
+export interface GlobalMoneyFlowView {
+  sessionDateKst: string;
+  asOf: string | null;
+  regime: MarketRegime | null;
+  headlineKo: string | null;
+  basis: "net-flow" | "signal" | "unavailable";
+  coveredWindows: string[];
+  inflow: RotationRow[];
+  outflow: RotationRow[];
+  verifiedTopPicks?: VerifiedBlueChipView[];
+}
+
+export type CellCollectionStatus = "VERIFIED_LIVE" | "ERROR";
 
 export type HighlightTier = "PRIME_VALUE_VOLUME" | "SECTOR_LEADER" | "WAIT_PULLBACK" | "MINE_BLOCKED";
 export type SectorMembership = "PRIMARY" | "CATALYST_LINKED";
@@ -74,6 +132,11 @@ export interface SectorStockDeskItem {
   ticker: string;
   name_ko: string;
   kind: string;
+  market?: string;
+  is_kospi200?: boolean;
+  is_common_stock?: boolean;
+  is_preferred?: boolean;
+  quote_is_live?: boolean;
   is_etf: boolean;
   primary_sector_window: string;
   membership: SectorMembership;
@@ -153,6 +216,7 @@ export interface PromisingSectorDeskReport {
   sectors: SectorProspectSummary[];
   active_sector_stocks: SectorStockDeskItem[];
   prime_value_volume_picks: SectorStockDeskItem[];
+  kospi_prime_picks?: SectorStockDeskItem[];
   sell_desk_alerts: DeskSellAlertItem[];
   read_only_notice_ko: string;
 }
@@ -163,6 +227,8 @@ export interface TossOrderReadiness {
   account_bound: boolean;
   reason: string;
   missing_env_keys: string[];
+  regular_session_open?: boolean;
+  account_summary?: AccountSummaryView;
   cash_buying_power?: string;
   sellable_quantity?: string;
 }
@@ -208,6 +274,13 @@ export interface CellView {
   attention_score: number; // [0, 1]
   w_pin: number; // 0.0 | 1.0 | 2.0
   active: boolean;
+  collection_status?: CellCollectionStatus;
+  error_reason_code?: string | null;
+  collection_error?: string | null;
+  error_reason_ko?: string | null;
+  error_detail_ko?: string | null;
+  verified_sources?: string[];
+  last_verified_at?: string | null;
 }
 
 /** GET /api/picks?date=YYYYMMDD | get_recommended_picks */
@@ -413,6 +486,8 @@ export interface TickMessage {
   connectors_summary?: ConnectorsSummary;
   jarvis_briefing?: JarvisCommandBriefing;
   breaking_flashes?: BreakingFlashVerdict[];
+  global_money_flow?: GlobalMoneyFlowView;
+  regular_session_open?: boolean;
 }
 
 export interface JarvisCommandBriefing {

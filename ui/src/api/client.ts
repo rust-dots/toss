@@ -45,6 +45,10 @@ import type {
   SnapshotResponse,
   TickMessage,
   TossOrderReadiness,
+  AccountSummaryView,
+  GlobalMoneyFlowView,
+  RotationRow,
+  TossSessionCredentials,
   TraceResponse,
   UpsertHoldingResponse,
   WatchlistHoldingView,
@@ -191,6 +195,45 @@ export class ApiClient {
     return desk;
   }
 
+  get canConfigureTossSession(): boolean {
+    return this.isTauri() || (typeof location !== "undefined" &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname));
+  }
+
+  async getAccountSummary(): Promise<AccountSummaryView> {
+    try {
+      const raw = await this.sectorTransport("get_account_summary", {}, "/api/v1/account/summary", { cache: "no-store" });
+      return normalizeAccountSummary(raw);
+    } catch (error) {
+      if (String(error).endsWith("toss_keys_missing")) return normalizeAccountSummary({ error: "toss_keys_missing" });
+      if (!/HTTP (?:404|405|501)$/.test(String(error))) throw error;
+      const readiness = await this.getTossOrderReadiness();
+      return readiness.account_summary ?? normalizeAccountSummary({
+        status: readiness.missing_env_keys.length ? "unconfigured" : "limited",
+        missing_env_keys: readiness.missing_env_keys,
+        regular_session_open: readiness.regular_session_open,
+      });
+    }
+  }
+
+  async saveTossCredentials(credentials: TossSessionCredentials): Promise<void> {
+    if (!this.canConfigureTossSession) throw new Error("local_session_required");
+    let raw: unknown;
+    try {
+      raw = this.isTauri()
+        ? await this.invoke("save_toss_credentials", { ...credentials })
+        : await this.rest("/api/v1/toss/credentials", { ...orderPost(credentials), cache: "no-store" });
+      assertResponseOk(raw, "credential_connect_failed");
+    } catch (error) {
+      const code = error instanceof Error ? error.message : String(error);
+      if (["service_restart_required", "toss_auth_failed", "toss_ip_not_allowed", "toss_account_not_found"].includes(code))
+        throw new Error(code);
+      if (/HTTP (?:404|405|501)$|^command save_toss_credentials not found\.?$/i.test(code))
+        throw new Error("service_restart_required");
+      throw new Error("credential_connect_failed");
+    }
+  }
+
   async getTossOrderReadiness(symbol?: string): Promise<TossOrderReadiness> {
     const path = symbol ? `/api/toss/order-readiness?symbol=${encodeURIComponent(symbol)}` : "/api/toss/order-readiness";
     const raw = await this.sectorTransport("get_toss_order_readiness", { symbol }, path);
@@ -202,6 +245,8 @@ export class ApiClient {
       account_bound: r.account_bound === true,
       reason: str(r.reason ?? r.status) ?? "",
       missing_env_keys: strArray(r.missing_env_keys ?? r.missing_keys) ?? [],
+      ...(typeof r.regular_session_open === "boolean" ? { regular_session_open: r.regular_session_open } : {}),
+      ...(isRecord(r.account_summary) ? { account_summary: normalizeAccountSummary(r) } : {}),
       cash_buying_power: optionalIntegerText(r.cash_buying_power),
       sellable_quantity: optionalIntegerText(r.sellable_quantity),
     };
@@ -647,6 +692,11 @@ function normalizeDeskStocks(value: unknown): SectorStockDeskItem[] {
       ]),
       ticker, name_ko: str(r.name_ko) ?? ticker, kind: str(r.kind) ?? "",
       is_etf: bool(r.is_etf) ?? r.kind === "ETF",
+      market: str(r.market ?? r.market_segment) ?? undefined,
+      is_kospi200: bool(r.is_kospi200 ?? r.kospi200) ?? undefined,
+      is_common_stock: bool(r.is_common_stock) ?? undefined,
+      is_preferred: bool(r.is_preferred) ?? undefined,
+      quote_is_live: bool(r.quote_is_live) ?? undefined,
       primary_sector_window: str(r.primary_sector_window) ?? "",
       membership: r.membership === "CATALYST_LINKED" ? "CATALYST_LINKED" : "PRIMARY",
       is_primary_member: bool(r.is_primary_member) ?? r.membership === "PRIMARY",
@@ -689,6 +739,7 @@ export function normalizeSectorDesk(raw: unknown): PromisingSectorDeskReport | u
     }),
     active_sector_stocks: normalizeDeskStocks(r.active_sector_stocks),
     prime_value_volume_picks: normalizeDeskStocks(r.prime_value_volume_picks),
+    kospi_prime_picks: Array.isArray(r.kospi_prime_picks) ? normalizeDeskStocks(r.kospi_prime_picks) : undefined,
     sell_desk_alerts: records(r.sell_desk_alerts).flatMap((item) => {
       const ticker = str(item.ticker);
       if (!ticker) return [];
@@ -700,6 +751,89 @@ export function normalizeSectorDesk(raw: unknown): PromisingSectorDeskReport | u
       }];
     }),
     read_only_notice_ko: str(r.read_only_notice_ko) ?? "",
+  };
+}
+
+export const EMPTY_ACCOUNT: AccountSummaryView = {
+  status: "checking", asOf: null, cashBalanceKrw: null, totalValuationKrw: null,
+  unrealizedPnlKrw: null, returnPct: null, currencyScope: null,
+};
+
+const ACCOUNT_STATUSES = ["unconfigured", "checking", "connected", "limited", "offline", "error"] as const;
+const TOSS_ENV_NAMES = ["TOSS_CLIENT_ID", "TOSS_CLIENT_SECRET", "TOSS_ACCOUNT_SEQ"];
+
+function accountDecimal(value: unknown): string | null {
+  const text = typeof value === "number" && Number.isFinite(value) ? String(value) : str(value);
+  return text && /^-?\d+(?:\.\d+)?$/.test(text) ? text : null;
+}
+
+export function normalizeAccountSummary(raw: unknown): AccountSummaryView {
+  const root = isRecord(raw) ? raw : {};
+  const account = root.account_summary ?? root.summary ?? root.account;
+  const r = isRecord(account) ? account : root;
+  const statusText = str(r.status ?? r.connection_status ?? root.connection_status)?.toLowerCase();
+  const missing = strArray(r.missingNames ?? r.missing_env_keys ?? root.missing_env_keys ?? root.missing_keys) ?? [];
+  const status = ACCOUNT_STATUSES.find((value) => value === statusText) ??
+    (missing.length || root.error === "toss_keys_missing" ? "unconfigured" : "limited");
+  const scope = r.currencyScope ?? r.currency_scope;
+  const showValues = status === "connected" || status === "limited";
+  return {
+    status,
+    asOf: str(r.asOf ?? r.as_of ?? root.account_as_of),
+    cashBalanceKrw: showValues ? accountDecimal(r.cashBalanceKrw ?? r.cash_balance_krw) : null,
+    totalValuationKrw: showValues ? accountDecimal(r.totalValuationKrw ?? r.total_valuation_krw) : null,
+    unrealizedPnlKrw: showValues ? accountDecimal(r.unrealizedPnlKrw ?? r.unrealized_pnl_krw) : null,
+    returnPct: showValues ? accountDecimal(r.returnPct ?? r.return_pct) : null,
+    currencyScope: scope === "KRW_POSITIONS" || scope === "KRW_CONVERTED_POSITIONS" ? scope : null,
+    unavailableReason: str(r.unavailableReason ?? r.unavailable_reason_ko ?? r.unavailable_reason) ?? undefined,
+    cashUnavailableReason: str(r.cash_unavailable_reason_ko ?? r.cash_unavailable_reason) ?? undefined,
+    missingNames: missing.filter((name) => TOSS_ENV_NAMES.includes(name)),
+    regularSessionOpen: bool(r.regularSessionOpen ?? r.regular_session_open ?? root.regular_session_open) ?? undefined,
+    canConfigureInApp: bool(r.canConfigureInApp ?? r.can_configure_in_app ?? root.can_configure_in_app) ?? undefined,
+  };
+}
+
+function normalizeRotationRows(raw: unknown): RotationRow[] {
+  return records(raw).flatMap((r) => {
+    const labelKo = str(r.labelKo ?? r.label_ko ?? r.sector_name_ko ?? r.name_ko);
+    const sectorKey = str(r.sectorKey ?? r.sector_key ?? r.sector_id ?? r.category) ?? labelKo;
+    if (!labelKo || !sectorKey) return [];
+    return [{
+      sectorKey, labelKo, metric: num(r.metric ?? r.score) ?? undefined, unit: str(r.unit) ?? undefined,
+      marketScope: str(r.marketScope ?? r.market_scope) ?? undefined,
+      investorScope: str(r.investorScope ?? r.investor_scope) ?? undefined,
+      observedAt: str(r.observedAt ?? r.observed_at) ?? undefined,
+      sourceIds: strArray(r.sourceIds ?? r.source_ids) ?? undefined,
+      windowIds: strArray(r.windowIds ?? r.window_ids) ?? undefined,
+    }];
+  });
+}
+
+export function normalizeGlobalMoneyFlow(raw: unknown): GlobalMoneyFlowView | undefined {
+  if (!isRecord(raw)) return undefined;
+  const inflow = normalizeRotationRows(raw.inflow ?? raw.inflow_sectors);
+  const outflow = normalizeRotationRows(raw.outflow ?? raw.outflow_sectors);
+  const basis = raw.basis === "net-flow" || raw.basis === "signal" ? raw.basis
+    : raw.basis == null && (inflow.length || outflow.length) ? "signal" : "unavailable";
+  const regime = raw.regime ?? raw.market_direction;
+  const asOf = str(raw.asOf ?? raw.as_of ?? raw.generated_at);
+  const coverage = strArray(raw.coveredWindows ?? raw.covered_windows);
+  const verifiedTopPicks = Array.isArray(raw.top_picks) ? records(raw.top_picks).flatMap((row) => {
+    const ticker = str(row.ticker);
+    const traceCells = strArray(row.trace_cells) ?? [];
+    return ticker && row.evidence_mode === "VERIFIED_LIVE" && traceCells.length ? [{ ticker, traceCells }] : [];
+  }) : undefined;
+  return {
+    basis,
+    sessionDateKst: str(raw.sessionDateKst ?? raw.session_date_kst) ??
+      (asOf && Number.isFinite(Date.parse(asOf)) ? kstDateToday(() => Date.parse(asOf)) : ""),
+    asOf,
+    regime: regime == null ? null : regimeOf(regime, "NEUTRAL"),
+    headlineKo: str(raw.headlineKo ?? raw.headline_ko ?? raw.world_headline_ko ?? raw.regime_headline),
+    coveredWindows: coverage ?? [...new Set([...inflow, ...outflow].map((row) => row.sectorKey))],
+    inflow: basis === "unavailable" ? [] : inflow,
+    outflow: basis === "unavailable" ? [] : outflow,
+    verifiedTopPicks,
   };
 }
 
@@ -721,8 +855,15 @@ export function normalizeCell(raw: Record<string, unknown>, prev?: CellView): Ce
     num(raw.attention_score) ?? num(raw.score) ?? prev?.attention_score ?? 0;
   const polarity = num(raw.polarity) ?? prev?.polarity ?? 0;
   const wPin = num(raw.w_pin) ?? prev?.w_pin ?? 1.0;
-  const active =
-    bool(raw.active) ?? (attention > 0 || u > 0);
+  const hasTelemetry = ["active", "u", "independent_sources", "u_independent", "attention_score", "score"]
+    .some((key) => key in raw);
+  const active = bool(raw.active) ?? (!hasTelemetry && prev ? prev.active : attention > 0 || u > 0);
+  const collectionStatus = raw.collection_status === "VERIFIED_LIVE" || raw.collection_status === "VERIFIED"
+    ? "VERIFIED_LIVE" : raw.collection_status === "ERROR" || !active || u === 0 ? "ERROR"
+      : !hasTelemetry || prev?.collection_status === "VERIFIED_LIVE" ? prev?.collection_status : undefined;
+  const sameStatus = collectionStatus === prev?.collection_status;
+  const textField = (key: "error_reason_code" | "collection_error" | "error_reason_ko" | "error_detail_ko" | "last_verified_at") =>
+    key in raw ? str(raw[key]) : sameStatus ? prev?.[key] : undefined;
   return {
     cell_id: str(raw.cell_id) ?? prev?.cell_id ?? "",
     u,
@@ -732,6 +873,14 @@ export function normalizeCell(raw: Record<string, unknown>, prev?: CellView): Ce
     attention_score: Math.max(0, Math.min(1, attention)),
     w_pin: wPin,
     active,
+    collection_status: collectionStatus,
+    error_reason_code: textField("error_reason_code"),
+    collection_error: textField("collection_error"),
+    error_reason_ko: textField("error_reason_ko"),
+    error_detail_ko: textField("error_detail_ko"),
+    verified_sources: "verified_sources" in raw ? strArray(raw.verified_sources) ?? undefined
+      : sameStatus ? prev?.verified_sources : undefined,
+    last_verified_at: textField("last_verified_at"),
   };
 }
 
@@ -776,7 +925,7 @@ function strArray(v: unknown): string[] | null {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null;
 }
 
-export const JARVIS_READ_ONLY_NOTICE = "100% 읽기 전용 · 실제 매매는 토스 앱/WTS에서 직접 수행";
+export const JARVIS_READ_ONLY_NOTICE = "시장 브리핑 · 최종 주문은 토스 수동 주문에서 직접 확인";
 
 function normalizeJarvisBriefing(raw: unknown): JarvisCommandBriefing | undefined {
   if (!isRecord(raw)) return undefined;
@@ -796,8 +945,7 @@ function normalizeJarvisBriefing(raw: unknown): JarvisCommandBriefing | undefine
     top_buy_ticker: str(raw.top_buy_ticker)?.trim() || null,
     urgent_sell_tickers: strArray(raw.urgent_sell_tickers) ?? [],
     active_flash_count: Math.max(0, Math.trunc(num(raw.active_flash_count) ?? 0)),
-    read_only_notice_ko: !notice ? JARVIS_READ_ONLY_NOTICE
-      : notice.includes("100% 읽기 전용") ? notice : `100% 읽기 전용 · ${notice}`,
+    read_only_notice_ko: notice?.startsWith("시장 브리핑") ? notice : JARVIS_READ_ONLY_NOTICE,
   };
 }
 
@@ -1035,6 +1183,13 @@ export function normalizeSnapshot(raw: unknown): SnapshotResponse {
     jarvis_briefing: normalizeJarvisBriefing(raw.jarvis_briefing),
     breaking_flashes: normalizeBreakingFlashes(raw.breaking_flashes),
     sector_desk: normalizeSectorDesk(raw.sector_desk),
+    global_money_flow: normalizeGlobalMoneyFlow(raw.global_money_flow),
+    kospi_prime_picks: Array.isArray(raw.kospi_prime_picks) ? normalizeDeskStocks(raw.kospi_prime_picks) : undefined,
+    hourly_situation: isRecord(raw.hourly_situation)
+      ? "latest" in raw.hourly_situation ? normalizeHourlySituation(raw.hourly_situation)
+        : { ok: true, latest: normalizeSituationSnapshot(raw.hourly_situation), history: [] }
+      : undefined,
+    regular_session_open: bool(raw.regular_session_open) ?? undefined,
   };
 }
 
@@ -1508,6 +1663,8 @@ export function normalizeTick(raw: unknown): TickMessage | null {
     connectors_summary: isRecord(raw.connectors_summary) ? normalizeConnectorSummary(raw.connectors_summary) : undefined,
     jarvis_briefing: normalizeJarvisBriefing(raw.jarvis_briefing),
     breaking_flashes: normalizeBreakingFlashes(raw.breaking_flashes),
+    global_money_flow: normalizeGlobalMoneyFlow(raw.global_money_flow),
+    regular_session_open: bool(raw.regular_session_open) ?? undefined,
   };
 }
 

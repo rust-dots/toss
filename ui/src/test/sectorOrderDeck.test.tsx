@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient, normalizeSnapshot } from "../api/client";
-import { demoSectorDesk } from "../api/demo";
+import { demoHoldingPlaybooks, demoSectorDesk } from "../api/demo";
 import type { ManualOrderRequest, SessionOrder } from "../api/types";
 import { krxTickKrw, type OrderActions } from "../components/ManualOrderWindow";
-import { SectorOrderDeck } from "../components/SectorOrderDeck";
+import { DecisionDesk } from "../components/SectorOrderDeck";
 import { RadialWindow } from "../components/RadialWindow";
 import { CELL_CATALOG } from "../data/cells";
 
@@ -13,6 +13,7 @@ function mockActions() {
   const actions = {
     getTossOrderReadiness: vi.fn(async () => ({
       enabled: true, has_trading_scope: true, account_bound: true, reason: "ready", missing_env_keys: [],
+      cash_buying_power: "500000000", sellable_quantity: "1000",
     })),
     getBuyingPower: vi.fn(async () => "500000000"),
     getSellableQuantity: vi.fn(async () => "1000"),
@@ -22,46 +23,51 @@ function mockActions() {
   return actions;
 }
 
-function Fixture({ actions, offline = false, mine = false }: { actions: OrderActions; offline?: boolean; mine?: boolean }) {
-  const [sector, setSector] = useState("C03");
+function Fixture({ actions, offline = false, mine = false, sessionOpen = true, sell = false }: {
+  actions: OrderActions; offline?: boolean; mine?: boolean; sessionOpen?: boolean; sell?: boolean;
+}) {
+  const [selected, setSelected] = useState<string>();
+  const [sector, setSector] = useState("");
   const [orders, setOrders] = useState<SessionOrder[]>([]);
-  const report = { ...demoSectorDesk(sector), entry_allowed: true, dart_fresh: true };
-  report.active_sector_stocks = [...report.active_sector_stocks].reverse();
-  if (mine) report.active_sector_stocks = report.active_sector_stocks.map((row) => ({
-    ...row, highlight_tier: "MINE_BLOCKED", mine_block_reason_ko: "DART 감사 경보",
-  }));
+  const ledger = useRef({ pending: false, uncertain: new Set<string>() });
+  const stocks = demoSectorDesk("C03").active_sector_stocks;
+  const picks = [stocks[0], stocks[1], demoSectorDesk("C04").active_sector_stocks[0]]
+    .map((stock) => ({ stock, evidence: [{ cellId: "C03-02", sources: ["SEC"], asOf: null }] }));
   return <>
     <RadialWindow windowId="C04" titleKo="전력망" gridArea="C04"
       cells={CELL_CATALOG.filter((cell) => cell.windowId === "C04")} cellState={new Map()}
       riskCells={new Set()} traceLitCells={new Set()} traceMode={false}
       onCellClick={vi.fn()} onCellHover={vi.fn()} onSelectSector={setSector} />
-    <SectorOrderDeck desk={report} selectedSectorId={sector} onSelectSector={setSector} offline={offline}
-      actions={actions} orders={orders} onOrdersChange={setOrders} playbooks={[]} renderPicks={() => null} />
+    <span data-testid="sector-evidence">{sector}</span>
+    <DecisionDesk picks={picks} chosenTicker={selected} onChooseTicker={setSelected} emptyReason="관망" referenceOnly={!sessionOpen}
+      traceTicker={null} sellReview={sell ? { ticker: "005930", request: 1 } : null} playbooks={demoHoldingPlaybooks()}
+      dartReady={!mine} regularSessionOpen={sessionOpen} accountStatus={offline ? "offline" : "connected"} accountRevision={0}
+      offline={offline} actions={actions} orders={orders} ledger={ledger.current} onOrdersChange={setOrders}
+      onTrace={vi.fn()} onEvidence={vi.fn()} onOpenTossConnect={vi.fn()} />
   </>;
 }
 
-describe("중앙 유망 섹터", () => {
-  it("PRIME을 먼저 표시하고 외곽 제목과 중앙 칩 모두로 섹터를 바꾼다", async () => {
+describe("KOSPI 대형주와 토스 수동 주문", () => {
+  it("후보를 두 종목만 표시하고 외곽 제목은 원천 근거를 연다", async () => {
     const actions = mockActions();
     render(<Fixture actions={actions} />);
-    const desk = screen.getByTestId("sector-order-deck");
-    expect(within(desk).getAllByRole("article")[0]).toHaveAttribute("data-testid", "sector-candidate-005930");
-    expect(within(desk).getByText("매수 적격 PRIME")).toHaveAttribute("title", expect.stringContaining("거래량+저평가 PRIME"));
-    expect(desk).toHaveTextContent("거래량 2.4배");
-    await within(desk).findByText("LIVE TOSS READY");
+    const desk = screen.getByTestId("decision-desk");
+    expect(within(desk).getAllByRole("article").map((row) => row.dataset.testid)).toEqual(["pick-005930", "pick-000660"]);
+    expect(desk.querySelector("[data-sector-chip]")).toBeNull();
+    expect(within(desk).getByTestId("prime-pick-select-005930")).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: "C04 전력망" }));
-    await screen.findByTestId("sector-candidate-267260");
-    expect(screen.getByText(/C03 AI·반도체/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /C05 열기/ }));
-    await screen.findByTestId("sector-candidate-005380");
-    expect(actions.getTossOrderReadiness).toHaveBeenLastCalledWith("005380");
+    expect(screen.getByTestId("sector-evidence")).toHaveTextContent("C04");
+    fireEvent.click(within(desk).getByTestId("prime-pick-select-000660"));
+    await within(desk).findByText("토스 주문 권한 확인");
+    expect(actions.getTossOrderReadiness).toHaveBeenLastCalledWith("000660");
+    expect(actions.submitManualOrder).not.toHaveBeenCalled();
   });
 
   it("사람이 체크한 뒤 확정 버튼을 눌러야 제출하고 접수 내역의 별도 클릭으로만 취소한다", async () => {
     const actions = mockActions();
     render(<Fixture actions={actions} />);
     const pane = within(screen.getByTestId("manual-order-window"));
-    await pane.findByText("LIVE TOSS READY");
+    await pane.findByText("토스 주문 권한 확인");
     const submit = pane.getByRole("button", { name: "토스 매수 주문 확정" });
     expect(submit).toBeDisabled();
     expect(actions.submitManualOrder).not.toHaveBeenCalled();
@@ -73,7 +79,7 @@ describe("중앙 유망 섹터", () => {
     expect(pane.getByText(/최대 예상 손실 -100,000원/)).toBeInTheDocument();
     fireEvent.click(pane.getByRole("button", { name: "계좌 조회" }));
     await pane.findByText(/매수 가능 500,000,000원/);
-    expect(actions.getSellableQuantity).toHaveBeenCalledWith("005930");
+    expect(actions.getTossOrderReadiness).toHaveBeenCalledTimes(2);
 
     const confirmation = pane.getByRole("checkbox", { name: /직접 확인했습니다/ });
     fireEvent.click(confirmation);
@@ -97,9 +103,8 @@ describe("중앙 유망 섹터", () => {
 
   it("오프라인은 계좌 조회와 제출을 잠그고 매도 알림으로 SELL을 열 수 있다", () => {
     const actions = mockActions();
-    render(<Fixture actions={actions} offline />);
-    expect(screen.getByText("키 미설정 · 수동 가이드 모드")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "HIGH · 삼성전자" }));
+    render(<Fixture actions={actions} offline sell />);
+    expect(screen.getByText("계좌 연결 확인 필요")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "매도 SELL" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "토스 매도 주문 확정" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "계좌 조회" })).toBeDisabled();
@@ -109,16 +114,16 @@ describe("중앙 유망 섹터", () => {
   it("DART 지뢰 매수와 하방 상한을 넘긴 매수를 차단한다", async () => {
     const actions = mockActions();
     const { rerender } = render(<Fixture actions={actions} />);
-    await screen.findByText("LIVE TOSS READY");
+    await screen.findByText("토스 주문 권한 확인");
     // One tick over the cap still satisfies the loss and R:R limits.
     fireEvent.change(screen.getByLabelText("호가"), { target: { value: "71600" } });
-    expect(screen.getByRole("status")).toHaveTextContent("호가가 안전매수가를 초과했습니다 · 매수 차단");
+    expect(screen.getByTestId("order-block-reason")).toHaveTextContent("호가가 안전매수가를 초과했습니다 · 매수 차단");
     fireEvent.click(screen.getByRole("checkbox", { name: "하방 경고 확인" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /직접 확인했습니다/ }));
     expect(screen.getByRole("button", { name: "토스 매수 주문 확정" })).toBeDisabled();
     rerender(<Fixture key="mine" actions={actions} mine />);
-    await screen.findByText("LIVE TOSS READY");
-    expect(screen.getByRole("status")).toHaveTextContent("DART 감사 경보");
+    await screen.findByText("토스 주문 권한 확인");
+    expect(screen.getByTestId("order-block-reason")).toHaveTextContent("DART 공시 신선도 확인 중");
     expect(actions.submitManualOrder).not.toHaveBeenCalled();
   });
 
@@ -128,7 +133,7 @@ describe("중앙 유망 섹터", () => {
     expect(krxTickKrw(50_000, false)).toBe(100);
     expect(krxTickKrw(50_000, true)).toBe(5);
     render(<Fixture actions={mockActions()} />);
-    await screen.findByText("LIVE TOSS READY");
+    await screen.findByText("토스 주문 권한 확인");
     const price = screen.getByLabelText("호가");
     fireEvent.change(price, { target: { value: "50000" } });
     fireEvent.click(screen.getByRole("button", { name: "호가 한 틱 내리기" }));
@@ -148,7 +153,7 @@ describe("중앙 유망 섹터", () => {
     const actions = mockActions();
     actions.submitManualOrder.mockRejectedValueOnce(new Error("order_outcome_unknown"));
     render(<Fixture actions={actions} />);
-    await screen.findByText("LIVE TOSS READY");
+    await screen.findByText("토스 주문 권한 확인");
     const confirm = screen.getByRole("checkbox", { name: /직접 확인했습니다/ });
     const submit = screen.getByRole("button", { name: "토스 매수 주문 확정" });
     fireEvent.click(confirm);
@@ -157,6 +162,36 @@ describe("중앙 유망 섹터", () => {
     fireEvent.click(confirm);
     expect(submit).toBeDisabled();
     expect(actions.submitManualOrder).toHaveBeenCalledTimes(1);
+  });
+  it("정규장 외에는 별도 확인을 요구하고, 브로커 종료 거부 후 확인을 다시 요구한다", async () => {
+    const actions = mockActions();
+    actions.submitManualOrder.mockRejectedValueOnce(new Error("regular_session_closed"));
+    render(<Fixture actions={actions} sessionOpen={false} />);
+    await screen.findByText("토스 주문 권한 확인");
+    const confirm = screen.getByRole("checkbox", { name: /위 종목/ });
+    const submit = screen.getByTestId("manual-order-confirm");
+    fireEvent.click(confirm);
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /정규장 외 토스 접수/ }));
+    expect(confirm).not.toBeChecked();
+    fireEvent.click(confirm);
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    expect(await screen.findByText(/토스 주문 접수 종료/)).toBeVisible();
+    expect(submit).toBeDisabled();
+    expect(actions.submitManualOrder).toHaveBeenCalledOnce();
+  });
+
+  it.each(["mine_blocked", "mine_shield_buy_blocked"])("서버의 지뢰 거부 %s를 표시하고 재전송을 막는다", async (code) => {
+    const actions = mockActions();
+    actions.submitManualOrder.mockRejectedValueOnce(new Error(code));
+    render(<Fixture actions={actions} />);
+    await screen.findByText("토스 주문 권한 확인");
+    fireEvent.click(screen.getByRole("checkbox", { name: /위 종목/ }));
+    const submit = screen.getByTestId("manual-order-confirm");
+    fireEvent.click(submit);
+    expect(await screen.findByText(/이 종목의 매수 주문이 거부/)).toBeVisible();
+    expect(submit).toBeDisabled();
   });
 });
 

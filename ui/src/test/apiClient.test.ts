@@ -11,6 +11,7 @@ import {
   kstClock,
   phaseFromKstClock,
   normalizeTick,
+  normalizeCell,
   normalizeSnapshot,
   normalizeConnectorHealth,
   normalizeConnectorSummary,
@@ -648,5 +649,90 @@ describe("Wave 4: 종합상황실 API 계약", () => {
     expect(ev.route_tier).toBe("T0_OFFICIAL_REST");
     expect(ev.quality_score).toBe(55);
     expect(ev.polarity).toBeCloseTo(-0.4);
+  });
+});
+
+describe("Wave 10 account and verified signals", () => {
+  it("reads decimal summaries via REST and Tauri without using buying power as cash", async () => {
+    const payload = { account_summary: {
+      status: "connected", as_of: "2026-11-27T01:23:00Z", total_valuation_krw: "123456789012345678.25",
+      unrealized_pnl_krw: "-12.5", return_pct: "0", buying_power_krw: "71000", currency_scope: "KRW_POSITIONS",
+    }, regular_session_open: false };
+    const fetchFn = vi.fn(async () => Response.json(payload));
+    const tauriInvoke = vi.fn().mockResolvedValue(payload);
+    const rest = new ApiClient({ fetchFn, hasTauri: () => false });
+    const native = new ApiClient({ tauriInvoke, hasTauri: () => true });
+    const summary = await rest.getAccountSummary();
+    expect(summary).toMatchObject({
+      status: "connected", cashBalanceKrw: null, totalValuationKrw: "123456789012345678.25",
+      unrealizedPnlKrw: "-12.5", returnPct: "0", regularSessionOpen: false,
+    });
+    expect(await native.getAccountSummary()).toEqual(summary);
+    expect(fetchFn).toHaveBeenCalledWith(expect.stringMatching(/\/api\/v1\/account\/summary$/), expect.objectContaining({ cache: "no-store" }));
+    expect(tauriInvoke).toHaveBeenCalledWith("get_account_summary", {});
+  });
+
+  it("falls back to readiness on a legacy route and reports only known missing environment names", async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(new Response("missing", { status: 404 }))
+      .mockResolvedValueOnce(Response.json({
+        enabled: false, missing_env_keys: ["TOSS_CLIENT_ID", "unexpected-value"], cash_buying_power: "71000",
+      }));
+    const client = new ApiClient({ fetchFn, hasTauri: () => false });
+    expect(await client.getAccountSummary()).toMatchObject({
+      status: "unconfigured", cashBalanceKrw: null, missingNames: ["TOSS_CLIENT_ID"],
+    });
+  });
+
+  it("connects via the selected transport and sanitizes errors from the credential write", async () => {
+    const credentials = { client_id: "fixture-id", client_secret: "fixture-value", account_seq: "12" };
+    const fetchFn = vi.fn(async () => Response.json({ ok: true }));
+    const native = new ApiClient({
+      fetchFn, hasTauri: () => true,
+      tauriInvoke: vi.fn().mockRejectedValue(new Error("fixture-value")),
+    });
+    await expect(native.saveTossCredentials(credentials)).rejects.toThrow(/^credential_connect_failed$/);
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    vi.stubGlobal("location", { hostname: "127.0.0.1" });
+    try {
+      const rest = new ApiClient({ fetchFn, hasTauri: () => false });
+      await rest.saveTossCredentials(credentials);
+      expect(fetchFn).toHaveBeenCalledWith(expect.stringMatching(/\/api\/v1\/toss\/credentials$/),
+        expect.objectContaining({ method: "POST", body: JSON.stringify(credentials), cache: "no-store" }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retains explicit cell truth for a pin patch and clears provenance on collection error", () => {
+    const live = normalizeCell({
+      cell_id: "C03-02", u: 3, active: true, collection_status: "VERIFIED_LIVE", verified_sources: ["c03_sec_edgar"],
+      last_verified_at: "2026-11-27T01:23:00Z",
+    });
+    expect(normalizeCell({ w_pin: 2 }, live)).toMatchObject({
+      w_pin: 2, collection_status: "VERIFIED_LIVE", verified_sources: ["c03_sec_edgar"],
+    });
+    const failed = normalizeCell({ collection_status: "ERROR", error_reason_code: "FETCH_FAILED", collection_error: "수집실패" }, live);
+    expect(failed).toMatchObject({ collection_status: "ERROR", error_reason_code: "FETCH_FAILED", collection_error: "수집실패" });
+    expect(failed.verified_sources).toBeUndefined();
+    expect(failed.last_verified_at).toBeUndefined();
+  });
+
+  it("labels backend sector scores as signals and preserves only live KOSPI evidence mappings", () => {
+    const snapshot = normalizeSnapshot({ global_money_flow: {
+      generated_at: "2026-11-26T16:00:00Z", regime_headline: "원천 신호 양호", market_direction: "RISK_ON",
+      inflow_sectors: [{ sector_id: "C03", sector_name_ko: "반도체", score: 89, direction: "INFLOW" }],
+      outflow_sectors: [{ sector_id: "C08", sector_name_ko: "금융", score: 52, direction: "OUTFLOW" }],
+      top_picks: [
+        { ticker: "005930", trace_cells: ["C03-02"], evidence_mode: "VERIFIED_LIVE" },
+        { ticker: "000660", trace_cells: ["C03-01"], evidence_mode: "SHADOW" },
+      ],
+    } });
+    expect(snapshot.global_money_flow).toMatchObject({
+      basis: "signal", sessionDateKst: "20261127", regime: "RISK_ON", headlineKo: "원천 신호 양호",
+      inflow: [{ sectorKey: "C03", labelKo: "반도체", metric: 89 }], outflow: [{ sectorKey: "C08", labelKo: "금융", metric: 52 }],
+      verifiedTopPicks: [{ ticker: "005930", traceCells: ["C03-02"] }],
+    });
   });
 });

@@ -55,7 +55,7 @@ describe("glassmorphism 성능 불변식 (blur 11 프레임 제한)", () => {
     const allowed = selectors.filter((s) => {
       const parts = s.split(",").map((x) => x.trim());
       return parts.every(
-        (p) => p === ".window-frame" || p === ".center-hub" || p === "*" || p === "",
+        (p) => p === ".window-frame" || p === ".center-hub",
       );
     });
     const violations = selectors.filter((s) => !allowed.includes(s));
@@ -89,5 +89,8 @@ describe("레이아웃 구성", () => {
       expect(tokens.has(area), `grid area 토큰 누락: ${area}`).toBe(true);
     }
     expect(css).toMatch(/grid-area:\s*hub/);
+    expect(css).toContain('--signal-green: #00E676');
+    expect(css).toContain('--signal-red: #FF1744');
+    expect(css).toMatch(/\.heatmap-cell\[data-cell-status="error"\] \{[^}]*repeating-linear-gradient/);
   });
 });

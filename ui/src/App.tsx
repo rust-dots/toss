@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiClient, deriveJarvisBriefing, kstClock, kstDateToday, kstDayOfWeek, normalizeCell, normalizeMarketPhase, phaseFromKstClock } from "./api/client";
+import { ApiClient, EMPTY_ACCOUNT, deriveJarvisBriefing, kstClock, kstDateToday, kstDayOfWeek, normalizeCell, normalizeMarketPhase, phaseFromKstClock } from "./api/client";
 import {
   demoConnectorsFallback,
   demoHoldingPlaybooks,
@@ -15,6 +15,10 @@ import {
   demoTick,
 } from "./api/demo";
 import type {
+  AccountSummaryView,
+  GlobalMoneyFlowView,
+  SectorStockDeskItem,
+  TossSessionCredentials,
   BreakingFlashVerdict,
   CellView,
   ConnectorHealthResponse,
@@ -39,17 +43,23 @@ import type {
 import {
   CELL_BY_ID,
   CELL_CATALOG,
-  HUB_TABS,
   PHASE_LABEL_KO,
   SHADOW_SCENARIOS,
   WINDOWS,
   nextPinWeight,
 } from "./data/cells";
-import { BreakingTab, CockpitTab, flashTraceKey, HealthTab, ScorecardTab, SituationTab } from "./components/HubTabs";
+import { BreakingTab, EvidenceDrawer, EvidenceStrip, flashTraceKey, HealthTab, HoldingsTab, ScorecardTab, SituationTab } from "./components/HubTabs";
 import { FlowCanvas, type FlowArc } from "./components/FlowCanvas";
-import { JarvisCommandBar, type JarvisDecisionModel } from "./components/JarvisCommandBar";
+import { HubModeSwitcher, type HubMode } from "./components/JarvisCommandBar";
+import { AccountSummaryStrip } from "./components/AccountSummaryStrip";
+import { GlobalMoneyFlowStrip, deriveGlobalMoneyFlow } from "./components/GlobalMoneyFlowStrip";
+import { SignalConvergenceCore, isVerifiedSignal } from "./components/SignalConvergenceCore";
+import type { KospiPrimePick } from "./components/KospiPrimePicks";
+import { TossConnectModal } from "./components/TossConnectModal";
+import { DecisionDesk } from "./components/SectorOrderDeck";
+import { krxTickKrw } from "./components/ManualOrderWindow";
 import { RadialWindow } from "./components/RadialWindow";
-import type { HubTabId, MarketPhase, ShadowScenario } from "./data/cells";
+import type { MarketPhase, ShadowScenario } from "./data/cells";
 
 const client = new ApiClient();
 
@@ -103,6 +113,8 @@ interface WindowTelemetry {
   windowHealth?: WindowHealthSummary;
   quoteMode?: MarketDataMode;
   burstCells: ReadonlySet<string>;
+  offline: boolean;
+  hydrated: boolean;
 }
 
 function errorMessage(error: unknown): string {
@@ -134,7 +146,15 @@ export default function App(): JSX.Element {
   const [playbooks, setPlaybooks] = useState<HoldingPlaybook[]>([]);
   const [sectorDesk, setSectorDesk] = useState<PromisingSectorDeskReport>();
   const [selectedSectorId, setSelectedSectorId] = useState<string>();
-  const [sectorStatus, setSectorStatus] = useState<string>();
+  const [snapshotHydrated, setSnapshotHydrated] = useState(false);
+  const [globalMoneyFlow, setGlobalMoneyFlow] = useState<GlobalMoneyFlowView>();
+  const [primeShortlist, setPrimeShortlist] = useState<SectorStockDeskItem[]>();
+  const [serverRegularSession, setServerRegularSession] = useState<boolean>();
+  const [account, setAccount] = useState<AccountSummaryView>(EMPTY_ACCOUNT);
+  const [accountRevision, setAccountRevision] = useState(0);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [sellReview, setSellReview] = useState<{ ticker: string; request: number } | null>(null);
+  const [chosenTicker, setChosenTicker] = useState<string>();
   const [sessionOrders, setSessionOrders] = useState<SessionOrder[]>([]);
   const sessionLedger = useRef({ pending: false, uncertain: new Set<string>() });
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
@@ -152,8 +172,7 @@ export default function App(): JSX.Element {
   const [marketMode, setMarketMode] = useState<MarketDataMode>();
   const [serverPhase, setServerPhase] = useState<MarketPhase>();
 
-  const [tab, setTab] = useState<HubTabId>("cockpit");
-  const [playbookFocusRequest, setPlaybookFocusRequest] = useState(0);
+  const [tab, setTab] = useState<HubMode>("cockpit");
   const [scenario, setScenario] = useState<string>("normal");
   const [shadowRunning, setShadowRunning] = useState(false);
   const [tickSeq, setTickSeq] = useState(0);
@@ -172,7 +191,11 @@ export default function App(): JSX.Element {
   const snapshotRecovered = useRef(false);
   const refreshKey = useRef<string>();
   const evidenceRequest = useRef(0);
-  const focusSectorChip = useRef<string>();
+  const evidenceAnchor = useRef<HTMLElement>();
+  const accountRequest = useRef(0);
+  const connectPending = useRef(false);
+  const tabPanel = useRef<HTMLDivElement>(null);
+  const focusTabPanel = useRef(false);
   const traceRequest = useRef(0);
   const picksRequest = useRef(0);
   const playbooksRequest = useRef(0);
@@ -180,7 +203,6 @@ export default function App(): JSX.Element {
   const pinPending = useRef(new Set<string>());
   const holdingPending = useRef(false);
   const playbookHeading = useRef<HTMLHeadingElement>(null);
-  const pendingPlaybookFocus = useRef(0);
   const briefingOnStream = useRef(false);
   const jarvisRevision = useRef<JarvisRevision>({ briefing: 0, flashes: 0 });
   const connectorRevision = useRef(0);
@@ -212,6 +234,11 @@ export default function App(): JSX.Element {
 
   const applySnapshot = useCallback((snap: SnapshotResponse, since?: JarvisRevision, sinceConnectors = connectorRevision.current): void => {
     setCells(new Map(snap.cells.map((cell) => [cell.cell_id, cell])));
+    setSnapshotHydrated(true);
+    setGlobalMoneyFlow(snap.global_money_flow);
+    setPrimeShortlist(snap.kospi_prime_picks);
+    setServerRegularSession(snap.regular_session_open);
+    if (snap.hourly_situation) setSituation(snap.hourly_situation);
     setPicks(snap.picks);
     setHoldings(snap.holdings.filter((holding) => holding.active));
     setMarketMode(snap.market_data_mode);
@@ -255,24 +282,20 @@ export default function App(): JSX.Element {
   useEffect(() => {
     if (demo) {
       setSectorDesk(demoSectorDesk(selectedSectorId));
-      setSectorStatus(undefined);
       return;
     }
     let current = true;
-    setSectorStatus(undefined);
     void client.getSectorDesk(selectedSectorId).then((desk) => {
       if (current) setSectorDesk(desk);
-    }).catch(() => {
-      if (current) setSectorStatus("섹터 데이터 조회 불가");
-    });
+    }).catch(() => undefined);
     return () => { current = false; };
   }, [dataRevision, demo, selectedSectorId]);
 
   useEffect(() => {
-    if (tab !== "cockpit" || focusSectorChip.current !== selectedSectorId || !selectedSectorId) return;
-    document.querySelector<HTMLButtonElement>(`[data-sector-chip="${selectedSectorId}"]`)?.focus({ preventScroll: true });
-    focusSectorChip.current = undefined;
-  }, [tab, selectedSectorId]);
+    if (!focusTabPanel.current) return;
+    focusTabPanel.current = false;
+    tabPanel.current?.focus({ preventScroll: true });
+  });
 
   useEffect(() => {
     let disposed = false;
@@ -311,6 +334,7 @@ export default function App(): JSX.Element {
       demoRef.current = false;
       setOffline(false);
       setDemo(false);
+      setSnapshotHydrated(true);
       if (wasDemo) {
         setPicks([]);
         setHoldings([]);
@@ -321,10 +345,16 @@ export default function App(): JSX.Element {
         setHealth(null);
         setAvgQuality(null);
         setSectorDesk(undefined);
+        setGlobalMoneyFlow(undefined);
+        setPrimeShortlist(undefined);
+        setServerRegularSession(undefined);
         const since = jarvisRevision.current;
         void client.getInitialSnapshot().then((snapshot) => {
           if (!snapshot.ok || !connectedRef.current) return;
           applyJarvisPayload(snapshot, since);
+          setGlobalMoneyFlow(snapshot.global_money_flow);
+          setPrimeShortlist(snapshot.kospi_prime_picks);
+          setServerRegularSession(snapshot.regular_session_open);
           setHoldings(snapshot.holdings.filter((holding) => holding.active));
           setCells((previous) => {
             const recovered = new Map(snapshot.cells.map((cell) => [cell.cell_id, cell]));
@@ -334,6 +364,8 @@ export default function App(): JSX.Element {
         }).catch(() => undefined);
       }
       applyJarvisPayload(tick);
+      if (tick.global_money_flow) setGlobalMoneyFlow(tick.global_money_flow);
+      if (tick.regular_session_open !== undefined) setServerRegularSession(tick.regular_session_open);
       if (tick.jarvis_briefing) briefingOnStream.current = true;
       if (tick.breaking_flashes !== undefined) setFlashesOnStream(true);
       if (tick.connectors_summary || wasDemo) {
@@ -496,12 +528,6 @@ export default function App(): JSX.Element {
   }, [dataRevision, demo, loadFallbackSituation, refreshSituation]);
 
   useEffect(() => {
-    if (tab !== "cockpit" || playbookFocusRequest === pendingPlaybookFocus.current) return;
-    pendingPlaybookFocus.current = playbookFocusRequest;
-    playbookHeading.current?.focus({ preventScroll: true });
-  }, [playbookFocusRequest, tab]);
-
-  useEffect(() => {
     const iv = setInterval(() => setClockTime(Date.now()), 1000);
     return () => clearInterval(iv);
   }, []);
@@ -540,12 +566,11 @@ export default function App(): JSX.Element {
     return () => { disposed = true; };
   }, [tab, demo, dataRevision, refreshSituation]);
 
-  function handleCellClick(cellId: string): void {
-    const sector = cellId.slice(0, 3);
-    if (/^C0[1-9]$/.test(sector)) {
-      setSelectedSectorId(sector);
-      setTab("cockpit");
-    }
+  function openEvidence(cellId: string): void {
+    if (!CELL_BY_ID.has(cellId)) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) evidenceAnchor.current = active;
+    evidenceAnchor.current ??= document.querySelector<HTMLElement>(".center-hub") ?? undefined;
     const request = ++evidenceRequest.current;
     setSelectedCell(cellId);
     setCellEvidence([]);
@@ -558,6 +583,10 @@ export default function App(): JSX.Element {
       if (request === evidenceRequest.current) setEvidenceStatus(`원천 근거 조회 실패 — ${errorMessage(error)}`);
     });
 
+  }
+
+  function handleCellClick(cellId: string): void {
+    openEvidence(cellId);
     if (pinPending.current.has(cellId)) return;
     pinPending.current.add(cellId);
     setPinError(null);
@@ -570,20 +599,73 @@ export default function App(): JSX.Element {
     setSelectedCell(null);
     setEvidenceStatus(null);
     setCellEvidence([]);
+    if (evidenceAnchor.current?.isConnected) evidenceAnchor.current.focus({ preventScroll: true });
+    evidenceAnchor.current = undefined;
   }
 
-  function onSelectSector(sector: string, focusChip = false): void {
-    if (!/^C0[1-9]$/.test(sector)) return;
-    if (sector !== (selectedSectorId ?? sectorDesk?.active_sector_id)) closeEvidence();
-    if (focusChip) {
-      focusSectorChip.current = sector;
-      if (tab === "cockpit" && selectedSectorId === sector) {
-        document.querySelector<HTMLButtonElement>(`[data-sector-chip="${sector}"]`)?.focus({ preventScroll: true });
-        focusSectorChip.current = undefined;
-      }
-    }
+  function onSelectSector(sector: string): void {
     setSelectedSectorId(sector);
-    setTab("cockpit");
+    const verified = [...signalCells.values()].filter((cell) => cell.cell_id.startsWith(`${sector}-`) && isVerifiedSignal(cell));
+    const strongest = verified.sort((a, b) => b.attention_score - a.attention_score)[0];
+    openEvidence(strongest?.cell_id ?? `${sector}-01`);
+  }
+
+  function openMode(mode: HubMode): void {
+    focusTabPanel.current = true;
+    setTab(mode);
+  }
+
+  const refreshAccount = useCallback(async (): Promise<AccountSummaryView> => {
+    const request = ++accountRequest.current;
+    setAccount((previous) => ({ ...previous, status: "checking" }));
+    try {
+      const result = await client.getAccountSummary();
+      if (request === accountRequest.current) {
+        setAccount(result);
+        setAccountRevision((current) => current + 1);
+      }
+      return result;
+    } catch {
+      const result: AccountSummaryView = {
+        ...EMPTY_ACCOUNT, status: "error", unavailableReason: "토스 계좌 요약을 확인하지 못했습니다.",
+      };
+      if (request === accountRequest.current) {
+        setAccount((previous) => previous.asOf && previous.status === "checking"
+          ? { ...previous, status: "error", unavailableReason: result.unavailableReason }
+          : result);
+        setAccountRevision((current) => current + 1);
+      }
+      return result;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (offline || demo) {
+      ++accountRequest.current;
+      setAccount({ ...EMPTY_ACCOUNT, status: "offline" });
+      return;
+    }
+    if (!connectPending.current) void refreshAccount();
+    return () => { ++accountRequest.current; };
+  }, [offline, demo, refreshAccount]);
+
+  async function connectAccount(credentials: TossSessionCredentials): Promise<AccountSummaryView> {
+    if (connectPending.current || sessionLedger.current.pending) throw new Error("credential_connect_failed");
+    connectPending.current = true;
+    ++accountRequest.current;
+    setAccount({ ...EMPTY_ACCOUNT, status: "checking" });
+    try {
+      await client.saveTossCredentials(credentials);
+      setSessionOrders([]);
+      // Retain uncertain requests until the app exits. The same account can be connected again.
+      return await refreshAccount();
+    } catch (error) {
+      setAccount({ ...EMPTY_ACCOUNT, status: "error", unavailableReason: "토스 API 연결을 확인하지 못했습니다." });
+      setAccountRevision((current) => current + 1);
+      throw error;
+    } finally {
+      connectPending.current = false;
+    }
   }
 
   async function applyPin(cellId: string, weight: number): Promise<void> {
@@ -685,12 +767,18 @@ export default function App(): JSX.Element {
     [...burstAtRef.current].filter(([, at]) => clockTime - at < BURST_MS).map(([id]) => id),
   ), [cells, clockTime]);
 
+  const signalCells = useMemo(() => {
+    if (offline || demo) return new Map<string, CellView>();
+    if (marketMode !== "SHADOW") return cells;
+    return new Map([...cells].filter(([id]) => !id.startsWith("C10-")));
+  }, [cells, offline, demo, marketMode]);
+
   const arcs = useMemo(() => {
-    const sorted = [...cells.values()].filter((cell) => cell.active)
+    const sorted = [...signalCells.values()].filter((cell) => cell.active && cell.collection_status !== "ERROR")
       .sort((a, b) => Number(burstCells.has(b.cell_id)) - Number(burstCells.has(a.cell_id)) ||
         b.attention_score - a.attention_score || b.u - a.u || a.cell_id.localeCompare(b.cell_id));
     const byWindow = WINDOWS.map(({ windowId }) => sorted.filter(({ cell_id }) => cell_id.startsWith(`${windowId}-`)));
-    const result: (FlowArc & { burst?: number; burstAtMs?: number })[] = [];
+    const result: (FlowArc & { collectionStatus: NonNullable<CellView["collection_status"]>; verified: boolean })[] = [];
     for (let round = 0; round < 10 && result.length < MAX_IDLE_ARCS; round++) {
       for (const windowCells of byWindow) {
         const cell = windowCells[round];
@@ -701,6 +789,8 @@ export default function App(): JSX.Element {
           weight: cell.u,
           speedMs: Math.max(400, 1800 - cell.v5m * 220),
           polarity: cell.polarity,
+          collectionStatus: cell.collection_status ?? (cell.active && cell.u > 0 ? "VERIFIED_LIVE" : "ERROR"),
+          verified: cell.collection_status === "VERIFIED_LIVE",
           burst: burst ? 1 : undefined,
           burstAtMs: burst ? burstAtRef.current.get(cell.cell_id) : undefined,
         });
@@ -708,7 +798,7 @@ export default function App(): JSX.Element {
       }
     }
     return result;
-  }, [cells, burstCells]);
+  }, [signalCells, burstCells]);
 
   async function runShadowCycle(): Promise<void> {
     setShadowRunning(true);
@@ -852,39 +942,78 @@ export default function App(): JSX.Element {
     playbooks,
     flashCount: breakingFlashes?.length ?? 0,
   });
-  const candidates = [...(sectorDesk?.prime_value_volume_picks ?? []), ...(sectorDesk?.active_sector_stocks ?? [])];
-  const actionable = (candidate: (typeof candidates)[number]): boolean => {
-    const plan = candidate.downside_shield;
-    return (candidate.highlight_tier === "PRIME_VALUE_VOLUME" || candidate.highlight_tier === "SECTOR_LEADER") &&
-      !!plan && !plan.entry_blocked && !plan.is_chase_capped &&
-      plan.stop_loss_price_krw > 0 && plan.stop_loss_price_krw < plan.safe_entry_price_krw &&
-      plan.target_price_krw > plan.safe_entry_price_krw &&
-      plan.max_loss_pct > 0 && plan.max_loss_pct <= 3 && plan.risk_reward_ratio >= 1.8;
-  };
+  const currentDate = kstDateToday(() => clockTime);
+  const fallbackFlow = deriveGlobalMoneyFlow(currentDate, offline || demo ? undefined : sectorDesk,
+    offline || demo ? null : situation?.latest ?? null,
+    offline || demo ? undefined : jarvisBriefing ?? (situation?.latest ? briefing : undefined));
+  const globalFlow = !offline && globalMoneyFlow &&
+    (globalMoneyFlow.basis !== "net-flow" || globalMoneyFlow.sessionDateKst.replaceAll("-", "") === currentDate)
+    ? globalMoneyFlow : fallbackFlow;
+  const dartReady = dartFailClosed === false && dartStatus === "최신" && sectorDesk?.dart_fresh !== false;
   const entryPause = offline ? "데이터 수신 끊김 · 재연결 대기"
-    : phase !== "ACTIVE" ? `${PHASE_LABEL_KO[phase]} · 신규 진입 대기`
-    : dartStatus !== "최신" || sectorDesk?.dart_fresh === false ? "DART 공시 신선도 확인 대기 · 신규 진입 차단"
+    : !dartReady ? "DART 공시 신선도 확인 대기 · 신규 진입 차단"
     : briefing.regime === "RISK_OFF" ? "위험회피 국면 · 신규 진입 차단"
-    : !sectorDesk ? "섹터 데이터 수신 대기"
-    : sectorDesk.entry_allowed ? undefined : sectorDesk.entry_block_reason_ko || "신규 진입 차단";
-  const eligible = entryPause === undefined
-    ? candidates.filter((candidate) => !briefing.urgent_sell_tickers.includes(candidate.ticker) && actionable(candidate))
-    : [];
-  const buy = eligible.find(({ ticker }) => ticker === briefing.top_buy_ticker) ?? eligible[0];
-  const decisionModel: JarvisDecisionModel = {
-    operation: offline ? "수신 재연결 중" : phase === "ACTIVE" ? "실시간 감시" :
-      phase === "PRE_OPEN" ? "개장 전 준비" : phase === "LOCKED" ? "장 마감 점검" : "장 마감 · 익일 준비",
-    buy: buy?.downside_shield ? {
-      ticker: buy.ticker, name: buy.name_ko,
-      entry: buy.downside_shield.safe_entry_price_krw, target: buy.downside_shield.target_price_krw,
-    } : undefined,
-    buyReason: buy ? undefined : entryPause ?? "적격 매수 후보 없음 · 관망",
-    blocked: candidates.find(({ highlight_tier }) => highlight_tier === "MINE_BLOCKED")?.name_ko,
-    avoid: candidates.find(({ highlight_tier }) => highlight_tier === "WAIT_PULLBACK")?.name_ko,
-    sell: sectorDesk?.sell_desk_alerts[0]?.name_ko ??
-      holdings.find(({ ticker }) => briefing.urgent_sell_tickers.includes(ticker))?.name_ko ??
-      briefing.urgent_sell_tickers[0],
-  };
+    : phase === "ACTIVE" && sectorDesk?.entry_allowed === false
+      ? sectorDesk.entry_block_reason_ko || "신규 진입 차단" : undefined;
+
+  const deskStocks = [...(sectorDesk?.prime_value_volume_picks ?? []), ...(sectorDesk?.active_sector_stocks ?? [])];
+  const verifiedTopPicks = globalMoneyFlow?.verifiedTopPicks;
+  const sectorByTicker = new Map(deskStocks.map((stock) => [stock.ticker, stock]));
+  const flowShortlist = verifiedTopPicks?.flatMap(({ ticker, traceCells }) => {
+    const stock = sectorByTicker.get(ticker);
+    if (!stock) return [];
+    return [{
+      ...stock, market: stock.market ?? "KOSPI", is_kospi200: stock.is_kospi200 ?? true,
+      quote_is_live: stock.quote_is_live ?? true, lit_bullish_cells: traceCells,
+    }];
+  });
+  const shortlist = sectorDesk?.kospi_prime_picks ?? primeShortlist ?? flowShortlist;
+  const candidates = shortlist ?? deskStocks;
+  const recommendations = new Map(picks.map((row) => [row.ticker, row]));
+  const blockedTickers = new Set([
+    ...briefing.urgent_sell_tickers,
+    ...(sectorDesk?.sell_desk_alerts ?? []).filter((row) => ["HIGH", "CRITICAL"].includes(row.urgency)).map((row) => row.ticker),
+  ]);
+  const ranked = candidates.flatMap((stock): KospiPrimePick[] => {
+    const plan = stock.downside_shield;
+    const recommendation = recommendations.get(stock.ticker);
+    if (entryPause || stock.market !== "KOSPI" || stock.is_kospi200 === false ||
+      (!shortlist && stock.is_kospi200 !== true) || stock.kind !== "EQUITY" || stock.is_common_stock === false ||
+      stock.is_preferred || stock.is_etf || blockedTickers.has(stock.ticker) || stock.mine_block_reason_ko ||
+      !["PRIME_VALUE_VOLUME", "SECTOR_LEADER"].includes(stock.highlight_tier) ||
+      stock.quote_is_live === false || (stock.quote_is_live !== true && marketMode !== "LIVE_TOSS") ||
+      stock.last_price <= 0 || !plan || plan.entry_blocked || plan.is_chase_capped ||
+      ![plan.safe_entry_price_krw, plan.stop_loss_price_krw, plan.target_price_krw]
+        .every((price) => price > 0 && price % krxTickKrw(price, false) === 0) ||
+      plan.stop_loss_price_krw >= plan.safe_entry_price_krw || plan.safe_entry_price_krw >= plan.target_price_krw ||
+      plan.max_loss_pct <= 0 || plan.max_loss_pct > 3 || plan.risk_reward_ratio < 1.8) return [];
+    const evidence = [...new Set([...stock.lit_bullish_cells, ...(recommendation?.cause_cells ?? [])])]
+      .flatMap((cellId) => {
+        const cell = signalCells.get(cellId);
+        return cell && isVerifiedSignal(cell) && cell.polarity >= 0.15 && !CELL_BY_ID.get(cellId)?.isMineShield
+          ? [{ cellId, sources: cell.verified_sources ?? [], asOf: cell.last_verified_at ?? null }] : [];
+      });
+    return evidence.length ? [{ stock, recommendation, evidence }] : [];
+  }).sort((a, b) => Number(b.stock.highlight_tier === "PRIME_VALUE_VOLUME") - Number(a.stock.highlight_tier === "PRIME_VALUE_VOLUME")
+    || b.stock.value_volume_score - a.stock.value_volume_score
+    || (b.recommendation?.quality_score ?? 0) - (a.recommendation?.quality_score ?? 0) || a.stock.ticker.localeCompare(b.stock.ticker));
+  const seenTickers = new Set<string>();
+  const primePicks = ranked.filter(({ stock }) => {
+    if (seenTickers.has(stock.ticker)) return false;
+    seenTickers.add(stock.ticker);
+    return true;
+  }).slice(0, 2);
+  const topPrimeTicker = primePicks[0]?.stock.ticker;
+  const retainsChoice = primePicks.some(({ stock }) => stock.ticker === chosenTicker);
+  useEffect(() => {
+    if (!retainsChoice) setChosenTicker(topPrimeTicker);
+  }, [retainsChoice, topPrimeTicker]);
+
+  const regularClock = day >= 1 && day <= 5 && kstClock_ >= "09:00" && kstClock_ < "15:30";
+  const visibleAccount = offline || demo ? { ...EMPTY_ACCOUNT, status: "offline" as const } : account;
+  const regularSessionOpen = regularClock ? visibleAccount.regularSessionOpen ?? serverRegularSession : false;
+  const collectedCells = [...signalCells.values()].filter(isVerifiedSignal).length;
+  const errorCells = snapshotHydrated ? 100 - collectedCells : 0;
 
   return (
     <div className="radial-root" data-testid="radial-root">
@@ -899,7 +1028,7 @@ export default function App(): JSX.Element {
         </span>
         <button type="button" className={`tb-badge integrity-badge ${integrity.tone}`}
           data-testid="data-integrity-badge" data-tone={integrity.tone}
-          title={integrity.title} onClick={() => setTab("health")}>{integrity.text}</button>
+          title={integrity.title} onClick={() => openMode("health")}>{integrity.text}</button>
         <span className={`tb-badge${offline ? " offline" : marketMode === "LIVE_TOSS" ? " live" : ""}`} data-testid="market-mode">
           {modeLabel}
         </span>
@@ -955,7 +1084,7 @@ export default function App(): JSX.Element {
         const telemetry: WindowTelemetry = {
           windowHealth: offline ? undefined : connectorSummary?.by_window?.[w.windowId],
           quoteMode: offline ? undefined : marketMode,
-          burstCells,
+          burstCells, offline: offline || demo, hydrated: snapshotHydrated,
         };
         return (
           <RadialWindow
@@ -970,87 +1099,60 @@ export default function App(): JSX.Element {
             traceMode={traceMode}
             onCellClick={handleCellClick}
             onCellHover={() => undefined}
-            onSelectSector={(sector) => onSelectSector(sector, true)}
+            onSelectSector={onSelectSector}
             {...telemetry}
           />
         );
       })}
 
-      {/* 중앙 허브 */}
       <section className="center-hub" data-testid="center-hub" data-hub-anchor data-trace-active={traceMode}>
-        <JarvisCommandBar
-          briefing={briefing}
-          decisionModel={decisionModel}
-          activeTicker={activeFlashTrace ? null : traceTicker}
-          onTrace={(ticker) => {
-            setTab("cockpit");
-            void toggleTrace(ticker);
-          }}
-          onViewPlaybooks={() => {
-            setTab("cockpit");
-            setPlaybookFocusRequest((request) => request + 1);
-          }}
-        />
-        <nav className="hub-tabs" role="tablist">
-          {HUB_TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              className={`hub-tab${tab === t.id ? " active" : ""}`}
-              onClick={() => setTab(t.id)}
-              data-testid={`hub-tab-${t.id}`}
-            >
-              {t.labelKo}
-              {t.id === "breaking" && <span className="hub-tab-count">{breakingFlashes?.length ?? briefing.active_flash_count}</span>}
-            </button>
-          ))}
-        </nav>
-        <div className="hub-body">
+        <div className="hub-zone--overview" data-flow-mask="text">
+          <AccountSummaryStrip model={visibleAccount} onOpenConnect={() => setConnectOpen(true)} />
+          <GlobalMoneyFlowStrip model={globalFlow} currentDateKst={currentDate} onOpenSituation={() => openMode("situation")} />
+          <HubModeSwitcher mode={tab} onChange={setTab} />
+        </div>
+        <SignalConvergenceCore cells={signalCells} breakingFlashes={offline || demo ? [] : breakingFlashes}
+          verifiedConnectorsCount={offline || demo ? 0 : connectorSummary?.verified_live_ok ?? 0}
+          errorCellCount={errorCells} activeTraceTicker={traceTicker} onSelectCell={openEvidence}
+          onTraceTicker={(ticker) => void toggleTrace(ticker)} onTraceFlash={traceFlash} />
+        <div ref={tabPanel} className="hub-body hub-zone--work" id={`hub-panel-${tab}`} role="tabpanel" tabIndex={-1}
+          aria-labelledby={`hub-tab-${tab}`} data-flow-mask="text">
           {(hourlyError || (tabError && tab !== "cockpit")) && <div className="hub-status">
             {hourlyError && <div role="alert" className="empty-hint" title={hourlyError}>{hourlyError}</div>}
             {tabError && tab !== "cockpit" && <div role="alert" className="empty-hint" title={tabError}>{tabError}</div>}
           </div>}
-          {tab === "cockpit" && (
-            <CockpitTab
-              picks={picks}
-              traceTicker={activeFlashTrace ? null : traceTicker}
-              traceError={traceError}
-              onToggleTrace={(ticker) => void toggleTrace(ticker)}
-              holdings={holdings}
-              onSaveHolding={saveHolding}
-              onRemoveHolding={removeHolding}
-              onSetFocus={setFocus}
-              holdingBusy={holdingBusy}
-              holdingError={holdingError}
-              watchAlert={watchAlert}
-              offline={demo}
-              playbooks={playbooks}
-              selectedCell={selectedCell}
-              cellEvidence={cellEvidence}
-              evidenceStatus={evidenceStatus}
-              pinError={pinError}
-              playbookHeadingRef={playbookHeading}
-              onCloseEvidence={closeEvidence}
-              sectorDesk={sectorDesk}
-              selectedSectorId={selectedSectorId}
-              onSelectSector={onSelectSector}
-              sectorStatus={sectorStatus ?? (selectedSectorId && selectedSectorId !== sectorDesk?.active_sector_id
-                ? "섹터 후보 조회 중…" : undefined)}
-              orderOffline={offline || demo}
-              apiClient={client}
-              sessionOrders={sessionOrders}
-              sessionLedger={sessionLedger.current}
-              onSessionOrdersChange={setSessionOrders}
-            />
-          )}
+          {tab === "cockpit" && <div className="hub-main" data-testid="tab-cockpit">
+            {(traceError || pinError) && <p role="alert" className="hub-inline-error">{traceError || pinError}</p>}
+            <DecisionDesk picks={primePicks} chosenTicker={chosenTicker}
+              onChooseTicker={(ticker) => { setChosenTicker(ticker); setSellReview(null); }}
+              emptyReason={entryPause ?? "검증된 KOSPI 대형주 후보 없음"}
+              referenceOnly={phase !== "ACTIVE"} traceTicker={activeFlashTrace ? null : traceTicker}
+              sellReview={sellReview} playbooks={playbooks} dartReady={dartReady} regularSessionOpen={regularSessionOpen}
+              accountStatus={visibleAccount.status} accountRevision={accountRevision} actions={client} offline={offline || demo}
+              orders={sessionOrders} ledger={sessionLedger.current} onOrdersChange={setSessionOrders}
+              onTrace={(ticker) => void toggleTrace(ticker)} onEvidence={openEvidence} onOpenTossConnect={() => setConnectOpen(true)} />
+          </div>}
           {tab === "situation" && <SituationTab situation={situation} />}
           {tab === "scorecard" && <ScorecardTab scorecard={scorecard} />}
           {tab === "health" && <HealthTab health={health} summary={offline ? undefined : connectorSummary} />}
           {tab === "breaking" && <BreakingTab flashes={breakingFlashes} activeTrace={activeFlashTrace} onTrace={traceFlash} />}
+          {tab === "holdings" && <HoldingsTab picks={picks} holdings={holdings} playbooks={playbooks}
+            watchAlert={watchAlert} sellAlerts={sectorDesk?.sell_desk_alerts} holdingBusy={holdingBusy} holdingError={holdingError}
+            onSaveHolding={saveHolding} onRemoveHolding={removeHolding} onSetFocus={setFocus} playbookHeadingRef={playbookHeading}
+            onReviewSell={(ticker) => {
+              setSellReview((previous) => ({ ticker, request: (previous?.request ?? 0) + 1 }));
+              openMode("cockpit");
+            }} />}
         </div>
       </section>
+      {selectedCell && evidenceAnchor.current && (
+        <EvidenceDrawer anchor={evidenceAnchor.current} onClose={closeEvidence}>
+          <EvidenceStrip selectedCell={selectedCell} evidence={cellEvidence} status={evidenceStatus} onClose={closeEvidence} />
+        </EvidenceDrawer>
+      )}
+      {connectOpen && <TossConnectModal status={visibleAccount.status} missingNames={visibleAccount.missingNames}
+        canConfigureInApp={client.canConfigureTossSession && visibleAccount.canConfigureInApp !== false}
+        onCheck={refreshAccount} onConnectSession={connectAccount} onClose={() => setConnectOpen(false)} />}
     </div>
   );
 }

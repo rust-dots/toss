@@ -203,31 +203,26 @@ function demoPicks(scenario: ShadowScenario): PicksResponse["picks"] {
       return [
         { rank: 1, ticker: "005930", name_ko: "삼성전자", jev_verdict: "BUY", cause_cells: ["C03-01", "C03-02", "C10-06"], risk_cells: ["C02-03"], ref_entry: 71500, ref_target: 78000, ref_stop: 68200, score: 0.92 },
         { rank: 2, ticker: "000660", name_ko: "SK하이닉스", jev_verdict: "BUY", cause_cells: ["C03-02", "C10-07"], risk_cells: ["C01-03"], ref_entry: 198500, ref_target: 216000, ref_stop: 189000, score: 0.87 },
-        { rank: 3, ticker: "373220", name_ko: "LG에너지솔루션", jev_verdict: "HOLD", cause_cells: ["C03-04"], risk_cells: ["C02-08"], ref_entry: 396000, ref_target: 428000, ref_stop: 372000, score: 0.71 },
       ];
     case "geopolitical_risk_off":
       return [
-        { rank: 1, ticker: "000150", name_ko: "제일기획", jev_verdict: "RISK_OFF", cause_cells: ["C02-01"], risk_cells: ["C02-01", "C01-08"], ...common },
+        { rank: 1, ticker: "030000", name_ko: "제일기획", jev_verdict: "RISK_OFF", cause_cells: ["C02-01"], risk_cells: ["C02-01", "C01-08"], ...common },
         { rank: 2, ticker: "051910", name_ko: "LG화학", jev_verdict: "HOLD", cause_cells: ["C02-08"], risk_cells: ["C02-08"], ...common, score: 0.62 },
-        { rank: 3, ticker: "105560", name_ko: "KB금융", jev_verdict: "HOLD", cause_cells: ["C08-04"], risk_cells: ["C08-07"], ...common, score: 0.58 },
       ];
     case "mine_dilution_alert":
       return [
-        { rank: 1, ticker: "012510", name_ko: "덕산테코피아", jev_verdict: "RISK_OFF", cause_cells: ["C09-06"], risk_cells: ["C09-06", "C09-08"], ...common, score: 0.4 },
+        { rank: 1, ticker: "006400", name_ko: "삼성SDI", jev_verdict: "RISK_OFF", cause_cells: ["C09-06"], risk_cells: ["C09-06", "C09-08"], ...common, score: 0.4 },
         { rank: 2, ticker: "005930", name_ko: "삼성전자", jev_verdict: "HOLD", cause_cells: ["C03-01"], risk_cells: ["C09-06"], ...common, score: 0.6 },
-        { rank: 3, ticker: "105560", name_ko: "KB금융", jev_verdict: "HOLD", cause_cells: ["C08-04"], risk_cells: [], ...common, score: 0.55 },
       ];
     case "eod_score":
       return [
         { rank: 1, ticker: "005930", name_ko: "삼성전자", jev_verdict: "ROTATE", cause_cells: ["C10-07"], risk_cells: ["C10-10"], ref_entry: 71500, ref_target: 78000, ref_stop: 68200, score: 0.66 },
         { rank: 2, ticker: "000660", name_ko: "SK하이닉스", jev_verdict: "HOLD", cause_cells: ["C03-02"], risk_cells: [], ...common },
-        { rank: 3, ticker: "042700", name_ko: "HD현대일렉트릭", jev_verdict: "HOLD", cause_cells: ["C04-01"], risk_cells: [], ...common, score: 0.61 },
       ];
     default:
       return [
-        { rank: 1, ticker: "042700", name_ko: "HD현대일렉트릭", jev_verdict: "BUY", cause_cells: ["C04-01", "C10-06"], risk_cells: ["C02-04"], ref_entry: 214000, ref_target: 236000, ref_stop: 203000, score: 0.83 },
+        { rank: 1, ticker: "267260", name_ko: "HD현대일렉트릭", jev_verdict: "BUY", cause_cells: ["C04-01", "C10-06"], risk_cells: ["C02-04"], ref_entry: 214000, ref_target: 236000, ref_stop: 203000, score: 0.83 },
         { rank: 2, ticker: "005930", name_ko: "삼성전자", jev_verdict: "ROTATE", cause_cells: ["C03-02", "C09-02"], risk_cells: ["C01-03"], ref_entry: 71500, ref_target: 78000, ref_stop: 68200, score: 0.78 },
-        { rank: 3, ticker: "068270", name_ko: "셀트리온", jev_verdict: "HOLD", cause_cells: ["C07-05"], risk_cells: ["C09-08"], ref_entry: 178000, ref_target: 192000, ref_stop: 169000, score: 0.7 },
       ];
   }
 }
@@ -313,17 +308,17 @@ function demoScorecard(): ScorecardResponse {
   return {
     ok: true,
     summary: {
-      total_scored: 12,
-      hits: { buy: 5, rotate: 2, risk_off: 1 },
-      misses: { buy: 2, rotate: 1, risk_off: 1 },
+      total_scored: 6,
+      hits: { buy: 2, rotate: 1, risk_off: 1 },
+      misses: { buy: 1, rotate: 1, risk_off: 0 },
       hit_rate_pct: 66.7,
       avg_return_pct: 1.42,
       cumulative_return_pct: 8.9,
     },
     daily_records: [
-      { date: "20261126", picks_count: 3, hits: 2, misses: 1, hit_rate_pct: 66.7, avg_return_pct: 1.1, cumulative_return_pct: 3.2 },
-      { date: "20261125", picks_count: 3, hits: 2, misses: 1, hit_rate_pct: 66.7, avg_return_pct: 2.0, cumulative_return_pct: 5.4 },
-      { date: "20261124", picks_count: 3, hits: 4, misses: 0, hit_rate_pct: 100.0, avg_return_pct: 2.4, cumulative_return_pct: 8.9 },
+      { date: "20261126", picks_count: 2, hits: 1, misses: 1, hit_rate_pct: 50, avg_return_pct: 1.1, cumulative_return_pct: 3.2 },
+      { date: "20261125", picks_count: 2, hits: 1, misses: 1, hit_rate_pct: 50, avg_return_pct: 2.0, cumulative_return_pct: 5.4 },
+      { date: "20261124", picks_count: 2, hits: 2, misses: 0, hit_rate_pct: 100.0, avg_return_pct: 2.4, cumulative_return_pct: 8.9 },
     ],
   };
 }
@@ -338,7 +333,7 @@ function demoWatchlist(): WatchlistResponse {
         alert_message_ko: "환율 셀 주의 (원달러 1,400원 근접)",
       },
       {
-        id: "demo-2", ticker: "042700", name_ko: "HD현대일렉트릭", is_focus: false, active: true,
+        id: "demo-2", ticker: "267260", name_ko: "HD현대일렉트릭", is_focus: false, active: true,
         risk_cells: ["C02-04"], alert_level: "NONE", alert_message_ko: null,
       },
     ],
@@ -375,7 +370,7 @@ export function demoTick(seq: number, scenario: ShadowScenario, phase = "ACTIVE"
     dirty_cells: Object.keys(active).slice(0, 3),
     watchlist_alert:
       scenario === "mine_dilution_alert"
-        ? { ticker: "012510", level: "ALERT", message_ko: "유상증자 공시 감지 — 지뢰 셀 C09-06 발화" }
+        ? { ticker: "006400", level: "ALERT", message_ko: "유상증자 공시 감지 — 지뢰 셀 C09-06 발화" }
         : null,
     picks_ref: `demo:${scenario}:${seq}`,
   };
@@ -492,7 +487,7 @@ export function demoHourlySituation(
     ],
     holding_alerts_ko: [
       "삼성전자(005930): C01-03 환율 셀 주의 — WATCH 유지",
-      "HD현대일렉트릭(042700): 변압기 셀 점등 유지 — 추세 정상",
+      "HD현대일렉트릭(267260): 변압기 셀 점등 유지 — 추세 정상",
     ],
     top_evidence: demoCellEvidence("C03-02"),
     summary_ko:
@@ -555,7 +550,7 @@ export function demoHoldingPlaybooks(): HoldingPlaybook[] {
     },
     {
       holding_id: "demo-2",
-      ticker: "042700",
+      ticker: "267260",
       name_ko: "HD현대일렉트릭",
       kind: "HOLDING",
       avg_entry_price: 214000,

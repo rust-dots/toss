@@ -2,8 +2,9 @@ import { StrictMode } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import { ApiClient, normalizeConnectorSummary, normalizePlaybook, normalizeScorecard, normalizeSituationSnapshot, normalizeSnapshot, normalizeTick } from "../api/client";
+import { ApiClient, EMPTY_ACCOUNT, normalizeConnectorSummary, normalizePlaybook, normalizeScorecard, normalizeSituationSnapshot, normalizeSnapshot, normalizeTick } from "../api/client";
 import type { EvidenceHeadline, TickMessage } from "../api/types";
+import { demoSectorDesk } from "../api/demo";
 import type { FlowCanvasProps } from "../components/FlowCanvas";
 
 const flowsRendered = vi.hoisted(() => vi.fn<(props: FlowCanvasProps) => void>());
@@ -29,8 +30,14 @@ const latest = normalizeSituationSnapshot({
   checked_at: "2026-11-27T01:00:00Z", regime: "CAUTION", summary_ko: "갱신된 정세",
   polarity_flipped: [{ cell_id: "C03-02", prev_polarity: 0.41, curr_polarity: -0.35 }],
 });
+const deskFixture = { ...demoSectorDesk(), dart_fresh: true, entry_allowed: true, sell_desk_alerts: [] };
+const primeFixture = deskFixture.active_sector_stocks.map((row) => ({
+  ...row, market: "KOSPI", is_kospi200: true, is_common_stock: true, quote_is_live: true,
+  lit_bullish_cells: ["C03-02"],
+}));
 const initial = normalizeSnapshot({
-  cells: [{ cell_id: "C03-02", w_pin: 2, attention_score: 0.7, polarity: 0.4 }],
+  kospi_prime_picks: primeFixture,
+  cells: [{ cell_id: "C03-02", w_pin: 2, attention_score: 0.7, polarity: 0.4, u: 3, collection_status: "VERIFIED_LIVE" }],
   picks,
   holdings,
   market_data_mode: "PUBLIC_DELAYED",
@@ -62,6 +69,8 @@ function cell(id: string): HTMLElement {
 beforeEach(() => {
   flowsRendered.mockClear();
   vi.spyOn(ApiClient.prototype, "getInitialSnapshot").mockResolvedValue(initial);
+  vi.spyOn(ApiClient.prototype, "getSectorDesk").mockResolvedValue(deskFixture);
+  vi.spyOn(ApiClient.prototype, "getAccountSummary").mockResolvedValue({ ...EMPTY_ACCOUNT, status: "unconfigured" });
   vi.spyOn(ApiClient.prototype, "getHourlySituation").mockResolvedValue({ ok: true, latest: null, history: [] });
   vi.spyOn(ApiClient.prototype, "getHoldingPlaybooks").mockResolvedValue([]);
   vi.spyOn(ApiClient.prototype, "subscribeTick").mockImplementation((onTick, onOffline) => {
@@ -90,14 +99,14 @@ describe("조종석 인터랙션", () => {
     }));
     expect(cell("C03-02")).toHaveTextContent("2.0x");
     fireEvent.click(cell("C03-02"));
-    await screen.findByText("오늘 지정된 추천 종목이 없습니다.");
+    await screen.findByTestId("kospi-prime-picks-empty");
     expect(pin.mock.calls).toEqual([["C03-02", 0]]);
     expect(getPicks).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(cell("C03-02")).toHaveAttribute("title", expect.stringContaining("attention 0.15")));
     expect(cell("C03-02")).toHaveTextContent("0.0x");
   });
 
-  it("선택한 2·3위 픽으로 추적하고 서버 흐름을 전달하며 실패를 표시한다", async () => {
+  it("선택한 2·1위 픽으로 추적하고 서버 흐름을 전달하며 실패를 표시한다", async () => {
     const flows = [{ from_cell: "C04-01", weight: 3.5, speed_ms: 712, polarity: -0.6 }];
     const trace = vi.spyOn(ApiClient.prototype, "traceTicker")
       .mockResolvedValueOnce({ ok: true, ticker: "000660", name_ko: "SK하이닉스", cause_cells: ["C04-01"], risk_cells: [], flows })
@@ -108,10 +117,11 @@ describe("조종석 인터랙션", () => {
       trace: expect.objectContaining({ ticker: "000660", flows }),
     })));
     expect(cell("C04-01")).toHaveClass("trace-lit");
-    fireEvent.click(screen.getByTestId("trace-toggle-267260"));
+    expect(screen.queryByTestId("trace-toggle-267260")).toBeNull();
+    fireEvent.click(screen.getByTestId("trace-toggle-005930"));
     expect(await screen.findByRole("alert")).toHaveTextContent("trace_backend_unavailable");
     expect(cell("C04-01")).not.toHaveClass("trace-lit");
-    expect(trace.mock.calls).toEqual([["000660"], ["267260"]]);
+    expect(trace.mock.calls).toEqual([["000660"], ["005930"]]);
   });
 
   it("늦은 셀 근거가 새 셀을 덮지 않고 IPC 실패도 그대로 표시한다", async () => {
@@ -165,6 +175,7 @@ describe("조종석 인터랙션", () => {
       .mockRejectedValueOnce(new Error("remove_failed"))
       .mockResolvedValueOnce({ ok: true, id: "3", active: false });
     render(<App />);
+    fireEvent.click(screen.getByTestId("hub-tab-holdings"));
     const row = await screen.findByTestId("watch-005930");
     const card = await screen.findByTestId("playbook-005930");
     expect(card).toHaveTextContent("실제 매매는 토스에서 직접 수행");
@@ -209,6 +220,7 @@ describe("조종석 인터랙션", () => {
   it("포커스를 바꾸면 기존 보유 행과 위험 셀 테두리가 함께 해제된다", async () => {
     vi.spyOn(ApiClient.prototype, "setFocusHolding").mockResolvedValue({ ok: true, ticker: "000660", risk_cells: ["C02-03"] });
     render(<App />);
+    fireEvent.click(screen.getByTestId("hub-tab-holdings"));
     const first = within(await screen.findByTestId("watch-005930")).getByTitle("포커스 감시");
     const second = within(screen.getByTestId("watch-000660")).getByTitle("포커스 감시");
     expect(first).toHaveAttribute("aria-pressed", "true");
@@ -246,7 +258,7 @@ describe("조종석 인터랙션", () => {
     await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(3));
     expect(getPicks).toHaveBeenCalledTimes(2);
     expect(getPlaybooks).toHaveBeenCalledTimes(3);
-    fireEvent.click(screen.getByTestId("hub-tab-cockpit"));
+    fireEvent.click(screen.getByTestId("hub-tab-holdings"));
     expect(screen.getByTestId("rotate-banner")).toHaveTextContent("WARN 경보");
   });
 
@@ -296,10 +308,11 @@ describe("조종석 인터랙션", () => {
     }
   });
 
-  it("다섯 탭에서 외곽 창별 흐름과 새 셀의 버스트를 유지한다", async () => {
+  it("여섯 탭에서 계좌와 정세 스트립, 외곽 흐름과 버스트를 유지한다", async () => {
     const cells = Array.from({ length: 10 }, (_, index) => `C${String(index + 1).padStart(2, "0")}`)
       .flatMap((windowId) => [1, 2, 3].map((index) => ({
-        cell_id: `${windowId}-0${index}`, active: true, attention_score: 0.4, u: 1,
+        cell_id: `${windowId}-0${index}`, active: true, attention_score: 0.4, u: 1, polarity: 0.4,
+        collection_status: "VERIFIED_LIVE",
       })));
     vi.mocked(ApiClient.prototype.getInitialSnapshot).mockResolvedValue(normalizeSnapshot({ ...initial, cells }));
     vi.spyOn(ApiClient.prototype, "getRecommendedPicks").mockResolvedValue({ ok: true, picks: [], pick_date: "20261127" });
@@ -311,13 +324,49 @@ describe("조종석 인터랙션", () => {
     await act(async () => {
       notifyTick(normalizeTick({ type: "cockpit:tick", dirty_cells: ["C10-03"] })!);
     });
-    for (const tab of ["cockpit", "situation", "scorecard", "health", "breaking"]) {
+    for (const tab of ["cockpit", "situation", "scorecard", "health", "breaking", "holdings"]) {
       await act(async () => { fireEvent.click(screen.getByTestId(`hub-tab-${tab}`)); });
+      expect(screen.getByTestId("account-summary-strip")).toBeVisible();
+      expect(screen.getByTestId("global-money-flow-strip")).toBeVisible();
       const arcs = flowsRendered.mock.lastCall?.[0].arcs ?? [];
       expect(arcs).toHaveLength(16);
+      expect(arcs[0]).toMatchObject({ collectionStatus: "VERIFIED_LIVE", verified: true });
       expect(new Set(arcs.slice(0, 10).map(({ fromCellId }) => fromCellId.slice(0, 3))).size).toBe(10);
       expect(arcs).toContainEqual(expect.objectContaining({ fromCellId: "C10-03", burst: 1, burstAtMs: expect.any(Number) }));
     }
+  });
+
+  it("계좌 표시를 모드 전환 후 유지하고 연결 폼을 한 번 제출해 입력을 지운다", async () => {
+    const getAccount = vi.mocked(ApiClient.prototype.getAccountSummary);
+    getAccount.mockResolvedValueOnce({ ...EMPTY_ACCOUNT, status: "unconfigured", missingNames: ["TOSS_CLIENT_ID"] });
+    getAccount.mockResolvedValue({
+      ...EMPTY_ACCOUNT, status: "connected", cashBalanceKrw: "0",
+      totalValuationKrw: "1500000", unrealizedPnlKrw: "-25000", returnPct: "-1.25",
+    });
+    vi.spyOn(ApiClient.prototype, "canConfigureTossSession", "get").mockReturnValue(true);
+    const save = vi.spyOn(ApiClient.prototype, "saveTossCredentials").mockResolvedValue(undefined);
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("toss-connection-status")).toHaveAttribute("data-status", "unconfigured"));
+    expect(screen.getByTestId("account-cash-balance")).toHaveTextContent("—");
+    fireEvent.click(screen.getByTestId("hub-tab-holdings"));
+    const opener = screen.getByTestId("toss-connect-settings");
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = within(screen.getByTestId("toss-connect-modal"));
+    expect(dialog.getByTestId("toss-connect-verify")).toHaveFocus();
+    const secret = dialog.getByLabelText("Client Secret");
+    fireEvent.change(dialog.getByLabelText("Client ID"), { target: { value: "fixture-id" } });
+    fireEvent.change(secret, { target: { value: "fixture-value" } });
+    fireEvent.change(dialog.getByLabelText("계좌 식별 번호"), { target: { value: "1" } });
+    fireEvent.click(dialog.getByTestId("toss-connect-submit"));
+    expect(secret).toHaveValue("");
+    await waitFor(() => expect(screen.queryByTestId("toss-connect-modal")).toBeNull());
+    expect(save).toHaveBeenCalledOnce();
+    expect(opener).toHaveFocus();
+    expect(screen.getByTestId("account-cash-balance")).toHaveTextContent("0원");
+    expect(screen.getByTestId("account-total-valuation")).toHaveTextContent("1,500,000원");
+    expect(screen.getByTestId("account-unrealized-pnl")).toHaveClass("signal-risk");
+    expect(screen.getByTestId("account-return-pct")).toHaveTextContent("-1.25%");
   });
 
   it("전진채점 합계가 0이면 적중률과 행을 채점 대기로 보여 준다", async () => {

@@ -44,7 +44,7 @@ const READ_ONLY_PATTERNS: Array<{ re: RegExp; why: string }> = [
 ];
 
 // 추천 카드에 반드시 있어야 하는 라벨
-const REQUIRED_LABEL = "참고 가이드 (실제 주문은 토스 앱/WTS에서 직접 수행)";
+const REQUIRED_LABEL = "참고 가이드 · 토스 주문은 직접 확인";
 
 describe("Zero Order Surface", () => {
   const files = collectSources(srcDir);
@@ -68,14 +68,14 @@ describe("Zero Order Surface", () => {
     expect(manual).toMatch(/onClick=\{handleManualConfirmClick\}/);
     expect(manual).toMatch(/onClick=\{\(\) => handleCancelClick\(/);
     expect(manual).toMatch(/>\s*사람이 확인한 뒤에만 토스 OpenAPI로 전송됩니다\. 자동 주문은 없습니다\.\s*</);
-    for (const source of [join("api", "client.ts"), join("components", "SectorOrderDeck.tsx")]) {
-      expect(readFileSync(join(srcDir, source), "utf8")).not.toMatch(/\buser_confirmed\s*:\s*true\b/);
+    for (const source of files.filter((name) => !name.endsWith("ManualOrderWindow.tsx") && !name.endsWith("types.ts"))) {
+      expect(readFileSync(source, "utf8")).not.toMatch(/\buser_confirmed\s*:\s*true\b/);
     }
   });
 
   it("추천 종목 카드의 참고 가이드 라벨이 존재한다", () => {
-    const hub = files.find((f) => f.endsWith("HubTabs.tsx"));
-    expect(hub, "HubTabs.tsx가 없다").toBeTruthy();
+    const hub = files.find((f) => f.endsWith("KospiPrimePicks.tsx"));
+    expect(hub, "KospiPrimePicks.tsx가 없다").toBeTruthy();
     const text = readFileSync(hub!, "utf8");
     expect(text).toContain(REQUIRED_LABEL);
   });

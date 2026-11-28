@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { ApiClient } from "../api/client";
-import type { ManualOrderConfirmation, OrderSide, OrderType, SessionOrder, TossOrderReadiness } from "../api/types";
+import type { AccountStatus, ManualOrderConfirmation, OrderSide, OrderType, SessionOrder, TossOrderReadiness } from "../api/types";
 import { CompactPager, pageWindow } from "./VizWidgets";
 
 export interface OrderSelection {
@@ -61,6 +61,11 @@ interface ManualOrderWindowProps {
   selection: OrderSelection | null;
   readiness?: TossOrderReadiness;
   readinessMessage?: string;
+  accountStatus?: AccountStatus;
+  regularSessionOpen?: boolean;
+  refreshingAccount?: boolean;
+  onRefreshAccount?: () => void;
+  onOpenTossConnect?: () => void;
   actions?: OrderActions;
   offline: boolean;
   orders: SessionOrder[];
@@ -69,7 +74,8 @@ interface ManualOrderWindowProps {
 }
 
 export function ManualOrderWindow({
-  selection, readiness, readinessMessage, actions, offline, orders, ledger, onOrdersChange,
+  selection, readiness, readinessMessage, accountStatus, regularSessionOpen, refreshingAccount,
+  onRefreshAccount, onOpenTossConnect, actions, offline, orders, ledger, onOrdersChange,
 }: ManualOrderWindowProps): JSX.Element {
   const [side, setSide] = useState<OrderSide>(selection?.side ?? "BUY");
   const [kind, setKind] = useState<OrderType>("LIMIT");
@@ -77,6 +83,8 @@ export function ManualOrderWindow({
   const [quantityInput, setQuantity] = useState(() => String(selection?.suggestedQuantity || 1));
   const [confirmed, setConfirmed] = useState<string>();
   const [downsideAck, setDownsideAck] = useState<string>();
+  const [sessionAck, setSessionAck] = useState<string>();
+  const [rejection, setRejection] = useState<"mine" | "session">();
   const [highValueAck, setHighValueAck] = useState<string>();
   const [capacity, setCapacity] = useState<{ cash?: string; sellable?: string; unavailable?: boolean }>();
   const [refreshing, setRefreshing] = useState(false);
@@ -86,7 +94,10 @@ export function ManualOrderWindow({
   const localLedger = useRef<OrderSessionLedger>({ pending: false, uncertain: new Set() });
   const session = ledger ?? localLedger.current;
 
-  const live = !!actions && !offline && readiness?.enabled === true &&
+  const sessionOpen = regularSessionOpen ?? readiness?.regular_session_open;
+  const checkingAccount = refreshing || refreshingAccount;
+  const live = !!actions && !offline && !["unconfigured", "checking", "error", "offline"].includes(accountStatus ?? "") &&
+    readiness?.enabled === true &&
     readiness.has_trading_scope && readiness.account_bound && !capacity?.unavailable;
   const cash = capacity ? capacity.cash : readiness?.cash_buying_power;
   const sellable = capacity ? capacity.sellable : readiness?.sellable_quantity;
@@ -111,10 +122,22 @@ export function ManualOrderWindow({
   const chasing = isBuy && !!selection && selection.entry > 0 && lastPrice > selection.entry;
   const needsDownsideAck = isBuy && !!selection && (price > selection.entry || lastPrice < stop || !capOk);
   const highValue = notional >= HIGH_VALUE_KRW;
-  const draftKey = JSON.stringify([selection?.ticker, selection?.entry, selection?.buyBlock, side, kind, price, quantity, stop, target, stretch, lastPrice]);
+  const draftKey = JSON.stringify([selection?.ticker, selection?.entry, selection?.buyBlock, side, kind, price, quantity, stop, target, stretch, lastPrice, cash, sellable, sessionOpen, live]);
+  const [previousDraft, setPreviousDraft] = useState(draftKey);
+  if (previousDraft !== draftKey) {
+    setPreviousDraft(draftKey);
+    setConfirmed(undefined);
+    setDownsideAck(undefined);
+    setHighValueAck(undefined);
+    setSessionAck(undefined);
+  }
   const orderKey = JSON.stringify([selection?.ticker, side, kind, kind === "LIMIT" ? price : null, quantity]);
-  const capacityOk = isBuy ? cash == null || notional <= Number(cash) : sellable == null || quantity <= Number(sellable);
-  const canSubmit = live && !!selection && !pending && !refreshing && quantity > 0 && price > 0 &&
+  const capacityKnown = isBuy ? cash != null : sellable != null;
+  const capacityOk = capacityKnown && (isBuy ? notional <= Number(cash) : quantity <= Number(sellable));
+  const sessionAllowed = sessionOpen === true || (sessionOpen === false && sessionAck === draftKey);
+  const brokerBlock = rejection === "session" ? "토스 주문 접수 종료 · 접수 상태를 다시 확인하세요."
+    : rejection === "mine" && isBuy ? "DART 지뢰 차단 · 이 종목의 매수 주문이 거부되었습니다." : undefined;
+  const canSubmit = live && !!selection && !pending && !session.pending && !checkingAccount && !brokerBlock && sessionAllowed && quantity > 0 && price > 0 &&
     (kind === "MARKET" || limit % tick === 0) && Number.isSafeInteger(notional) && notional <= MAX_ORDER_KRW &&
     capacityOk && (!isBuy || (!selection.buyBlock && capOk && !limitAboveCap)) &&
     (!needsDownsideAck || downsideAck === draftKey) && (!highValue || highValueAck === draftKey) &&
@@ -126,14 +149,22 @@ export function ManualOrderWindow({
     setConfirmed(undefined);
     setDownsideAck(undefined);
     setHighValueAck(undefined);
+    setSessionAck(undefined);
     setMessage("");
   }
 
   async function refreshCapacity(): Promise<void> {
-    if (!actions || !live || !selection || refreshing || session.pending) return;
-    setRefreshing(true);
-    setCapacity({});
+    if (!actions || !selection || checkingAccount || session.pending) return;
     reviseDraft();
+    if (onRefreshAccount) {
+      setRejection(undefined);
+      onRefreshAccount();
+      return;
+    }
+    if (!live) return;
+    setRefreshing(true);
+    setRejection(undefined);
+    setCapacity({});
     if (actions.transport === "tauri") {
       try {
         const data = await actions.getTossOrderReadiness(selection.ticker);
@@ -186,6 +217,8 @@ export function ManualOrderWindow({
       setMessage("주문 접수 응답을 받았습니다.");
     } catch (error) {
       if (isUncertain(error)) session.uncertain.add(orderKey);
+      else if (/mine_shield_buy_blocked|mine_blocked/.test(String(error))) setRejection("mine");
+      else if (/regular_session_closed/.test(String(error))) setRejection("session");
       else setMessage(`주문 거부 · ${String(error)}`);
     } finally {
       session.pending = false;
@@ -215,21 +248,27 @@ export function ManualOrderWindow({
   }
 
   return (
-    <section className="manual-desk" aria-label="토스 수동 주문" data-testid="manual-order-window">
+    <section className="manual-desk" aria-label="토스 수동 주문" data-testid="manual-order-window" data-flow-mask="text">
       <header className="order-head">
-        <span className="order-desk-pill">실전 매매 데스크</span>
         <h3>토스 수동 주문</h3>
         <span className={live ? "order-ready" : "order-guidance"} title={readinessMessage || readiness?.reason}>
-          {live ? "LIVE TOSS READY" : "키 미설정 · 수동 가이드 모드"}
+          {live ? "토스 주문 권한 확인" : checkingAccount ? "계좌 확인 중" : "계좌 연결 확인 필요"}
         </span>
-        <button type="button" className="tb-btn" onClick={refreshCapacity} disabled={!live || !selection || refreshing || pending}>
-          {refreshing ? "조회 중" : "계좌 조회"}
+        {onOpenTossConnect && !live && <button type="button" className="toss-connect-cta" data-testid="toss-connect-cta"
+          onClick={onOpenTossConnect} disabled={pending}>토스 API 바로 연결</button>}
+        <button type="button" className="tb-btn" onClick={refreshCapacity}
+          disabled={offline || !selection || checkingAccount || pending || (!live && !onRefreshAccount)}>
+          {checkingAccount ? "조회 중" : "계좌 조회"}
         </button>
       </header>
       <div className="order-context">
         <b title={selection?.name}>{selection ? `${selection.name} · ${selection.ticker}` : "종목을 선택하세요"}</b>
         <span>매수 가능 {cash == null ? "—" : won(Number(cash))} · 매도 가능 {sellable == null ? "—" : `${sellable}주`}</span>
       </div>
+      <p className="order-market-status" data-testid="order-market-status" data-regular-session-open={sessionOpen}>
+        {sessionOpen === true ? "정규장 접수 시간 · 09:00–15:30 KST"
+          : sessionOpen === false ? "정규장 외 · 토스 접수 가능 여부 확인" : "주문 가능 세션 미확인"}
+      </p>
       <fieldset className="order-inputs" disabled={!selection || pending}>
         <div className="order-row">
           <div role="group" aria-label="매매 방향">
@@ -269,15 +308,15 @@ export function ManualOrderWindow({
           </button>)}
         </div>
       </fieldset>
-      <section className="order-shield" aria-label="돈 안 잃는 3대 방어선">
-        <h4>돈 안 잃는 3대 방어선</h4>
+      <section className="order-shield" aria-label="주문 금액과 하방 계획">
+        <h4>주문 금액과 하방 계획</h4>
         <div className="order-defense">
           <span>안전매수가 이하 지정가 · 상한 {selection?.entry ? won(selection.entry) : "—"}</span>
           <strong className="order-notional">예상 주문금액 {price && quantity ? won(notional) : "—"}</strong>
           {chasing && !limitAboveCap && <b className="signal-risk">현재가 상한 초과 · 추격금지</b>}
         </div>
         <div className="order-defense">
-          <span>칼손절 생명선 (-3.0% 이내)</span>
+          <span>계획 손실 한도 3.0%</span>
           <strong className={risk ? "order-max-loss signal-risk" : "order-max-loss"}>
             손절가 {stop ? won(stop) : "—"} · 최대 예상 손실 {risk && quantity ? `-${won(risk * quantity)} (-${lossPct.toFixed(2)}%)` : "—"}
           </strong>
@@ -290,16 +329,17 @@ export function ManualOrderWindow({
           </strong>
         </div>
       </section>
-      <div className="order-validation" role="status">
-        {message || (session.uncertain.has(orderKey) && "접수 응답 미확인 · 토스 앱/WTS에서 주문 상태를 확인하세요.") ||
+      <div className="order-validation" data-testid="order-block-reason" role="status">
+        {message || brokerBlock || readinessMessage || (session.uncertain.has(orderKey) && "접수 응답 미확인 · 토스 앱/WTS에서 주문 상태를 확인하세요.") ||
           (limitAboveCap && <strong className="signal-risk">호가가 안전매수가를 초과했습니다 · 매수 차단</strong>) ||
           (isBuy && selection?.buyBlock && <strong className="signal-risk">{selection.buyBlock}</strong>) ||
           (kind === "LIMIT" && limit % tick !== 0 && "KRX 호가 단위를 확인하세요.") ||
-          (!capacityOk && "계좌의 가용 한도를 초과했습니다.") || (notional > MAX_ORDER_KRW && "30억 원 한도를 초과했습니다.") ||
+          (live && !capacityKnown && "계좌 가용량 미확인 · 계좌 조회가 필요합니다.") ||
+          (capacityKnown && !capacityOk && "계좌의 가용 한도를 초과했습니다.") || (notional > MAX_ORDER_KRW && "30억 원 한도를 초과했습니다.") ||
           (isBuy && selection && !capOk && "매수 기준 · 손실 3% 이하 / R:R 1.80x 이상")}
       </div>
       <div className="order-confirm">
-        <label><input type="checkbox" checked={confirmed === draftKey} disabled={!live || !selection || pending || refreshing}
+        <label><input type="checkbox" checked={confirmed === draftKey} disabled={!live || !selection || pending || checkingAccount || !!brokerBlock}
           onChange={(event) => setConfirmed(event.target.checked ? draftKey : undefined)} />
           위 종목·호가·최대손실({risk ? `-${lossPct.toFixed(2)}%` : "미확인"})을 직접 확인했습니다
         </label>
@@ -307,11 +347,15 @@ export function ManualOrderWindow({
           onChange={(event) => { setDownsideAck(event.target.checked ? draftKey : undefined); setConfirmed(undefined); }} />하방 경고 확인</label>}
         {highValue && <label><input type="checkbox" checked={highValueAck === draftKey} disabled={!live || pending}
           onChange={(event) => { setHighValueAck(event.target.checked ? draftKey : undefined); setConfirmed(undefined); }} />1억 원 이상 확인</label>}
-        <button type="button" className="order-submit" disabled={!canSubmit} onClick={handleManualConfirmClick}>
+        {sessionOpen === false && <label><input type="checkbox" checked={sessionAck === draftKey} disabled={!live || pending || checkingAccount}
+          onChange={(event) => { setSessionAck(event.target.checked ? draftKey : undefined); setConfirmed(undefined); }} />
+          정규장 외 토스 접수 가능 여부를 직접 확인했습니다
+        </label>}
+        <button type="button" className="order-submit" data-testid="manual-order-confirm" disabled={!canSubmit} onClick={handleManualConfirmClick}>
           {pending ? "응답 대기" : `토스 ${isBuy ? "매수" : "매도"} 주문 확정`}
         </button>
       </div>
-      {sessionOrder && <div className="order-session">
+      {sessionOrder && <div className="order-session" data-testid="manual-order-receipt">
         <span title={sessionOrder.order_id}>{sessionOrder.symbol} {sessionOrder.side} {sessionOrder.quantity}주 · {
           sessionOrder.cancelled ? "취소 접수" : session.uncertain.has(`cancel:${sessionOrder.order_id}`) ? "취소 응답 미확인" : "접수"
         }</span>
