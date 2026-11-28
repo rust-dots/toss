@@ -5,7 +5,11 @@
   "identifier": "com.andong.radialcockpit",
   "build": {
     "frontendDist": "../ui/dist",
-    "devUrl": "http://localhost:5173"
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": {
+      "script": "npm --prefix ../ui run build",
+      "cwd": "."
+    }
   },
   "app": {
     "windows": [
@@ -22,6 +26,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": ["../connectors/*.spec.json", "../config/*.json"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"]
   }
 }
