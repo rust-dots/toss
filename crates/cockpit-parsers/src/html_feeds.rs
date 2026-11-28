@@ -22,7 +22,11 @@ pub fn is_soft_error_page(html: &str) -> bool {
     if title.contains("Error") || title.contains("404") || title.contains("Not Found") {
         return true;
     }
-    let head = &html[..html.len().min(4096)];
+    let mut end = html.len().min(4096);
+    while !html.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &html[..end];
     head.contains("404 Not Found")
         || head.contains("Access Denied")
         || head.contains("ERROR: The requested URL could not be retrieved")
@@ -643,6 +647,23 @@ TrendForce findings indicate supply chain participants have been reassessing.
         assert!(!is_soft_error_page(
             "<html><title>보도자료 | 대한민국 정책브리핑</title></html>"
         ));
+    }
+
+    /// Regression: a normal page whose 3-byte '한' straddles the
+    /// 4096-byte head slice panicked with
+    /// `byte index 4096 is not a char boundary`. The head cut must
+    /// round down to a char boundary instead.
+    #[test]
+    fn korean_char_across_4096_boundary_is_not_soft_error() {
+        let mut html = String::from("<html><body><p>");
+        // Pad so '한' (3 bytes) starts at byte 4095 and spans the cut.
+        while html.len() < 4095 {
+            html.push('a');
+        }
+        html.push('한');
+        assert!(!html.is_char_boundary(4096));
+        html.push_str("</p><p>정상 보도자료 본문입니다.</p></body></html>");
+        assert!(!is_soft_error_page(&html));
     }
 
     #[test]
