@@ -59,6 +59,10 @@ const WS_URL = SAME_ORIGIN
   ? `${window.location.protocol === "https:" ? "wss://" : "ws://"}${window.location.host}/ws`
   : "ws://127.0.0.1:8787/ws";
 const TAURI_TICK_EVENT = "cockpit:tick";
+const TICK_RETRY_MIN_MS = 1500;
+const TICK_RETRY_MAX_MS = 12000;
+// Tauri has no listener-close event, and dirty-cell ticks can pause between updates.
+const TAURI_TICK_SILENCE_MS = 120_000;
 
 export type TransportKind = "tauri" | "rest" | "offline";
 
@@ -313,19 +317,61 @@ export class ApiClient {
     if (this.isTauri()) {
       let unsub: (() => void) | null = null;
       let cancelled = false;
-      this.d
-        .tauriListen(TAURI_TICK_EVENT, (ev) => {
-          const t = normalizeTick(ev.payload);
-          if (!cancelled && t) onTick(t);
-        })
-        .then((u) => {
-          if (cancelled) u();
-          else unsub = u;
-        })
-        .catch(() => { if (!cancelled) onOffline(); });
+      let generation = 0;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let retryDelayMs = TICK_RETRY_MIN_MS;
+
+      const stopListening = async (stop: () => void): Promise<void> => {
+        try {
+          await stop();
+        } catch {
+          // The native listener may already be gone.
+        }
+      };
+      const retry = (): void => {
+        if (timer !== null) clearTimeout(timer);
+        generation += 1;
+        if (unsub) void stopListening(unsub);
+        unsub = null;
+        timer = setTimeout(() => {
+          timer = null;
+          void listen();
+        }, retryDelayMs);
+        retryDelayMs = Math.min(retryDelayMs * 1.5, TICK_RETRY_MAX_MS);
+        onOffline();
+      };
+      const armWatchdog = (): void => {
+        if (timer !== null) clearTimeout(timer);
+        timer = setTimeout(retry, TAURI_TICK_SILENCE_MS);
+      };
+      const listen = async (): Promise<void> => {
+        const current = ++generation;
+        armWatchdog();
+        try {
+          const stop = await this.d.tauriListen(TAURI_TICK_EVENT, (ev) => {
+            if (cancelled || generation !== current) return;
+            const tick = normalizeTick(ev.payload);
+            if (!tick) return;
+            retryDelayMs = TICK_RETRY_MIN_MS;
+            armWatchdog();
+            onTick(tick);
+          });
+          if (cancelled || generation !== current) {
+            void stopListening(stop);
+            return;
+          }
+          unsub = stop;
+          armWatchdog();
+        } catch {
+          if (!cancelled && generation === current) retry();
+        }
+      };
+      void listen();
       return () => {
         cancelled = true;
-        unsub?.();
+        if (timer !== null) clearTimeout(timer);
+        if (unsub) void stopListening(unsub);
+        unsub = null;
       };
     }
 
@@ -333,17 +379,17 @@ export class ApiClient {
     let closed = false;
     let socket: WebSocketLike | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let retryDelayMs = 3000;
+    let retryDelayMs = TICK_RETRY_MIN_MS;
     const retry = (): void => {
-      if (closed || retryTimer) return;
+      if (closed || retryTimer !== null) return;
       retryTimer = setTimeout(() => {
         retryTimer = null;
         connect();
       }, retryDelayMs);
-      retryDelayMs = Math.min(retryDelayMs * 2, 30000);
+      retryDelayMs = Math.min(retryDelayMs * 1.5, TICK_RETRY_MAX_MS);
     };
     const connect = (): void => {
-      if (closed) return;
+      if (closed || socket) return;
       let ws: WebSocketLike;
       try {
         ws = this.d.wsFactory(WS_URL);
@@ -354,7 +400,7 @@ export class ApiClient {
       }
       socket = ws;
       ws.onopen = () => {
-        if (!closed && socket === ws) retryDelayMs = 3000;
+        if (!closed && socket === ws) retryDelayMs = TICK_RETRY_MIN_MS;
       };
       ws.onmessage = (ev) => {
         if (closed || socket !== ws) return;
@@ -375,10 +421,19 @@ export class ApiClient {
         retry();
       };
     };
+    const handleOnline = (): void => {
+      retryDelayMs = TICK_RETRY_MIN_MS;
+      if (closed || socket) return;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      retryTimer = null;
+      connect();
+    };
+    if (typeof window !== "undefined") window.addEventListener("online", handleOnline);
     connect();
     return () => {
       closed = true;
-      if (retryTimer) clearTimeout(retryTimer);
+      if (typeof window !== "undefined") window.removeEventListener("online", handleOnline);
+      if (retryTimer !== null) clearTimeout(retryTimer);
       socket?.close();
       socket = null;
     };
