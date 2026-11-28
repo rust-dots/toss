@@ -1,7 +1,7 @@
 //! Radial Intelligence Cockpit — Tauri v2 desktop shell.
 //!
 //! Boots the Wave-2 `cockpit-app` integration runtime in-process and exposes
-//! 19 IPC commands (16 read-only/watch-only commands plus 3 human-confirmed
+//! 20 IPC commands (17 read-only/watch-only commands plus 3 human-confirmed
 //! manual Toss OpenAPI commands) matching `ui/src/api/client.ts` (snake_case
 //! args, same JSON shapes as the axum HTTP contract).
 //!
@@ -576,6 +576,11 @@ fn get_connector_health(service: ServiceState) -> Result<Value, String> {
     }))
 }
 
+#[tauri::command(rename_all = "snake_case")]
+fn get_connector_summary(service: ServiceState) -> Value {
+    service.connectors_summary_json()
+}
+
 #[derive(Default)]
 struct ScoreTotals {
     picks: usize,
@@ -829,6 +834,7 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         remove_watchlist_holding,
         get_watchlist,
         get_connector_health,
+        get_connector_summary,
         get_forward_scorecard,
         trigger_shadow_cycle,
         get_hourly_situation,
@@ -842,7 +848,7 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
     ]
 }
 
-/// Builds the Tauri application with all 19 desktop IPC commands registered.
+/// Builds the Tauri application with all 20 desktop IPC commands registered.
 pub fn run() {
     tauri::Builder::default()
         .setup(setup_service)
@@ -855,7 +861,7 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// Contract guard: only the 16 read/watch commands and the 3 explicit
+    /// Contract guard: only the 17 read/watch commands and the 3 explicit
     /// human-confirmed manual Toss commands may ever appear in this crate's
     /// handler registration.
     #[test]
@@ -870,6 +876,7 @@ mod tests {
             "remove_watchlist_holding",
             "get_watchlist",
             "get_connector_health",
+            "get_connector_summary",
             "get_forward_scorecard",
             "trigger_shadow_cycle",
             "get_hourly_situation",
@@ -886,7 +893,7 @@ mod tests {
             "submit_manual_order",
             "cancel_manual_order",
         ];
-        assert_eq!(ALLOWED.len(), 19);
+        assert_eq!(ALLOWED.len(), 20);
         let mut non_order_count = 0usize;
         let mut manual_order_count = 0usize;
         for name in ALLOWED {
@@ -904,7 +911,7 @@ mod tests {
                 non_order_count += 1;
             }
         }
-        assert_eq!(non_order_count, 16);
+        assert_eq!(non_order_count, 17);
         assert_eq!(manual_order_count, 3);
     }
 

@@ -511,6 +511,28 @@ fn connector_health_uses_specs_and_the_live_gate() {
 }
 
 #[test]
+fn get_connector_summary_reports_the_quiet_board_cache() {
+    let desktop = Desktop::new();
+    let summary = desktop.call("get_connector_summary", json!({}));
+    assert_eq!(summary["total"], 40);
+    let ok = summary["ok"].as_u64().unwrap();
+    let degraded = summary["degraded"].as_u64().unwrap();
+    let waiting_key = summary["waiting_key"].as_u64().unwrap();
+    assert_eq!(ok + degraded + waiting_key, 40);
+    assert!(summary["verified_live_ok"].as_u64().unwrap() <= ok);
+    assert_eq!(summary["error_count"], 0);
+    assert_eq!(summary["open_circuit_count"], 0);
+    assert_eq!(summary["error_sites_omitted"], 0);
+    let windows = summary["by_window"].as_object().unwrap();
+    assert_eq!(windows.len(), 10);
+    for index in 1..=10 {
+        assert!(windows.contains_key(&format!("C{index:02}")));
+    }
+    assert_eq!(windows["C10"]["status"], "quote");
+    assert!(summary.get("last_error").is_none());
+}
+
+#[test]
 fn hourly_check_keeps_history_and_other_read_only_handlers_are_registered() {
     let desktop = Desktop::new();
     assert_eq!(
@@ -630,7 +652,7 @@ fn icons_are_valid_rgba_assets() {
 }
 
 /// Zero Order Surface guard: tauri.conf.json and capabilities never declare
-/// an order surface; commands are only the 16 read/watch handlers plus the 3
+/// an order surface; commands are only the 17 read/watch handlers plus the 3
 /// explicit human-confirmed manual Toss commands (asserted in the unit test
 /// `assert_read_only_command_surface`).
 #[test]

@@ -306,6 +306,14 @@ async fn ws_tick_dirty_diff_below_100_within_5s() {
     let dirty = tick["dirty_cells"].as_array().unwrap();
     assert!(!dirty.is_empty(), "dirty diff must be non-empty");
     assert!(dirty.len() < 100, "dirty diff must be < 100 cells");
+    assert_eq!(tick["connectors_summary"]["total"], 40);
+    let summary = &tick["connectors_summary"];
+    assert_eq!(
+        summary["ok"].as_u64().unwrap()
+            + summary["degraded"].as_u64().unwrap()
+            + summary["waiting_key"].as_u64().unwrap(),
+        40
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -355,6 +363,29 @@ async fn static_index_returns_html() {
     assert_eq!(res.status().as_u16(), 200);
     let text = res.text().await.unwrap();
     assert!(text.contains("<html"), "index must be HTML");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_summary_reads_the_memory_cache() {
+    let state = test_state();
+    let base = spawn_server(state).await;
+    let (status, json) = get(&base, "/api/health/summary").await;
+    assert_eq!(status, 200);
+    assert_eq!(json["total"], 40);
+    let ok = json["ok"].as_u64().unwrap();
+    let degraded = json["degraded"].as_u64().unwrap();
+    let waiting_key = json["waiting_key"].as_u64().unwrap();
+    assert_eq!(ok + degraded + waiting_key, 40);
+    assert!(json["verified_live_ok"].as_u64().unwrap() <= ok);
+    assert_eq!(json["error_count"], 0);
+    assert_eq!(json["open_circuit_count"], 0);
+    assert_eq!(json["error_sites_omitted"], 0);
+    let windows = json["by_window"].as_object().unwrap();
+    assert_eq!(windows.len(), 10);
+    for index in 1..=10 {
+        assert!(windows.contains_key(&format!("C{index:02}")));
+    }
+    assert_eq!(windows["C10"]["status"], "quote");
 }
 
 #[tokio::test(flavor = "multi_thread")]
