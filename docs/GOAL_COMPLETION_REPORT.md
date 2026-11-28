@@ -144,16 +144,15 @@
      - **P1 공식 데이터 확장**: `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, `FRED_API_KEY`, `ECOS_API_KEY`, `EXIM_API_KEY`, `EIA_API_KEY`, `DATA_GO_KR_API_KEY`
      - **P2 백업/선택**: `OPENFDA_API_KEY`, `KRX_API_KEY`
 
-
 ---
 
 ## 5. Wave 9 — 좌우 5행 센서 레일 · 3대 핵심 질문 허브 · 무결점 텔레메트리
 
-Wave 9은 Wave 8에서 구축한 유망 섹터 데스크·`-3%` 하방 실드·사람 클릭 확정 수동주문 창을 **좌우 5행 센서 레일 + 풀하이트 중앙 허브** 레이아웃과 **창별 무결점 텔레메트리**로 재편하고 E2E 계약 검증을 확장했다.
+Wave 9은 Wave 8에서 구축한 유망 섹터 데스크·`-3%` 하방 실드·사람 클릭 확정 수동주문 창을 **시계방향 5행 좌우 센서 레일 + 풀하이트 중앙 허브** 레이아웃과 **창별 무결점 텔레메트리**로 재편하고 E2E 계약 검증을 확장했다.
 
 ### 5.1 아키텍처 & 시각/전술 설계 요약
-1. **5행 좌우 센서 레일 + 풀하이트 중앙 허브 (Zero-Scroll, 이중 뷰포트)**
-   - 좌측 센서 레일에 5개 창(`C01..C05` × 10셀), 중앙 풀하이트(Full-Height) 허브에 전술 의사결정·수동주문 데스크, 우측 센서 레일에 5개 창(`C06..C10` × 10셀)을 배치하여 **100셀(`C01-01..C10-10`) 전수 가시성**을 유지한다.
+1. **시계방향 5행 좌우 센서 레일 + 풀하이트 중앙 허브 (Zero-Scroll, 이중 뷰포트)**
+   - 행 배치 `"C01 hub C02"`, `"C10 hub C03"`, `"C09 hub C04"`, `"C08 hub C05"`, `"C07 hub C06"` 의 시계방향 그리드로 중앙 풀하이트(Full-Height) 허브 양옆에 **좌측 센서 레일(5행: `C01, C10, C09, C08, C07` × 각 10셀)** 과 **우측 센서 레일(5행: `C02, C03, C04, C05, C06` × 각 10셀)** 을 배치하여 **100셀(`C01-01..C10-10`) 전수 가시성**을 유지한다.
    - `1480×920` 표준 데스크톱과 `3462×1390` 울트라와이드 이중 뷰포트에서 루트 스크롤 없는 **Zero-Scroll** 레이아웃(`overflow: hidden`)을 유지한다.
 2. **엄격한 색상 규율 (Strict Color Discipline)**
    - **시그널(Green / Red)**: 상승·긍정 시그널은 **Green**, 하락·위험·지뢰 시그널은 **Red** 로만 표현한다.
@@ -166,18 +165,18 @@ Wave 9은 Wave 8에서 구축한 유망 섹터 데스크·`-3%` 하방 실드·�
 4. **`FlowCanvas` 16-아크 멀티윈도우 플라즈마 도관 + `dirty_cells` 버스트 FX**
    - 단일 홀로그램 캔버스(`FlowCanvas`)가 다중 센서 창(`C01..C10`)과 중앙 허브를 연결하는 **16-arc multi-window plasma conduits** 를 그리며, 4Hz `cockpit:tick` 의 `dirty_cells` 갱신에 반응하는 **버스트 FX(`dirty_cells` burst FX)** 를 셀 DOM 블러 없이 구동한다.
 5. **무결점 텔레메트리 (Zero-Error Telemetry) & E2E 계약**
-   - **백엔드/IPC**: `ConnectorSummaryCache` 기반 `GET /api/health/summary`(`total === 40`, `error_count >= 0`, `verified_live_ok >= 0`, `by_window` `C01..C10`) 및 Tauri 읽기 전용 IPC `get_connector_summary` 를 제공한다.
-   - **UI 배지**: 상단 바 `data-integrity-badge` 와 10개 창 헤더 `window-health-C01..C10`(`C01..C09`: `verified`/`pending`/`error`, `C10`: `quote`/`error`)으로 실시간 수집 상태를 즉시 판별한다.
+   - **백엔드/IPC & 수집 안정화**: `ConnectorSummaryCache` 기반 `GET /api/health/summary`(`total === 40`, `error_count >= 0`, `verified_live_ok >= 0`, `by_window` `C01..C10`) 및 Tauri 읽기 전용 IPC `get_connector_summary` 를 제공한다. 또한 `crates/cockpit-app/src/background.rs` 에서 `c01_fred_csv` 수집을 Windows GUI 창 노출 없는(`CREATE_NO_WINDOW`) `curl.exe --http1.1` Schannel 경로와 서킷 오픈 전 60초 실패 재시도로 보강하여 **`verified_live_ok: 25/25`, `error_count: 0`** 을 달성했다.
+   - **UI 배지**: 상단 바 `data-integrity-badge`(`● 수신 무결점 · 에러 0건 (실증 25/25 정상)`)와 10개 창 헤더 `window-health-C01..C10`(`C01..C09`: `verified`/`pending`/`error`, `C10`: `quote`/`error`)으로 실시간 수집 상태를 즉시 판별한다.
    - **E2E 하네스(`scripts/verify_e2e_cockpit.mjs`)**: 18단계(`18/18`) 구성을 유지하면서 Step 1(`connectors_summary.ok + degraded + waiting_key === total === 40` 및 `by_window` `C01..C10`)과 Step 7(`GET /api/health/summary` HTTP 200, `total === 40`, 정수 `error_count >= 0`, `verified_live_ok >= 0`, `by_window` `C01..C10`) 검증을 추가했다(`--phase3` 레거시 호환 유지).
 
-### 5.2 Wave 9 통합 게이트 상태 (병합 전 기준)
+### 5.2 Wave 9 통합 게이트 실측 결과 (`main @ 12c5af9`)
 
-| 검증 항목 | 명령 / 대상 | 상태 |
+| 검증 항목 | 명령 / 대상 | 실측 결과 |
 | :--- | :--- | :--- |
-| **Rust 포맷·린트·워크스페이스 테스트** | `cargo fmt` / `clippy` / `cargo test --workspace` | pending coordinator final gate run after merge |
-| **프론트엔드 테스트·빌드** | `npm --prefix ui test && npm --prefix ui run build` | pending coordinator final gate run after merge |
-| **Tauri 셸 검증·빌드** | `src-tauri` `cargo fmt` / `clippy` / `test` / `build` | pending coordinator final gate run after merge |
-| **Zero Unattended Guard** | `node scripts/verify_zero_order_surface.mjs` | pending coordinator final gate run after merge |
-| **라우트·실데이터 품질** | `verify_routes.mjs --strict-100cells`, `verify_data_quality.mjs` | pending coordinator final gate run after merge |
-| **라이브 E2E 18단계 + 텔레메트리** | `cockpit-server.exe` + `node scripts/verify_e2e_cockpit.mjs` | pending coordinator final gate run after merge |
-| **WebView2 이중 뷰포트 CDP** | `1480×920` · `3462×1390` Zero-Scroll · 콘솔 0에러 | pending coordinator final gate run after merge |
+| **Rust 포맷·린트·워크스페이스 테스트** | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` | 경고 0건, **434 passed, 0 failed, 1 ignored** (`cockpit-app` 39, `cockpit-collector` 57, `cockpit-core` 83, `cockpit-engine` 102, `cockpit-parsers` 89, `cockpit-toss` 64) |
+| **프론트엔드 테스트·빌드** | `npm --prefix ui test && npm --prefix ui run build` | **10 files · 121/121 passed**, Vite **47 modules (592ms)** |
+| **Tauri 셸 검증·빌드** | `src-tauri` `cargo fmt` / `clippy` / `test` / `build --release` | `fmt` / `clippy` OK, **17/17 passed** (`2` unit + `15` contract), release build **`radial-cockpit-tauri.exe` (`18,349,056` bytes)** |
+| **Zero Unattended Guard** | `node scripts/verify_zero_order_surface.mjs` | **147 files (96 text / 51 JSON), 67,070 lines, 0 violations** |
+| **라우트·실데이터 품질** | `verify_routes.mjs --strict-100cells`, `verify_data_quality.mjs` | **PASS** (`40/40` specs, `100/100` cells, Soft Error `0`) |
+| **라이브 E2E 18단계 + 텔레메트리** | `cockpit-server.exe` + `node scripts/verify_e2e_cockpit.mjs` | **PASS 18 / FAIL 0 / SKIP 0 (595ms)** (`verified_live_ok=25`, `error_count=0`, `by_window C01..C10`) |
+| **WebView2 이중 뷰포트 CDP** | `1480×920` & `3462×1390`, `11/11` views | **`totalOverflows=0`, `totalOverlaps=0`, `totalNoticeClipped=0`, `badCells=0`, `badWindowHealth=0`, `consoleErrors=[]`, `exceptions=[]`, top badge `● 수신 무결점 · 에러 0건 (실증 25/25 정상)`** |
