@@ -1,22 +1,33 @@
 /**
- * 단일 <canvas> 홀로그램 Bezier 흐름선 오버레이 (설계서 §4, §5.6-5).
- * - 외곽 셀 테두리(cellRect)에서 출발해 중앙 허브 외곽 수용 포트(hubRect)에 도킹한다.
- * - 평시 중립 화이트 타겟팅 프레임 / TRACE FLOW 잠금 시 Electric Blue 스캐너.
- * - 적/녹 4레이어 발광 도관 + 방사형 그라데이션 플라즈마 패킷 + 60fps 지오메트리 캐시.
- * - 허브 내부 및 상단 상태바 영역은 source-over 후처리 clearRect로 텍스트 가독성을 보호한다.
+ * 단일 <canvas> 홀로그램 Skyway Cubic Bezier 흐름선 오버레이 (Wave 10).
+ * - 외곽 VERIFIED/VERIFIED_LIVE 셀에서 출발해 중앙 [data-testid="convergence-orb"] 단 하나의 코어로 수렴한다.
+ * - ERROR 셀 및 미검증 스트림은 Dual-Layer 게이트로 도관·입자·에미터·충격파를 0개 차단한다.
+ * - Vivid Green(0, 230, 118) / Vivid Red(255, 23, 68) 4레이어 발광 도관 + 5~8개 테이퍼 혜성 패킷 + 오프셋 충격파 + 양반구 강착 글로우.
+ * - Stage A(source-over clearRect) + Stage B(destination-out 0.76 스크림) 외과적 가독성 마스크로 Zone 2 하늘길을 보존한다.
  */
 
 import { useEffect, useMemo, useRef } from "react";
 import type { TraceResponse } from "../api/types";
 import { MINE_CELLS } from "../data/cells";
 
+export type CellCollectionStatus = "VERIFIED_LIVE" | "VERIFIED" | "ERROR";
+
+export function isVerifiedStatus(status?: string | null): boolean {
+  return status === "VERIFIED_LIVE" || status === "VERIFIED";
+}
+
 export interface FlowArc {
   fromCellId: string;
   /** 굵기 배율 (∝ U). */
   weight: number;
-  /** 지속시간 ms (∝ 1/V5m 느낌 — V5m 클수록 빠름). */
+  /** 지속시간 ms (∝ 1/V5m). */
   speedMs: number;
+  /** 극성 [-1.0, +1.0]. */
   polarity: number;
+  /** 서버/클라이언트 검증 상태: "VERIFIED_LIVE" | "VERIFIED" 이외의 오류 상태는 0 FX 차단. */
+  collectionStatus?: CellCollectionStatus;
+  /** 명시적 검증 불리언 (false이면 0 FX 차단). */
+  verified?: boolean;
   /** 역추적 아크 여부. */
   trace?: boolean;
   /** 버스트 강도 [0..1]. */
@@ -26,7 +37,8 @@ export interface FlowArc {
 }
 
 export interface FlowCanvasProps {
-  arcs: FlowArc[];
+  arcs?: FlowArc[];
+  signalFlows?: FlowArc[];
   trace?: TraceResponse | null;
   /** 디버그/테스트용: rAF 정지 플래그. */
   paused?: boolean;
@@ -37,9 +49,24 @@ interface Point2D {
   y: number;
 }
 
+interface ConvergenceTarget {
+  x: number;
+  y: number;
+  radius: number;
+  isFallback: boolean;
+}
+
 interface BurstState {
   strength: number;
   anchorMs: number;
+}
+
+interface ShockwaveRing {
+  bornMs: number;
+  durationMs: number;
+  polarity: "bull" | "bear";
+  strength: number;
+  maxRadius: number;
 }
 
 interface GeometryCache {
@@ -47,22 +74,54 @@ interface GeometryCache {
   lastMeasureMs: number;
   hubEl: HTMLElement | null;
   hubRect: DOMRect | null;
+  coreEl: HTMLElement | null;
+  coreRect: DOMRect | null;
+  orbEl: HTMLElement | null;
+  orbReadoutEl: HTMLElement | null;
+  orbReadoutRect: DOMRect | null;
+  target: ConvergenceTarget | null;
+  hasConvergenceCore: boolean;
   topBarEl: HTMLElement | null;
   topBarRect: DOMRect | null;
+  shieldEls: HTMLElement[];
+  shieldRects: DOMRect[];
+  textMaskEls: HTMLElement[];
+  textMaskRects: DOMRect[];
   cellEls: Map<string, HTMLElement>;
   cellRects: Map<string, DOMRect>;
+  cellErrorFlags: Map<string, boolean>;
 }
 
 const HUB_ANCHOR_BIAS = 0.5;
 const GEOMETRY_REFRESH_MS = 500;
 const BURST_DECAY_MS = 4500;
+const MAX_SHOCKWAVES = 24;
 
-const POSITIVE_CORE_RGB = "0, 230, 118";
-const POSITIVE_GLOW_RGB = "47, 212, 138";
-const NEGATIVE_CORE_RGB = "255, 59, 92";
-const NEGATIVE_GLOW_RGB = "255, 84, 112";
+const BULL_CORE_RGB = "0, 230, 118";
+const BULL_GLOW_RGB = "0, 230, 118";
+const BEAR_CORE_RGB = "255, 23, 68";
+const BEAR_GLOW_RGB = "255, 23, 68";
+const NEUTRAL_WHITE_RGB = "255, 255, 255";
 const LOCKED_BLUE_RGB = "41, 121, 255";
-const MINE_RING_RGB = "255, 59, 92";
+
+const SHIELD_SELECTORS = [
+  '[data-testid="account-summary-strip"]',
+  '[data-testid="global-money-flow-strip"]',
+  '[data-testid="hub-mode-switcher"]',
+  '[data-testid="decision-desk"]',
+  '[data-testid="kospi-prime-picks"]',
+  '[data-testid="manual-order-window"]',
+  ".jarvis-card",
+  ".hub-tabs",
+  ".sector-banner",
+  ".sector-candidates",
+  ".cockpit-lower-grid",
+  '[data-testid="tab-situation"]',
+  '[data-testid="tab-scorecard"]',
+  '[data-testid="tab-health"]',
+  '[data-testid="tab-breaking"]',
+  '[data-testid="tab-holdings"]',
+].join(", ");
 
 /** 사각형 중심에서 목표 지점을 향한 광선이 외곽 경계(inset 포함)와 만나는 도킹 좌표를 계산한다. */
 export function dockPointOnRect(
@@ -80,12 +139,22 @@ export function dockPointOnRect(
   return { x: cx + dx * scale, y: cy + dy * scale };
 }
 
-/** 2차 베지어 곡선 위의 좌표를 계산한다. */
-function qPoint(p0: Point2D, p1: Point2D, p2: Point2D, t: number): Point2D {
+/** 3차 베지어 곡선 위의 좌표를 계산한다. */
+function cubicPoint(
+  p0: Point2D,
+  c1: Point2D,
+  c2: Point2D,
+  p3: Point2D,
+  t: number,
+): Point2D {
   const u = 1 - t;
+  const uu = u * u;
+  const tt = t * t;
+  const uuu = uu * u;
+  const ttt = tt * t;
   return {
-    x: u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x,
-    y: u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y,
+    x: uuu * p0.x + 3 * uu * t * c1.x + 3 * u * tt * c2.x + ttt * p3.x,
+    y: uuu * p0.y + 3 * uu * t * c1.y + 3 * u * tt * c2.y + ttt * p3.y,
   };
 }
 
@@ -106,11 +175,11 @@ function fnvSeed(cellId: string): number {
   return ((h >>> 0) % 10000) / 10000;
 }
 
-/** 셀 ID 뒤 번호로 같은 창의 다중 아크 곡률 부호(chirality)를 교차 분산한다. */
+/** 셀 ID 뒤 번호로 같은 창의 아크 도착 각도와 곡률 팬(fan)을 결정론적으로 분산한다. */
 function cellSlotIndex(cellId: string): number {
   const match = /-(\d+)$/.exec(cellId);
   if (match) return Number.parseInt(match[1], 10);
-  return Math.round(fnvSeed(cellId) * 10);
+  return Math.max(1, Math.min(10, Math.round(fnvSeed(cellId) * 10)));
 }
 
 /** 사각형 외곽 둘레를 시계 방향(0..1)으로 순회하는 점을 반환한다. */
@@ -186,7 +255,6 @@ function drawHubTargetingFrame(
     return;
   }
 
-  // 잠금 외곽 글로우 2패스 + Electric Blue 코너 브래킷
   ctx.strokeStyle = `rgba(${LOCKED_BLUE_RGB}, 0.16)`;
   ctx.lineWidth = 5;
   ctx.strokeRect(bx0, by0, bx1 - bx0, by1 - by0);
@@ -226,6 +294,74 @@ function drawHubTargetingFrame(
   ctx.restore();
 }
 
+/** 단일 수렴 오브 중심 타깃 좌표를 결정한다. */
+function resolveConvergenceTarget(
+  orbRect: DOMRect | null,
+  coreRect: DOMRect | null,
+  hubRect: DOMRect,
+): ConvergenceTarget {
+  if (orbRect && orbRect.width >= 16 && orbRect.height >= 16) {
+    return {
+      x: orbRect.left + orbRect.width * 0.5,
+      y: orbRect.top + orbRect.height * 0.5,
+      radius: Math.min(orbRect.width, orbRect.height) * 0.5,
+      isFallback: false,
+    };
+  }
+  if (coreRect && coreRect.width >= 16 && coreRect.height >= 16) {
+    return {
+      x: coreRect.left + coreRect.width * 0.5,
+      y: coreRect.top + coreRect.height * 0.5,
+      radius: Math.min(74, Math.max(36, Math.min(coreRect.width, coreRect.height) * 0.38)),
+      isFallback: false,
+    };
+  }
+  return {
+    x: hubRect.left + hubRect.width * 0.5,
+    y: hubRect.top + Math.min(210, Math.max(120, hubRect.height * 0.23)),
+    radius: 44,
+    isFallback: true,
+  };
+}
+
+/** Zone 3 카드 마스크에 잘리지 않도록 레일-허브 거터와 Zone 2 하늘길을 경유하는 3차 베지어 제어점을 계산한다. */
+function computeSkywayCubic(
+  arc: FlowArc,
+  cellRect: DOMRect,
+  hubRect: DOMRect,
+  target: ConvergenceTarget,
+): { p0: Point2D; c1: Point2D; c2: Point2D; p3: Point2D } {
+  const p0 = dockPointOnRect(cellRect, target, 1);
+  const cellCenterX = cellRect.left + cellRect.width * 0.5;
+  const sideSign = cellCenterX < target.x ? -1 : 1;
+
+  const slotIdx = cellSlotIndex(arc.fromCellId);
+  const slotNorm = (slotIdx - 5.5) / 4.5;
+
+  const entryAngle = sideSign < 0
+    ? Math.PI + slotNorm * 0.52
+    : -slotNorm * 0.52;
+  const coreAttachR = 6;
+  const p3: Point2D = {
+    x: target.x + Math.cos(entryAngle) * coreAttachR,
+    y: target.y + Math.sin(entryAngle) * coreAttachR,
+  };
+
+  const gutterX = sideSign < 0 ? hubRect.left - 8 : hubRect.right + 8;
+  const verticalLift = Math.max(0, p0.y - (target.y + 36));
+  const downwardDrop = Math.max(0, target.y - 36 - p0.y);
+  const c1: Point2D = {
+    x: p0.x + (gutterX - p0.x) * 0.86 + sideSign * slotNorm * 16,
+    y: p0.y - verticalLift * 0.64 + downwardDrop * 0.64 + slotNorm * 20,
+  };
+  const c2: Point2D = {
+    x: target.x + sideSign * Math.max(92, Math.abs(p0.x - target.x) * 0.34),
+    y: target.y + slotNorm * 32 - (verticalLift > 80 ? 22 : 0) + (downwardDrop > 80 ? 18 : 0),
+  };
+
+  return { p0, c1, c2, p3 };
+}
+
 /** 60fps 지오메트리 캐시를 갱신한다. 변경/만료가 없으면 DOM 조회를 전혀 수행하지 않는다. */
 function syncGeometryCache(
   cache: GeometryCache,
@@ -233,7 +369,13 @@ function syncGeometryCache(
   t: number,
 ): boolean {
   const needsCell = currentArcs.some((arc) => !cache.cellRects.has(arc.fromCellId));
-  if (!cache.dirty && !needsCell && cache.hubRect && t - cache.lastMeasureMs < GEOMETRY_REFRESH_MS) {
+  if (
+    !cache.dirty &&
+    !needsCell &&
+    cache.hubRect &&
+    cache.target &&
+    t - cache.lastMeasureMs < GEOMETRY_REFRESH_MS
+  ) {
     return true;
   }
 
@@ -242,19 +384,47 @@ function syncGeometryCache(
   }
   if (!cache.hubEl) {
     cache.hubRect = null;
+    cache.target = null;
     return false;
   }
   const nextHubRect = cache.hubEl.getBoundingClientRect();
   if (nextHubRect.width < 10 || nextHubRect.height < 10) {
     cache.hubRect = null;
+    cache.target = null;
     return false;
   }
   cache.hubRect = nextHubRect;
+
+  if (!cache.coreEl || !cache.coreEl.isConnected) {
+    cache.coreEl = document.querySelector<HTMLElement>('[data-testid="signal-convergence-core"]');
+  }
+  cache.coreRect = cache.coreEl ? cache.coreEl.getBoundingClientRect() : null;
+
+  if (!cache.orbEl || !cache.orbEl.isConnected) {
+    cache.orbEl = document.querySelector<HTMLElement>('[data-testid="convergence-orb"]');
+  }
+  const orbRect = cache.orbEl ? cache.orbEl.getBoundingClientRect() : null;
+
+  if (!cache.orbReadoutEl || !cache.orbReadoutEl.isConnected) {
+    cache.orbReadoutEl = document.querySelector<HTMLElement>('[data-testid="convergence-orb-readout"]');
+  }
+  cache.orbReadoutRect = cache.orbReadoutEl ? cache.orbReadoutEl.getBoundingClientRect() : null;
+
+  cache.hasConvergenceCore = Boolean(
+    (cache.coreEl && cache.coreEl.isConnected) || (cache.orbEl && cache.orbEl.isConnected),
+  );
+  cache.target = resolveConvergenceTarget(orbRect, cache.coreRect, nextHubRect);
 
   if (!cache.topBarEl || !cache.topBarEl.isConnected) {
     cache.topBarEl = document.querySelector<HTMLElement>('[data-testid="top-bar"]');
   }
   cache.topBarRect = cache.topBarEl ? cache.topBarEl.getBoundingClientRect() : null;
+
+  cache.shieldEls = Array.from(document.querySelectorAll<HTMLElement>(SHIELD_SELECTORS));
+  cache.shieldRects = cache.shieldEls.map((el) => el.getBoundingClientRect());
+
+  cache.textMaskEls = Array.from(document.querySelectorAll<HTMLElement>('[data-flow-mask="text"]'));
+  cache.textMaskRects = cache.textMaskEls.map((el) => el.getBoundingClientRect());
 
   for (const arc of currentArcs) {
     let el = cache.cellEls.get(arc.fromCellId);
@@ -268,10 +438,12 @@ function syncGeometryCache(
       } else {
         cache.cellEls.delete(arc.fromCellId);
         cache.cellRects.delete(arc.fromCellId);
+        cache.cellErrorFlags.delete(arc.fromCellId);
         continue;
       }
     }
     cache.cellRects.set(arc.fromCellId, el.getBoundingClientRect());
+    cache.cellErrorFlags.set(arc.fromCellId, el.getAttribute("data-cell-status") === "error");
   }
 
   cache.dirty = false;
@@ -321,213 +493,400 @@ function resolveArcBurst(
   return strength;
 }
 
-/** White-hot 방사형 그라데이션 플라즈마 패킷 + 6단 테이퍼 꼬리를 그린다. */
-function drawPlasmaPacket(
+interface PolarityStyle {
+  kind: "bull" | "bear" | "neutral";
+  coreRgb: string;
+  glowRgb: string;
+  energyScale: number;
+  isSubtleMacro: boolean;
+}
+
+function classifyArcPolarity(arc: FlowArc): PolarityStyle {
+  const isMine = MINE_CELLS.has(arc.fromCellId);
+  if (isMine || arc.polarity <= -0.15) {
+    return {
+      kind: "bear",
+      coreRgb: BEAR_CORE_RGB,
+      glowRgb: BEAR_GLOW_RGB,
+      energyScale: 1.0,
+      isSubtleMacro: false,
+    };
+  }
+  if (arc.polarity >= 0.15) {
+    return {
+      kind: "bull",
+      coreRgb: BULL_CORE_RGB,
+      glowRgb: BULL_GLOW_RGB,
+      energyScale: 1.0,
+      isSubtleMacro: false,
+    };
+  }
+  if (arc.polarity > 0.02) {
+    return {
+      kind: "bull",
+      coreRgb: BULL_CORE_RGB,
+      glowRgb: BULL_GLOW_RGB,
+      energyScale: 0.42,
+      isSubtleMacro: true,
+    };
+  }
+  if (arc.polarity < -0.02) {
+    return {
+      kind: "bear",
+      coreRgb: BEAR_CORE_RGB,
+      glowRgb: BEAR_GLOW_RGB,
+      energyScale: 0.42,
+      isSubtleMacro: true,
+    };
+  }
+  return {
+    kind: "neutral",
+    coreRgb: NEUTRAL_WHITE_RGB,
+    glowRgb: NEUTRAL_WHITE_RGB,
+    energyScale: 0.26,
+    isSubtleMacro: true,
+  };
+}
+
+/** 3차 베지어 경로를 Canvas2D 패스에 기록한다. */
+function traceCubicPath(
   ctx: CanvasRenderingContext2D,
-  from: Point2D,
-  ctrl: Point2D,
-  to: Point2D,
+  p0: Point2D,
+  c1: Point2D,
+  c2: Point2D,
+  p3: Point2D,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(p0.x, p0.y);
+  ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, p3.x, p3.y);
+}
+
+/** White-hot 방사형 그라데이션 플라즈마 혜성 + 9단 테이퍼 꼬리를 그린다. */
+function drawPlasmaComet(
+  ctx: CanvasRenderingContext2D,
+  p0: Point2D,
+  c1: Point2D,
+  c2: Point2D,
+  p3: Point2D,
   headU: number,
   travelSign: number,
-  coreRgb: string,
-  glowRgb: string,
+  style: PolarityStyle,
   isTrace: boolean,
   burst: number,
 ): void {
-  const tailSegments = 6;
-  const baseRadius = (isTrace ? 2.9 : 2.15) * (1 + burst * 0.35);
+  const tailSegments = 9;
+  const headR = (isTrace ? 3.6 : 2.9) * (1 + burst * 0.4) * (style.isSubtleMacro ? 0.6 : 1.0);
 
   for (let seg = tailSegments; seg >= 1; seg--) {
-    const u = headU - travelSign * seg * 0.024;
-    if (u < 0 || u > 1) continue;
-    const pt = qPoint(from, ctrl, to, u);
-    const ratio = 1 - seg / (tailSegments + 1);
-    const r = Math.max(0.7, baseRadius * ratio * 0.85);
-    const alpha = (isTrace ? 0.86 : 0.62) * Math.pow(ratio, 1.45);
+    const uSeg = headU - travelSign * seg * 0.021;
+    if (uSeg < 0 || uSeg > 1) continue;
+    const pt = cubicPoint(p0, c1, c2, p3, uSeg);
+    const ratio = 1 - seg / 10;
+    const rSeg = Math.max(0.75, headR * ratio * 0.92);
+    const alphaSeg = (0.78 + burst * 0.18) * Math.pow(ratio, 1.35) * style.energyScale;
     ctx.beginPath();
-    ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(${glowRgb}, ${alpha.toFixed(3)})`;
+    ctx.arc(pt.x, pt.y, rSeg, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${style.glowRgb}, ${alphaSeg.toFixed(3)})`;
     ctx.fill();
   }
 
-  const headPt = qPoint(from, ctrl, to, headU);
-  const haloRadius = baseRadius * (isTrace ? 3.0 : 2.45);
+  const headPt = cubicPoint(p0, c1, c2, p3, headU);
+  const haloR = headR * (3.2 + burst * 0.9);
   if (typeof ctx.createRadialGradient === "function") {
-    const grad = ctx.createRadialGradient(headPt.x, headPt.y, 0, headPt.x, headPt.y, haloRadius);
-    grad.addColorStop(0, `rgba(255, 255, 255, ${(isTrace ? 0.98 : 0.9).toFixed(3)})`);
-    grad.addColorStop(0.36, `rgba(${coreRgb}, ${(isTrace ? 0.9 : 0.72).toFixed(3)})`);
-    grad.addColorStop(1, `rgba(${glowRgb}, 0)`);
+    const grad = ctx.createRadialGradient(headPt.x, headPt.y, 0, headPt.x, headPt.y, haloR);
+    grad.addColorStop(0, `rgba(255, 255, 255, ${(0.98 * (style.isSubtleMacro ? 0.65 : 1)).toFixed(3)})`);
+    grad.addColorStop(0.3, `rgba(${style.coreRgb}, ${(0.92 * style.energyScale).toFixed(3)})`);
+    grad.addColorStop(0.68, `rgba(${style.glowRgb}, ${(0.34 * style.energyScale).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(${style.glowRgb}, 0)`);
     ctx.beginPath();
-    ctx.arc(headPt.x, headPt.y, haloRadius, 0, Math.PI * 2);
+    ctx.arc(headPt.x, headPt.y, haloR, 0, Math.PI * 2);
     ctx.fillStyle = grad;
     ctx.fill();
   } else {
     ctx.beginPath();
-    ctx.arc(headPt.x, headPt.y, baseRadius, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(${coreRgb}, 0.9)`;
+    ctx.arc(headPt.x, headPt.y, headR, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${style.coreRgb}, 0.9)`;
     ctx.fill();
   }
 }
 
-/** 4-Layer 고에너지 도관: 외곽 블룸 + 중간 쉬스 + 코어 스플라인 + 대시 시머 + 플라즈마 패킷 + 비콘/쇼크웨이브. */
-function drawFlowArc(
+/** 단일 아크의 4-Layer 도관 + 5~8개 혜성 패킷 + 출발 에미터 비콘을 그린다. */
+function drawSkywayFlowArc(
   ctx: CanvasRenderingContext2D,
   arc: FlowArc,
   cellRect: DOMRect,
   hubRect: DOMRect,
-  hubCenter: Point2D,
+  target: ConvergenceTarget,
   phase: number,
   burst: number,
+  style: PolarityStyle,
 ): void {
   if (cellRect.width < 2 || cellRect.height < 2) return;
 
-  const cellCenter: Point2D = {
-    x: cellRect.left + cellRect.width * HUB_ANCHOR_BIAS,
-    y: cellRect.top + cellRect.height * HUB_ANCHOR_BIAS,
-  };
-  const from = dockPointOnRect(cellRect, hubCenter, 1);
-  const to = dockPointOnRect(hubRect, cellCenter, 3);
-
+  const { p0, c1, c2, p3 } = computeSkywayCubic(arc, cellRect, hubRect, target);
   const isTrace = arc.trace === true;
-  const isBull = arc.polarity >= 0;
-  const coreRgb = isBull ? POSITIVE_CORE_RGB : NEGATIVE_CORE_RGB;
-  const glowRgb = isBull ? POSITIVE_GLOW_RGB : NEGATIVE_GLOW_RGB;
-  const baseLineWidth = Math.max(1.4, Math.min(3.0, 1.2 + arc.weight * 0.28 + burst * 0.6));
-
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const span = Math.hypot(dx, dy) || 1;
-  const nx = -dy / span;
-  const ny = dx / span;
-
-  // 같은 창의 여러 셀이 겹치지 않도록 셀 번호 기반 교차 곡률(chirality) 적용
-  const slotIdx = cellSlotIndex(arc.fromCellId);
-  const chirality = slotIdx % 2 === 0 ? 1 : -1;
-  const fanScale = 0.72 + (slotIdx % 5) * 0.14;
-  const curve = chirality * Math.min(isTrace ? 68 : 48, span * (isTrace ? 0.24 : 0.16)) * fanScale;
-  const ctrl: Point2D = {
-    x: (from.x + to.x) / 2 + nx * curve,
-    y: (from.y + to.y) / 2 + ny * curve,
-  };
-
+  const safeWeight = Math.max(0, Number.isFinite(arc.weight) ? arc.weight : 0);
+  const w =
+    Math.max(1.8, Math.min(4.8, 1.6 + safeWeight * 0.42 + burst * 1.2)) *
+    (isTrace ? 1.22 : 1.0) *
+    (style.isSubtleMacro ? 0.62 : 1.0);
   const direction = isTrace ? -1 : 1;
 
-  // Layer 1A: 외곽 블룸 글로우
-  ctx.beginPath();
-  ctx.moveTo(from.x, from.y);
-  ctx.quadraticCurveTo(ctrl.x, ctrl.y, to.x, to.y);
-  ctx.lineWidth = baseLineWidth + 5.5 + burst * 2.5;
-  ctx.strokeStyle = `rgba(${glowRgb}, ${Math.min(0.45, (isTrace ? 0.22 : 0.1) + burst * 0.12).toFixed(3)})`;
+  // Layer 1A: Wide Outer Plasma Aura
+  traceCubicPath(ctx, p0, c1, c2, p3);
+  ctx.lineWidth = w * 4.2 + burst * 6.0;
+  ctx.strokeStyle = `rgba(${style.glowRgb}, ${Math.min(0.46, (0.16 + burst * 0.18 + (isTrace ? 0.08 : 0)) * style.energyScale).toFixed(3)})`;
   ctx.stroke();
 
-  // Layer 1B: 에너지화 중간 쉬스
-  ctx.beginPath();
-  ctx.moveTo(from.x, from.y);
-  ctx.quadraticCurveTo(ctrl.x, ctrl.y, to.x, to.y);
-  ctx.lineWidth = baseLineWidth + 2.2;
-  ctx.strokeStyle = `rgba(${coreRgb}, ${Math.min(0.75, (isTrace ? 0.42 : 0.22) + burst * 0.2).toFixed(3)})`;
+  // Layer 1B: Energized Mid-Sheath
+  traceCubicPath(ctx, p0, c1, c2, p3);
+  ctx.lineWidth = w * 2.1 + burst * 2.4;
+  ctx.strokeStyle = `rgba(${style.coreRgb}, ${Math.min(0.78, (0.38 + burst * 0.24 + (isTrace ? 0.1 : 0)) * style.energyScale).toFixed(3)})`;
   ctx.stroke();
 
-  // Layer 1C: 코어 스플라인
-  ctx.beginPath();
-  ctx.moveTo(from.x, from.y);
-  ctx.quadraticCurveTo(ctrl.x, ctrl.y, to.x, to.y);
-  ctx.lineWidth = baseLineWidth;
-  ctx.strokeStyle = `rgba(${coreRgb}, ${Math.min(0.95, (isTrace ? 0.86 : 0.44) + burst * 0.25).toFixed(3)})`;
+  // Layer 1C: Crisp Core Filament
+  traceCubicPath(ctx, p0, c1, c2, p3);
+  ctx.lineWidth = w;
+  ctx.strokeStyle = `rgba(${style.coreRgb}, ${Math.min(0.98, (0.86 + burst * 0.12) * style.energyScale).toFixed(3)})`;
   ctx.stroke();
 
-  // Layer 1D: 전류 대시 시머
-  ctx.beginPath();
-  ctx.moveTo(from.x, from.y);
-  ctx.quadraticCurveTo(ctrl.x, ctrl.y, to.x, to.y);
-  ctx.lineWidth = Math.max(0.9, baseLineWidth * 0.65);
-  ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(0.78, (isTrace ? 0.5 : 0.24) + burst * 0.22).toFixed(3)})`;
-  ctx.setLineDash([isTrace ? 12 : 8, isTrace ? 9 : 11]);
-  ctx.lineDashOffset = -direction * phase * 44;
+  // Layer 1D: White-Hot Current Shimmer
+  traceCubicPath(ctx, p0, c1, c2, p3);
+  ctx.lineWidth = Math.max(1.1, w * 0.52);
+  ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(0.88, (0.52 + burst * 0.32) * style.energyScale).toFixed(3)})`;
+  ctx.setLineDash([14, 10]);
+  ctx.lineDashOffset = -direction * phase * 72;
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Layer 2: 3~5개 white-hot 방사형 그라데이션 플라즈마 패킷 + 6단 테이퍼 꼬리
-  const packetCount = isTrace ? 5 : arc.weight >= 4 || burst > 0.25 ? 4 : 3;
-  const travelSign = isTrace ? -1 : 1;
+  // Layer 2: 5~8개 고에너지 플라즈마 혜성 (미세 매크로/중립은 2개)
+  const packetCount = style.isSubtleMacro
+    ? 2
+    : Math.min(8, Math.max(5, 5 + Math.floor(safeWeight / 2) + (burst > 0.3 ? 2 : 0) + (isTrace ? 1 : 0)));
   for (let p = 0; p < packetCount; p++) {
     const pPhase = (phase + p / packetCount) % 1;
     const headU = isTrace ? 1 - pPhase : pPhase;
-    drawPlasmaPacket(ctx, from, ctrl, to, headU, travelSign, coreRgb, glowRgb, isTrace, burst);
+    drawPlasmaComet(ctx, p0, c1, c2, p3, headU, direction, style, isTrace, burst);
   }
 
-  // Layer 3: 출발 셀 에미터 + 확장 펄스 비콘 + 지뢰 헤일로 링
+  // Layer 3: 출발 셀 에미터 + 확장 펄스 비콘 + 지뢰 이중 링
   ctx.beginPath();
-  ctx.arc(from.x, from.y, isTrace ? 2.4 : 1.9, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(${coreRgb}, ${isTrace ? 0.92 : 0.7})`;
+  ctx.arc(p0.x, p0.y, 2.4, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(${style.coreRgb}, ${(0.92 * style.energyScale).toFixed(3)})`;
   ctx.fill();
 
   const beaconWave = (phase * 2) % 1;
-  const beaconRadius = 2.6 + beaconWave * (6.2 + burst * 4.2);
-  const beaconAlpha = (1 - beaconWave) * (isTrace ? 0.56 : 0.34 + burst * 0.26);
+  const beaconRadius = 3.2 + beaconWave * (9.5 + burst * 6.0);
+  const beaconAlpha = (1 - beaconWave) * (0.58 + burst * 0.28) * style.energyScale;
   ctx.beginPath();
-  ctx.arc(from.x, from.y, beaconRadius, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(${glowRgb}, ${beaconAlpha.toFixed(3)})`;
-  ctx.lineWidth = 1.25;
+  ctx.arc(p0.x, p0.y, beaconRadius, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(${style.glowRgb}, ${beaconAlpha.toFixed(3)})`;
+  ctx.lineWidth = 1.35;
   ctx.stroke();
 
   if (MINE_CELLS.has(arc.fromCellId)) {
     ctx.beginPath();
-    ctx.arc(from.x, from.y, 6.8, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(${MINE_RING_RGB}, 0.88)`;
-    ctx.lineWidth = 1.6;
+    ctx.arc(p0.x, p0.y, 8.0, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(${BEAR_CORE_RGB}, 0.92)`;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  }
+}
+
+/** Layer 4: 단일 수렴 오브 중심 충격파 링 & 좌(Green)/우(Red) 반구 강착 글로우를 그린다. */
+function drawOrbShockwavesAndAccretion(
+  ctx: CanvasRenderingContext2D,
+  target: ConvergenceTarget,
+  shockwaves: ShockwaveRing[],
+  bullEnergy: number,
+  bearEnergy: number,
+  t: number,
+): void {
+  for (let i = shockwaves.length - 1; i >= 0; i--) {
+    const ring = shockwaves[i];
+    const progress = (t - ring.bornMs) / ring.durationMs;
+    if (progress >= 1) {
+      shockwaves.splice(i, 1);
+      continue;
+    }
+    if (progress < 0) continue;
+
+    const ease = 1 - Math.pow(1 - progress, 3);
+    const r = 8 + ease * Math.max(4, ring.maxRadius - 8);
+    const alpha = Math.pow(1 - progress, 1.35) * 0.78 * ring.strength;
+    const lineWidth = Math.max(0.8, (3.4 - 2.1 * progress) * (0.8 + 0.5 * ring.strength));
+    const rgb = ring.polarity === "bull" ? BULL_CORE_RGB : BEAR_CORE_RGB;
+
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = lineWidth;
     ctx.stroke();
   }
 
-  // Layer 4: 허브 외곽 수용 포트 칼라 + 패킷 도착 동기화 충격파 리플
-  ctx.beginPath();
-  ctx.arc(to.x, to.y, isTrace ? 4.6 : 3.4, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(${coreRgb}, ${isTrace ? 0.78 : 0.48})`;
-  ctx.lineWidth = 1.3;
-  ctx.stroke();
+  const accretionR = Math.max(18, target.radius * 0.96);
+  const drawHemisphere = (
+    rgb: string,
+    energy: number,
+    startAngle: number,
+    endAngle: number,
+  ): void => {
+    const scale = Math.min(1, energy);
+    if (scale <= 0.01) return;
 
-  ctx.beginPath();
-  ctx.arc(to.x, to.y, isTrace ? 2.2 : 1.6, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(${coreRgb}, ${isTrace ? 0.95 : 0.76})`;
-  ctx.fill();
+    if (typeof ctx.createRadialGradient === "function") {
+      const grad = ctx.createRadialGradient(
+        target.x,
+        target.y,
+        accretionR * 0.3,
+        target.x,
+        target.y,
+        accretionR * 1.15,
+      );
+      grad.addColorStop(0, `rgba(${rgb}, ${(0.24 * scale).toFixed(3)})`);
+      grad.addColorStop(0.65, `rgba(${rgb}, ${(0.14 * scale).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.beginPath();
+      ctx.moveTo(target.x, target.y);
+      ctx.arc(target.x, target.y, accretionR * 1.15, startAngle, endAngle);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
 
-  const impactWave = (phase * packetCount) % 1;
-  const shockRadius = 3.5 + impactWave * (8.5 + burst * 5.0);
-  const shockAlpha = Math.pow(1 - impactWave, 1.3) * (isTrace ? 0.65 : 0.4 + burst * 0.28);
-  ctx.beginPath();
-  ctx.arc(to.x, to.y, shockRadius, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(${coreRgb}, ${shockAlpha.toFixed(3)})`;
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, accretionR, startAngle, endAngle);
+    ctx.strokeStyle = `rgba(${rgb}, ${(0.72 * scale).toFixed(3)})`;
+    ctx.lineWidth = 2.6 * (0.65 + 0.35 * scale);
+    ctx.stroke();
+  };
+
+  drawHemisphere(BULL_CORE_RGB, bullEnergy, 0.55 * Math.PI, 1.45 * Math.PI);
+  drawHemisphere(BEAR_CORE_RGB, bearEnergy, -0.45 * Math.PI, 0.45 * Math.PI);
 }
 
-export function FlowCanvas({ arcs, trace, paused = false }: FlowCanvasProps): JSX.Element {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const flows = useMemo(() => {
-    if (!trace) return arcs;
-    const burstLookup = new Map<string, { burst?: number; burstAtMs?: number }>();
-    for (const arc of arcs) {
-      if (arc.burst !== undefined || arc.burstAtMs !== undefined) {
-        burstLookup.set(arc.fromCellId, { burst: arc.burst, burstAtMs: arc.burstAtMs });
+/** Stage A (source-over clearRect) + Stage B (destination-out 0.76 스크림) 외과적 가독성 마스크. */
+function applySurgicalReadabilityMasks(
+  ctx: CanvasRenderingContext2D,
+  geometry: GeometryCache,
+): void {
+  ctx.globalCompositeOperation = "source-over";
+
+  const tb = geometry.topBarRect;
+  if (tb && tb.width > 0 && tb.height > 0) {
+    ctx.clearRect(tb.left, tb.top, tb.width, tb.height);
+  }
+
+  if (!geometry.hasConvergenceCore && geometry.hubRect) {
+    const hub = geometry.hubRect;
+    ctx.clearRect(
+      hub.left + 1,
+      hub.top + 1,
+      Math.max(0, hub.width - 2),
+      Math.max(0, hub.height - 2),
+    );
+    return;
+  }
+
+  const inset = 2;
+  for (const r of geometry.shieldRects) {
+    const cw = Math.max(0, r.width - inset * 2);
+    const ch = Math.max(0, r.height - inset * 2);
+    if (cw > 0 && ch > 0) {
+      ctx.clearRect(r.left + inset, r.top + inset, cw, ch);
+    }
+  }
+
+  if (geometry.textMaskRects.length > 0 || geometry.orbReadoutRect) {
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = "rgba(0, 0, 0, 0.76)";
+
+    for (const r of geometry.textMaskRects) {
+      if (r.width > 0 && r.height > 0 && typeof ctx.fillRect === "function") {
+        ctx.fillRect(r.left, r.top, r.width, r.height);
       }
     }
-    return trace.flows.map(
-      (flow): FlowArc => {
-        const inherited = burstLookup.get(flow.from_cell);
-        return {
-          fromCellId: flow.from_cell,
-          weight: flow.weight,
-          speedMs: flow.speed_ms,
-          polarity: flow.polarity,
-          trace: true,
-          ...(inherited ?? {}),
-        };
-      },
-    );
-  }, [trace, arcs]);
+
+    const rr = geometry.orbReadoutRect;
+    if (rr && rr.width > 0 && rr.height > 0) {
+      const cx = rr.left + rr.width * 0.5;
+      const cy = rr.top + rr.height * 0.5;
+      const rad = Math.min(28, Math.min(rr.width, rr.height) * 0.42);
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.globalCompositeOperation = "source-over";
+  }
+}
+
+type OptionalTraceFlowTruthKeys = "collection_status" | "collectionStatus" | "verified";
+
+type TraceFlowWithTruth = Omit<
+  TraceResponse["flows"][number],
+  Extract<keyof TraceResponse["flows"][number], OptionalTraceFlowTruthKeys>
+> & {
+  collection_status?: CellCollectionStatus | string | null;
+  collectionStatus?: CellCollectionStatus | string | null;
+  verified?: boolean;
+};
+
+function normalizeFlowStatus(
+  status?: string | null,
+): CellCollectionStatus | undefined {
+  if (status == null || status === "") return undefined;
+  if (status === "VERIFIED_LIVE" || status === "VERIFIED") return status;
+  return "ERROR";
+}
+
+export function FlowCanvas({ arcs, signalFlows, trace, paused = false }: FlowCanvasProps): JSX.Element {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drawStaticRef = useRef<(() => void) | null>(null);
+  const geometryDirtyRef = useRef<(() => void) | null>(null);
+
+  const flows = useMemo(() => {
+    const baseArcs = signalFlows ?? arcs ?? [];
+    if (!trace) return baseArcs;
+    const inheritedLookup = new Map<
+      string,
+      Pick<FlowArc, "burst" | "burstAtMs" | "collectionStatus" | "verified">
+    >();
+    for (const arc of baseArcs) {
+      inheritedLookup.set(arc.fromCellId, {
+        burst: arc.burst,
+        burstAtMs: arc.burstAtMs,
+        collectionStatus: arc.collectionStatus,
+        verified: arc.verified,
+      });
+    }
+    return trace.flows.map((flow): FlowArc => {
+      const rawFlow = flow as TraceFlowWithTruth;
+      const inherited = inheritedLookup.get(flow.from_cell);
+      const rawStatus = rawFlow.collectionStatus ?? rawFlow.collection_status;
+      return {
+        fromCellId: flow.from_cell,
+        weight: flow.weight,
+        speedMs: flow.speed_ms,
+        polarity: flow.polarity,
+        trace: true,
+        burst: inherited?.burst,
+        burstAtMs: inherited?.burstAtMs,
+        collectionStatus: normalizeFlowStatus(rawStatus) ?? inherited?.collectionStatus,
+        verified: rawFlow.verified ?? inherited?.verified,
+      };
+    });
+  }, [trace, arcs, signalFlows]);
 
   const arcsRef = useRef(flows);
   arcsRef.current = flows;
+
+  useEffect(() => {
+    geometryDirtyRef.current?.();
+    if (!paused) {
+      drawStaticRef.current?.();
+    }
+  }, [flows, paused]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -535,43 +894,60 @@ export function FlowCanvas({ arcs, trace, paused = false }: FlowCanvasProps): JS
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+
     let raf = 0;
     let disposed = false;
     let lastFrameMs: number | null = null;
     const phaseByCell = new Map<string, number>();
     const burstByCell = new Map<string, BurstState>();
+    const prevReportedBurstByCell = new Map<string, number>();
+    const lastRippleAtByPolarity = { bull: -Infinity, bear: -Infinity };
+    const shockwaves: ShockwaveRing[] = [];
+
     const geometry: GeometryCache = {
       dirty: true,
       lastMeasureMs: -Infinity,
       hubEl: null,
       hubRect: null,
+      coreEl: null,
+      coreRect: null,
+      orbEl: null,
+      orbReadoutEl: null,
+      orbReadoutRect: null,
+      target: null,
+      hasConvergenceCore: false,
       topBarEl: null,
       topBarRect: null,
+      shieldEls: [],
+      shieldRects: [],
+      textMaskEls: [],
+      textMaskRects: [],
       cellEls: new Map(),
       cellRects: new Map(),
+      cellErrorFlags: new Map(),
     };
 
-    const resize = (): void => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const pushShockwave = (ring: ShockwaveRing): void => {
+      if (shockwaves.length >= MAX_SHOCKWAVES) {
+        shockwaves.shift();
+      }
+      shockwaves.push(ring);
+    };
+
+    geometryDirtyRef.current = () => {
       geometry.dirty = true;
     };
-    resize();
-    window.addEventListener("resize", resize);
 
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(() => {
-        geometry.dirty = true;
-      });
-      observer.observe(document.body);
-    }
-
-    const draw = (t: number): void => {
+    const renderFrame = (t: number, staticSnapshot: boolean): void => {
       if (disposed) return;
-      const dt = lastFrameMs === null ? 0 : Math.min(64, Math.max(0, t - lastFrameMs));
+      const dt = staticSnapshot
+        ? 0
+        : lastFrameMs === null
+          ? 0
+          : Math.min(64, Math.max(0, t - lastFrameMs));
       lastFrameMs = t;
 
       const w = window.innerWidth;
@@ -579,60 +955,161 @@ export function FlowCanvas({ arcs, trace, paused = false }: FlowCanvasProps): JS
       ctx.clearRect(0, 0, w, h);
 
       const currentArcs = arcsRef.current;
-      if (!syncGeometryCache(geometry, currentArcs, t) || !geometry.hubRect) {
-        raf = requestAnimationFrame(draw);
+      if (!syncGeometryCache(geometry, currentArcs, t) || !geometry.hubRect || !geometry.target) {
+        if (!staticSnapshot && !reducedMotion) {
+          raf = requestAnimationFrame(drawLoop);
+        }
         return;
       }
 
       const hubRect = geometry.hubRect;
-      const hubCenter: Point2D = {
-        x: hubRect.left + hubRect.width * HUB_ANCHOR_BIAS,
-        y: hubRect.top + hubRect.height * HUB_ANCHOR_BIAS,
-      };
-      const isLocked = currentArcs.some((arc) => arc.trace === true);
+      const target = geometry.target;
+      const isLocked = currentArcs.some(
+        (arc) =>
+          arc.trace === true &&
+          (arc.collectionStatus === undefined || isVerifiedStatus(arc.collectionStatus)) &&
+          arc.verified !== false &&
+          geometry.cellErrorFlags.get(arc.fromCellId) !== true,
+      );
 
       drawHubTargetingFrame(ctx, hubRect, isLocked, t);
 
+      let bullEnergy = 0;
+      let bearEnergy = 0;
+
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+
       for (const arc of currentArcs) {
+        // Dual-Layer ERROR Suppression Gate
+        if (
+          (arc.collectionStatus !== undefined && !isVerifiedStatus(arc.collectionStatus)) ||
+          arc.verified === false ||
+          geometry.cellErrorFlags.get(arc.fromCellId) === true
+        ) {
+          continue;
+        }
+
         const cellRect = geometry.cellRects.get(arc.fromCellId);
         if (!cellRect) continue;
 
+        const style = classifyArcPolarity(arc);
         const burst = resolveArcBurst(arc, t, dt, burstByCell);
-        const baseSpeed = Math.max(220, arc.speedMs || 900);
-        const effectiveSpeed = baseSpeed / (1 + burst * 0.45);
+        const baseSpeed = Math.max(
+          style.isSubtleMacro ? 380 : 260,
+          (arc.speedMs || (style.isSubtleMacro ? 950 : 820)) /
+            (style.isSubtleMacro ? 1.0 : 1.35 + burst * 0.75),
+        );
         const prevPhase = phaseByCell.get(arc.fromCellId) ?? fnvSeed(arc.fromCellId);
-        const nextPhase = (prevPhase + dt / effectiveSpeed) % 1;
-        phaseByCell.set(arc.fromCellId, nextPhase);
+        const nextPhase = staticSnapshot ? 0.5 : (prevPhase + dt / baseSpeed) % 1;
+        if (!staticSnapshot) {
+          phaseByCell.set(arc.fromCellId, nextPhase);
+        }
 
-        drawFlowArc(ctx, arc, cellRect, hubRect, hubCenter, nextPhase, burst);
+        if (!style.isSubtleMacro && (style.kind === "bull" || style.kind === "bear")) {
+          const prevReported = prevReportedBurstByCell.get(arc.fromCellId) ?? 0;
+          if (!staticSnapshot && burst > prevReported + 0.15) {
+            pushShockwave({
+              bornMs: t,
+              durationMs: 960,
+              polarity: style.kind,
+              strength: Math.max(0.65, burst),
+              maxRadius: target.radius * 1.95,
+            });
+            pushShockwave({
+              bornMs: t + 135,
+              durationMs: 960,
+              polarity: style.kind,
+              strength: Math.max(0.5, burst * 0.85),
+              maxRadius: target.radius * 1.55,
+            });
+          }
+          prevReportedBurstByCell.set(arc.fromCellId, burst);
+
+          if (!staticSnapshot && dt > 0 && nextPhase < prevPhase) {
+            if (t - lastRippleAtByPolarity[style.kind] >= 180) {
+              lastRippleAtByPolarity[style.kind] = t;
+              pushShockwave({
+                bornMs: t,
+                durationMs: 720,
+                polarity: style.kind,
+                strength: 0.52,
+                maxRadius: target.radius * 1.38,
+              });
+            }
+          }
+        }
+
+        if (style.kind === "bull") {
+          bullEnergy += (0.28 + burst * 0.45) * style.energyScale;
+        } else if (style.kind === "bear") {
+          bearEnergy += (0.28 + burst * 0.45) * style.energyScale;
+        }
+
+        drawSkywayFlowArc(ctx, arc, cellRect, hubRect, target, nextPhase, burst, style);
       }
+
+      drawOrbShockwavesAndAccretion(ctx, target, shockwaves, bullEnergy, bearEnergy, t);
       ctx.restore();
 
-      // 허브 내부 및 상단 상태바 영역은 절대 선/입자가 침범하지 않도록 source-over 후처리 clearRect
-      ctx.globalCompositeOperation = "source-over";
-      ctx.clearRect(
-        hubRect.left + 1,
-        hubRect.top + 1,
-        Math.max(0, hubRect.width - 2),
-        Math.max(0, hubRect.height - 2),
-      );
-      const tb = geometry.topBarRect;
-      if (tb && tb.width > 0 && tb.height > 0) {
-        ctx.clearRect(tb.left, tb.top, tb.width, tb.height);
-      }
+      applySurgicalReadabilityMasks(ctx, geometry);
 
-      raf = requestAnimationFrame(draw);
+      if (!staticSnapshot && !reducedMotion) {
+        raf = requestAnimationFrame(drawLoop);
+      }
     };
 
-    if (!paused) raf = requestAnimationFrame(draw);
+    const drawLoop = (t: number): void => {
+      renderFrame(t, false);
+    };
+
+    drawStaticRef.current = () => {
+      if (reducedMotion && !paused) {
+        renderFrame(performance.now(), true);
+      }
+    };
+
+    const applyCanvasSize = (redrawStatic: boolean): void => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      geometry.dirty = true;
+      if (redrawStatic && reducedMotion && !paused) {
+        renderFrame(performance.now(), true);
+      }
+    };
+    const handleWindowResize = (): void => applyCanvasSize(true);
+    applyCanvasSize(false);
+    window.addEventListener("resize", handleWindowResize);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => {
+        geometry.dirty = true;
+        if (reducedMotion && !paused) {
+          renderFrame(performance.now(), true);
+        }
+      });
+      observer.observe(document.body);
+    }
+
+    if (!paused) {
+      if (reducedMotion) {
+        renderFrame(performance.now(), true);
+      } else {
+        raf = requestAnimationFrame(drawLoop);
+      }
+    }
 
     return () => {
       disposed = true;
+      drawStaticRef.current = null;
+      geometryDirtyRef.current = null;
       cancelAnimationFrame(raf);
       observer?.disconnect();
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", handleWindowResize);
     };
   }, [paused]);
 
