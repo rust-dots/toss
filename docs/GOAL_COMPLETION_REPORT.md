@@ -234,15 +234,15 @@ Wave 10은 3대 Council 통합 명세(`Council 1` 초단순 3-Zone 허브 & 토�
    - `RadialWindow.tsx` 는 미수집/키미설정/실패 셀에서 기존 `"감시 대기"` / `"수급 대기"` 위장 문구를 제거하고 `-45deg` 적색 폴트 해치와 `ERROR` 배지 + 한국어 사유(`키 없음`/`회로 개방`/`수집 실패` 등)를 표시한다.
    - `scripts/verify_e2e_cockpit.mjs` 는 `--phase3` 호환성을 유지한 채 Step 1(100셀 truth + `global_money_flow`), Step 3(`1..=2` & 비적격 티커 0건), Step 15(Wave 10 수동 주문 브리핑 문구 수용), Step 17(`prime_value_volume_picks`/`lead_picks <= 2` & 블루칩 전용), Step 18(`order-readiness` 세션 필드 + `GET /api/v1/account/summary` + `POST /api/v1/toss/credentials` 400 미변조·무시크릿)을 검증하도록 갱신했다.
 
-### 6.2 Wave 10 통합 게이트 실측 결과 (병합 후 최종 게이트 실행 대기)
+### 6.2 Wave 10 통합 게이트 실측 결과 (`main @ aaf9d9c`)
 
 | 검증 항목 | 명령 / 대상 | 실측 결과 |
 | :--- | :--- | :--- |
-| **Rust 포맷·린트·워크스페이스 테스트** | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` | `pending coordinator final gate run after merge` |
-| **프론트엔드 테스트·빌드** | `npm --prefix ui test && npm --prefix ui run build` | `pending coordinator final gate run after merge` |
-| **Tauri v2 셸 검증·빌드** | `src-tauri` `cargo fmt` / `clippy` / `test` / `build --release` | `pending coordinator final gate run after merge` |
-| **Zero Unattended Guard** | `node scripts/verify_zero_order_surface.mjs` | `pending coordinator final gate run after merge` |
-| **라우트·실데이터 품질** | `node scripts/verify_routes.mjs --strict-100cells`, `node scripts/verify_data_quality.mjs` | `pending coordinator final gate run after merge` |
-| **라이브 E2E 18단계 (Wave 10 게이트)** | `cockpit-server.exe` + `node scripts/verify_e2e_cockpit.mjs` | `pending coordinator final gate run after merge` |
-| **WebView2 이중 뷰포트 CDP** | `radial-cockpit-tauri.exe` (`1480×920` & `3462×1390`, 3-Zone·`convergence-orb`·셀 `ERROR` 실측) | `pending coordinator final gate run after merge` |
+| **Rust 포맷·린트·워크스페이스 테스트** | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` | 경고 0건, **439 passed, 0 failed, 1 ignored** (`cockpit-app` 42, `cockpit-collector` 57, `cockpit-core` 84, `cockpit-engine` 103, `cockpit-parsers` 89, `cockpit-toss` 64) |
+| **프론트엔드 테스트·빌드** | `npm --prefix ui test && npm --prefix ui run build` | **11 files · 132/132 passed**, Vite **52 modules (796ms)** |
+| **Tauri v2 셸 검증·빌드** | `src-tauri` `cargo fmt` / `clippy` / `test` / `build --release` | `fmt` / `clippy` OK, **17/17 passed** (`2` unit + `15` contract), release build **`radial-cockpit-tauri.exe` (`19,075,584` bytes)** |
+| **Zero Unattended Guard** | `node scripts/verify_zero_order_surface.mjs` | **157 files (105 text / 52 JSON), 73,594 lines, 0 violations** |
+| **라우트·실데이터 품질** | `node scripts/verify_routes.mjs --strict-100cells`, `node scripts/verify_data_quality.mjs` | **PASS** (`40/40` specs, `100/100` cells, `25/25` live OK, `READY_NO_KEY 19/19 100%`, Soft Error `0`) |
+| **라이브 E2E 18단계 (Wave 10 게이트)** | `cockpit-server.exe` + `node scripts/verify_e2e_cockpit.mjs` | **PASS 18 / FAIL 0 / SKIP 0 (1794ms)** (KOSPI `2<=2` 추천, `global_money_flow`, 계좌요약 `200`, 빈자격증명 `400`, 수동 5중 게이트 통과) |
+| **WebView2 이중 뷰포트 CDP** | `radial-cockpit-tauri.exe` (`1480×920` & `3462×1390`, `13/13` views + Toss 연결 모달) | **`totalOverflows=0`, `totalOverlaps=0`, `totalNoticeClipped=0`, `badCells=0`, `badWindowHealth=0`, `overPicked=0`, `forbiddenPicks=0`, `standbyHits=0`, `contradictoryHits=0`, `consoleErrors=[]`, `exceptions=[]`, 라이브 셀 `VERIFIED 73 / ERROR 27`, `호재 20 : 악재 11`** |
 
