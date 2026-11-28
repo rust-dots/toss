@@ -250,7 +250,8 @@ fn default_negation_markers() -> Vec<String> {
         "확정된 바 없",
         "결정된 바 없",
         "일절",
-        "부정",
+        "추진 사실 없",
+        "루머 일축",
         // Wave 4: broader false-negative protection. These catch the common
         // wire-service phrasings that turn a bad headline into a denial
         // (e.g. "감사의견 적정… 무혐의" style myth-busting wires).
@@ -385,6 +386,14 @@ mod tests {
             f.evaluate("Company X dismisses report of CB delisting")
                 .blocked
         );
+        // A real negative adjective is not a denial. `부정` used to be a
+        // marker and dropped headlines such as this one.
+        let negative = f.evaluate("카카오 유상증자 부정적");
+        assert!(negative.has_mine_keyword());
+        assert!(!negative.has_negation);
+        assert!(!negative.blocked);
+        assert!(f.evaluate("카카오 유상증자 루머 일축").blocked);
+        assert!(f.evaluate("XX전자 유상증자 추진 사실 없다").blocked);
         // Real mines without any denial phrasing still pass.
         assert!(!f.evaluate("OO전자, 1,000억 유상증자 결정").blocked);
         assert!(

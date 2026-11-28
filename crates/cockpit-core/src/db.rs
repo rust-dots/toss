@@ -576,6 +576,7 @@ impl Db {
                 replace_hint_reason  TEXT,
                 active               INTEGER NOT NULL DEFAULT 1,
                 notes                TEXT,
+                is_focus             INTEGER NOT NULL DEFAULT 0,
                 registered_at        TEXT NOT NULL,
                 updated_at           TEXT NOT NULL
             );
@@ -666,6 +667,7 @@ impl Db {
             END;
             "#,
         )?;
+        self.ensure_watchlist_is_focus()?;
         // Seed all 100 cells so the UI can read a full grid from day one.
         let mut stmt = self.conn.prepare(
             "INSERT OR IGNORE INTO cell_state
@@ -681,6 +683,29 @@ impl Db {
                 let is_mine = matches!(&cell_id[..], "C09-06" | "C09-07") as i64;
                 stmt.execute(params![cell_id, window_id, row_idx, col_idx, is_mine])?;
             }
+        }
+        Ok(())
+    }
+
+    /// Adds `is_focus` on databases created before the column existed.
+    fn ensure_watchlist_is_focus(&self) -> Result<(), DbError> {
+        let mut stmt = self
+            .conn
+            .prepare("PRAGMA table_info(user_watchlist_holdings)")?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        let mut has_focus = false;
+        for name in names {
+            if name? == "is_focus" {
+                has_focus = true;
+                break;
+            }
+        }
+        if !has_focus {
+            self.conn.execute(
+                "ALTER TABLE user_watchlist_holdings
+                    ADD COLUMN is_focus INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
         }
         Ok(())
     }
@@ -1218,6 +1243,96 @@ impl Db {
         )?;
         let rows = stmt.query_map([], map_watchlist_holding)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Clears every holding's focus flag, then marks `ticker` (when `Some`)
+    /// as the only focused row. Returns how many rows were set to focused.
+    pub fn set_focus_holding_exclusive(&self, ticker: Option<&str>) -> Result<usize, DbError> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("UPDATE user_watchlist_holdings SET is_focus = 0", [])?;
+        let focused = if let Some(ticker) = ticker {
+            tx.execute(
+                "UPDATE user_watchlist_holdings SET is_focus = 1 WHERE ticker = ?1",
+                params![ticker],
+            )?
+        } else {
+            0
+        };
+        tx.commit()?;
+        Ok(focused)
+    }
+
+    /// Updates quantity, average price, and note on one watchlist row.
+    ///
+    /// `None` leaves that column unchanged. Returns `false` when `id` does
+    /// not exist. The `note` argument writes the `notes` column.
+    pub fn update_watchlist_holding_fields(
+        &self,
+        id: i64,
+        quantity: Option<i64>,
+        avg_price: Option<f64>,
+        note: Option<&str>,
+    ) -> Result<bool, DbError> {
+        let exists = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM user_watchlist_holdings WHERE id = ?1",
+                params![id],
+                |_| Ok(1i64),
+            )
+            .optional()?
+            .is_some();
+        if !exists {
+            return Ok(false);
+        }
+        let now = Utc::now().to_rfc3339();
+        if let Some(quantity) = quantity {
+            self.conn.execute(
+                "UPDATE user_watchlist_holdings
+                    SET quantity = ?2, updated_at = ?3
+                  WHERE id = ?1",
+                params![id, quantity, now],
+            )?;
+        }
+        if let Some(avg_price) = avg_price {
+            self.conn.execute(
+                "UPDATE user_watchlist_holdings
+                    SET avg_price = ?2, updated_at = ?3
+                  WHERE id = ?1",
+                params![id, avg_price, now],
+            )?;
+        }
+        if let Some(note) = note {
+            self.conn.execute(
+                "UPDATE user_watchlist_holdings
+                    SET notes = ?2, updated_at = ?3
+                  WHERE id = ?1",
+                params![id, note, now],
+            )?;
+        }
+        Ok(true)
+    }
+
+    /// Deletes recommended picks for `date` whose ticker is not in
+    /// `keep_tickers`. An empty keep-list deletes every pick on that date.
+    /// Returns the number of deleted rows.
+    pub fn delete_stale_picks_for_date(
+        &self,
+        date: &str,
+        keep_tickers: &[String],
+    ) -> Result<usize, DbError> {
+        let picks = self.recommended_picks_for_date(date)?;
+        let mut deleted = 0usize;
+        for pick in picks {
+            if keep_tickers.iter().any(|ticker| ticker == &pick.ticker) {
+                continue;
+            }
+            deleted += self.conn.execute(
+                "DELETE FROM recommended_picks WHERE id = ?1",
+                params![pick.id],
+            )?;
+        }
+        Ok(deleted)
     }
 
     /// Records the latest alert verdict for a watchlist row.
@@ -2407,5 +2522,89 @@ mod tests {
         assert!(db2.latest_hourly_snapshot().unwrap().is_none());
         drop(db2);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn focus_fields_and_stale_picks() {
+        let db = Db::open_in_memory().unwrap();
+        let now = "2026-11-28T00:00:00Z";
+        let samsung = db
+            .upsert_watchlist_holding(
+                "005930",
+                "삼성전자",
+                "HOLDING",
+                Some(10),
+                Some(70_000.0),
+                &[],
+                None,
+                now,
+            )
+            .unwrap();
+        db.upsert_watchlist_holding(
+            "000660",
+            "SK하이닉스",
+            "HOLDING",
+            Some(3),
+            Some(180_000.0),
+            &[],
+            None,
+            now,
+        )
+        .unwrap();
+        assert_eq!(db.set_focus_holding_exclusive(Some("005930")).unwrap(), 1);
+        let focus = |ticker: &str| -> i64 {
+            db.conn
+                .query_row(
+                    "SELECT is_focus FROM user_watchlist_holdings WHERE ticker = ?1",
+                    params![ticker],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(focus("005930"), 1);
+        assert_eq!(focus("000660"), 0);
+        assert_eq!(db.set_focus_holding_exclusive(Some("000660")).unwrap(), 1);
+        assert_eq!(focus("005930"), 0);
+        assert_eq!(focus("000660"), 1);
+        assert_eq!(db.set_focus_holding_exclusive(None).unwrap(), 0);
+        assert_eq!(focus("000660"), 0);
+
+        assert!(db
+            .update_watchlist_holding_fields(samsung.id, Some(12), None, Some("메모"))
+            .unwrap());
+        let row = db
+            .list_active_watchlist()
+            .unwrap()
+            .into_iter()
+            .find(|holding| holding.id == samsung.id)
+            .unwrap();
+        assert_eq!(row.quantity, Some(12));
+        assert_eq!(row.avg_price, Some(70_000.0));
+        assert_eq!(row.notes.as_deref(), Some("메모"));
+        assert!(!db
+            .update_watchlist_holding_fields(9_999, Some(1), None, None)
+            .unwrap());
+
+        let pick = |ticker: &str| RecommendedPick {
+            id: format!("pick-{ticker}"),
+            pick_date: "2026-11-28".into(),
+            ticker: ticker.into(),
+            company_name: "테스트".into(),
+            verdict: "WATCH".into(),
+            rank: if ticker == "005930" { 1 } else { 2 },
+            evidence_cells: "C03-01".into(),
+            reference_price_low: None,
+            reference_price_high: None,
+            score_history_json: "[]".into(),
+        };
+        db.upsert_recommended_pick(&pick("005930")).unwrap();
+        db.upsert_recommended_pick(&pick("000660")).unwrap();
+        let deleted = db
+            .delete_stale_picks_for_date("2026-11-28", &["005930".to_string()])
+            .unwrap();
+        assert_eq!(deleted, 1);
+        let left = db.recommended_picks_for_date("2026-11-28").unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].ticker, "005930");
     }
 }
