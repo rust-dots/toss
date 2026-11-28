@@ -289,3 +289,45 @@ Wave 11은 실사용 스크린샷(`w11-ui-full.jpg` · `w11-ui-cells.jpg`)에서
 | **8** | **라이브 18단계 E2E 하네스** | `node scripts/verify_e2e_cockpit.mjs` (라이브 `cockpit-server.exe`) | **PASS 18 / FAIL 0 / SKIP 0**: `C01..C09` 오탐 `0`, `cells_error_count` 일치, `.env` 바이트 무변조, `account_seq: 0/-1/"0"` `400`, 생략 `dry_run` 비-`400`, `403 toss_ip_not_allowed`·시크릿 `0`건 | **PASS 18 / FAIL 0 / SKIP 0 (505ms)** — `WARMED`: `PUBLIC_KRX`, `live=1340`, `picks=2`, `C01..C09 ERROR=0`, `cells_error_count=6`, `total_scored=2`, `toss_ip_not_allowed` 403/200 일치, `.env` 미변조, 시크릿 0건 |
 | **9** | **이중 뷰포트 픽셀 가림 `0` 게이트 (HTTP + WebView2 CDP)** | `EXPECT_HEALTHY_DB=1 node scripts/verify_w11_pixel_occlusion.mjs` (`1480×920` & `3462×1390`, DPR `1/1.5/2`) | `occludedCanvasPixels === 0`, `maxProtectedAlpha === 0`, `activeSkywayCanvasPixels > 0`, `scrollOverflows === 0`, `badgeOverlaps === 0`, `truncatedCells === 0`, 4자간 오류 수 모순 `0` | **PASS (HTTP Edge 4/4 + WebView2 CDP `Edg/158.0.4370.45` 4/4)** — 8회 전수 **`occludedPx=0, maxAlpha=0, overflows=0, overlaps=0, truncated=0, C01..C09 ERROR=0`**; HTTP `V=94/E=5, skywayPx=13,393..56,298`; WebView2 `V=90/E=0, skywayPx=13,386..68,811` |
 | **10** | **Git 위생 & 시크릿 안전** | `git status --short && git diff --check` | `.env`, `data/*.db*`, `ui/dist/`, `target/`, 시크릿 리터럴 추적/스테이징 `0`건 | **PASS** — `.env`·DB·빌드 산출물 미추적 (`0`건), `git diff --check` 클린 |
+
+---
+
+## 8. Wave 12 — 2× 광폭 외곽 레일 · 100셀 무말줄임(Zero-Truncation) · 무탭 단일 화면 상황실 · 토스 키 재확인 & C10 실시간 진실 동기화
+
+Wave 12는 실사용 Tauri 스크린샷(`2242×1436`)에서 식별된 레일 협소(`343px`)·셀 제목 말줄임(`…`)·6탭 분할·C10 `검증 대기` 고착·토스 키 재입력 강제·검증 사이트 도메인 오매칭(`c07_`·`ECB`/`PCB`·`blockade`) 결함을 **3-Council(`W12A` · `W12B` · `W12C`)** 병렬 구현과 **3중 뷰포트 × 다중 DPR(HTTP 7종 + 네이티브 WebView2 CDP 7종 = 14회)** 게이트로 완치한다.
+
+### 8.1 3-Council 구현 분담 요약 (W12A · W12B · W12C)
+
+| 작업 | 에이전트 | 핵심 해결 대상 & 구현 내용 |
+| :--- | :--- | :--- |
+| **W12A** | 백엔드 (Rust + Tauri) | `GET /api/v1/account/summary?refresh=1` 캐시 우회 라이브 프로브, `account/summary` & `order-readiness` `keys_configured` 불리언 계약(시크릿 0건), `DirtyCellDto` `collection_status`/`collection_reason_code`/`collection_reason_ko`/`verified_sources`/`last_verified_at` 직렬화 및 `C10` 시세/수급 진실 변경 시 dirty 마킹, `src-tauri` `exe` 상위 경로 `find_dev_root_from`, `catalog.rs` ASCII 경계 매칭 + 비지뢰 폴백 및 도메인 스코핑(`c07_`/`ECB`/`PCB`/`blockade` 오매칭 차단·DB 정화) |
+| **W12B** | 프론트엔드 (UI + Vitest) | 3중 뷰포트 대응 `~2×` 광폭 외곽 레일 & 컴팩트 허브, `100/100` `.cell-name` 무말줄임(Zero-Truncation), `HubModeSwitcher` 6탭 제거 및 7대 모듈 단일 화면 동시 가시화(Zero-Scroll), `keysConfigured` 기반 1-클릭 `[연결 재확인]`(키 입력폼 기본 숨김), WS `dirty_cells` C10 실시간 동기화, 정갈한 다크글래스/플라즈마 도관 FX 및 `ui/src/test/` Vitest 보강 |
+| **W12C** | QA 하네스 & 보고서 | `scripts/verify_w11_pixel_occlusion.mjs` 3중 뷰포트(`1480×920`·`2242×1436`·`3462×1390`)·기하/무말줄임/무탭 7모듈/PNG IHDR/채도 Flow FX 게이트, `scripts/verify_e2e_cockpit.mjs` `keys_configured`·`?refresh=1`·`ts[cs]k_` 시크릿 스캐너·WS `dirty_cells` 진실 동기화·`C10` 라이브 전환·검증 사이트 도메인 정확성 게이트, 본 섹션 8 통합 보고서 |
+
+### 8.2 Wave 12 핵심 기술 불변식 & 3중 뷰포트 실측 좌표표
+
+| 뷰포트 (`width × height`) | DPR 범위 | Wave 11 레일 / 허브 폭 | Wave 12 목표·실측 레일 / 허브 폭 | `.cell-name` 말줄임 (`100/100`) | 스크롤 / 가림 픽셀 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`1480 × 920`** (표준 데스크톱) | `1.0`, `1.5` | `343px` / `750px` | 좌/우 각 `>= 440px` / 허브 `>= 480px` *(실측치 기입)* | `0`건 (`100/100` 완전 표시) | `0` / `0 px` |
+| **`2242 × 1436`** (실사용 Tauri 창) | `1.0`, `1.25`, `1.5` | `343px` / `1,516px` | 좌/우 각 `>= 640px` (`>=1.85×`) / 허브 `640px..880px` *(실측치 기입)* | `0`건 (`100/100` 완전 표시) | `0` / `0 px` |
+| **`3462 × 1390`** (울트라와이드) | `1.0`, `2.0` | `554px` / `2,310px` | 좌/우 각 `>= 960px` (`~2×`) / 허브 `920px..1,350px` *(실측치 기입)* | `0`건 (`100/100` 완전 표시) | `0` / `0 px` |
+
+1. **100셀 무말줄임(Zero-Truncation) 이중 판정**: `el.scrollWidth/Height`, 부모/글자 `Range` `DOMRect` 포함 검사, 형제 배지 비겹침에 더해 오프스크린 비클램프 측정 프로브로 `-webkit-line-clamp`·`text-overflow: ellipsis` 숨김 절단까지 `0`건 검증.
+2. **무탭(Tabless) 7대 모듈 단일 화면 완결성**: `.hub-tabs`/`hub-mode-switcher` DOM 0건, 계좌 요약 · 1H 정세/수급 · 전진 채점 & 커넥터 헬스 · 수렴 코어 & 속보 · KOSPI 대형주 후보 · 토스 수동 주문 · 보유/감시 대응책 7모듈 동시 뷰포트 내 렌더링 + Zero-Scroll + 채도 있는 에메랄드/크림슨 플라즈마 도관 유지.
+3. **토스 키 재확인 & 시크릿 무노출 계약**: `keys_configured` 불리언 일관성 계약, `?refresh=1` 캐시 우회(`Cache-Control: no-store` 및 `as_of` 갱신) 실증, `ts[cs]k_` 패턴 `0`건, `.env` 바이트 무변조, `ANY /api/orders*` HTTP `403` 및 `verify_zero_order_surface.mjs` 위반 `0`건 유지.
+4. **`C10` WS `dirty_cells` 실시간 진실 동기화 & 도메인 정확성**: `DirtyCellDto` 의 `collection_status`·`collection_reason_code`·`collection_reason_ko`·`verified_sources`·`last_verified_at` 직렬화로 부트 `검증 대기` 고착 제거 및 `C01..C06`/`C08..C10` 내 `c07_`·`ECB`/`PCB`·`blockade` 오매칭 `0`건 검증.
+
+### 8.3 Wave 12 10대 통합 검증 게이트 매트릭스 (`main @ <merge-sha>`)
+
+| # | 검증 게이트 | 실행 명령 | Wave 12 통과 기준 | 실측 결과 |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **Rust 포맷 & Clippy** | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings` | `0` diffs, `0` warnings (`exit 0`) | `<실측 기록>` |
+| **2** | **Rust 워크스페이스 테스트** | `cargo test --workspace` | 전 테스트 PASS (`0 failed`), `?refresh=1`·`keys_configured`·`DirtyCellDto` 진실·도메인 경계 매칭 포함 | `<실측 기록>` |
+| **3** | **UI Vitest & 프로덕션 빌드** | `npm --prefix ui test && npm --prefix ui run build` | 전 파일 PASS (`0 failed`), 무탭·`keysConfigured`·`C10` 동기화 포함, `tsc && vite build` `exit 0` | `<실측 기록>` |
+| **4** | **Tauri v2 셸 게이트** | `cargo fmt/clippy/test/build --release --manifest-path src-tauri/Cargo.toml` | 경고 `0`, 22 IPC(`19` 읽기 + `3` 수동) 계약 PASS, `find_dev_root_from` 포함, release 빌드 완료 | `<실측 기록>` |
+| **5** | **Zero Unattended Guard** | `node scripts/verify_zero_order_surface.mjs` | 위반 `0`건 (`exit 0`), `ManualOrderWindow.tsx` 타이머 `0`건 | `<실측 기록>` |
+| **6** | **40커넥터 & 100셀 라우트 감사** | `node scripts/verify_routes.mjs --strict-100cells` | 스펙 `40/40`, `100/100` 셀 커버, 무키 라이브 HTTP `200` | `<실측 기록>` |
+| **7** | **실데이터 품질 감사** | `node scripts/verify_data_quality.mjs` | `READY_NO_KEY` `19/19 (100%)`, Soft Error `0`, 파싱 오류 `0` | `<실측 기록>` |
+| **8** | **라이브 18단계 E2E 하네스** | `node scripts/verify_e2e_cockpit.mjs` | **PASS 18 / FAIL 0 / SKIP 0**, `keys_configured`·`?refresh=1`·WS `dirty_cells` 진실·`C10` 라이브 전환·도메인 정확성(`c07_`/`ECB`/`PCB`/`blockade` `0`건)·시크릿 `0`·`.env` 무변조 | `<실측 기록>` |
+| **9** | **3중 뷰포트 × 다중 DPR 픽셀·기하·무말줄임 게이트** | `EXPECT_HEALTHY_DB=1 node scripts/verify_w11_pixel_occlusion.mjs --screenshots-dir ...` (`HTTP 7회 + WebView2 CDP 7회 = 14회`) | 14회 전수 `occludedPx=0`, `maxAlpha=0`, 2× 레일/허브 폭 준수, `.cell-name` 잘림 `0/100`, 무탭 7모듈 동시 가시, `overflow=0`, `overlap=0`, 4자간 오류 수 일치, PNG IHDR·채도 Flow FX 검증 통과 | `<실측 기록>` |
+| **10** | **Git 위생 & 시크릿 안전** | `git status --short && git diff --check` | `.env`·DB·빌드 산출물 미추적 (`0`건), `git diff --check` 클린 | `<실측 기록>` |
