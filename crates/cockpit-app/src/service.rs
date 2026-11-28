@@ -2718,9 +2718,21 @@ impl CockpitService {
 
         let (signals, holdings, rich_picks, latest_snap) = {
             let db = self.db.lock().unwrap();
-            let signals = db
+            let mut signals = db
                 .list_recent_evidence_for_cells(&cell_refs, 200)
                 .unwrap_or_default();
+            let mine_signals = db
+                .list_recent_evidence_for_cells(&["C09-06", "C09-07"], 100)
+                .unwrap_or_default();
+            if !mine_signals.is_empty() {
+                let mut seen_hashes: HashSet<String> =
+                    signals.iter().map(|r| r.item_hash.clone()).collect();
+                for row in mine_signals {
+                    if seen_hashes.insert(row.item_hash.clone()) {
+                        signals.push(row);
+                    }
+                }
+            }
             let holdings = db.list_active_watchlist().unwrap_or_default();
             let rich_picks = db.list_rich_picks_for_date(&today).unwrap_or_default();
             let latest_snap = db.latest_hourly_snapshot().ok().flatten();
@@ -2974,18 +2986,11 @@ impl CockpitService {
                 return Err(ManualOrderServiceError::simple(409, "dart_fail_closed"));
             }
 
-            let catalog = Catalog::default_embedded();
-            let all_cell_ids: Vec<String> = catalog
-                .all_cells()
-                .iter()
-                .map(|c| c.cell_id.clone())
-                .collect();
-            let cell_refs: Vec<&str> = all_cell_ids.iter().map(String::as_str).collect();
             let signals = self
                 .db
                 .lock()
                 .unwrap()
-                .list_recent_evidence_for_cells(&cell_refs, 200)
+                .list_recent_evidence_for_cells(&["C09-06", "C09-07"], 100)
                 .unwrap_or_default();
             let verdict = {
                 let heatmap = self.heatmap.lock().unwrap();
@@ -3688,4 +3693,192 @@ fn load_latest_briefing(dir: &Path) -> Option<OpenBotBriefing> {
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct SignalSeed<'a> {
+        hash: &'a str,
+        site_id: &'a str,
+        category: &'a str,
+        title: &'a str,
+        cells: &'a [&'a str],
+        hints: &'a [&'a str],
+        polarity: f64,
+        quality_score: i64,
+        published_at: &'a str,
+    }
+
+    fn seed_signal_row(db: &cockpit_core::Db, seed: SignalSeed<'_>) {
+        let url = format!("https://dart.fss.or.kr/dsaf001/main.do?rcpNo={}", seed.hash);
+        db.upsert_raw_item(&RawItem {
+            id: seed.hash.to_string(),
+            site_id: seed.site_id.to_string(),
+            domain: "dart.fss.or.kr".to_string(),
+            title: seed.title.to_string(),
+            url: url.clone(),
+            published_at: seed.published_at.to_string(),
+            category: seed.category.to_string(),
+            payload_json: "{}".to_string(),
+        })
+        .unwrap();
+        db.upsert_raw_item_signal(&RawItemSignalRow {
+            item_hash: seed.hash.to_string(),
+            site_id: seed.site_id.to_string(),
+            category: seed.category.to_string(),
+            route_tier: "T0_OFFICIAL_REST".to_string(),
+            title: seed.title.to_string(),
+            url,
+            published_at: seed.published_at.to_string(),
+            cell_ids_json: serde_json::to_string(seed.cells).unwrap(),
+            ticker_hints_json: serde_json::to_string(seed.hints).unwrap(),
+            polarity: seed.polarity,
+            trust_weight: 0.95,
+            quality_score: seed.quality_score,
+            quality_grade: "A".to_string(),
+            cluster_u: 3,
+            ingested_at: seed.published_at.to_string(),
+        })
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn mine_signals_survive_global_200_cap_while_untagged_kind_spares_catalog() {
+        let mut service = CockpitService::boot_in_memory().expect("boot");
+        Arc::get_mut(&mut service).unwrap().toss_orders = None;
+
+        let active_time = DateTime::parse_from_rfc3339("2026-11-27T10:30:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        service.set_clock_override(Some(active_time));
+        service
+            .freshness
+            .lock()
+            .unwrap()
+            .record_success(active_time);
+        {
+            let mut prices = service.prices.lock().unwrap();
+            prices.insert("005930".to_string(), 70_000.0);
+            prices.insert("003670".to_string(), 150_000.0);
+        }
+
+        {
+            let db = service.db.lock().unwrap();
+            for i in 0..210 {
+                seed_signal_row(
+                    &db,
+                    SignalSeed {
+                        hash: &format!("bulk-c03-{i:03}"),
+                        site_id: "c03_trendforce",
+                        category: "C03",
+                        title: &format!("AI 반도체 DRAM/HBM 수급 뉴스 {i:03}"),
+                        cells: &["C03-01"],
+                        hints: &[],
+                        polarity: 0.75,
+                        quality_score: 99,
+                        published_at: "2026-11-27T01:29:00Z",
+                    },
+                );
+            }
+            seed_signal_row(
+                &db,
+                SignalSeed {
+                    hash: "tagged-mine-003670",
+                    site_id: "c09_opendart_list",
+                    category: "C09",
+                    title: "포스코퓨처엠 대규모 전환사채 발행 결정",
+                    cells: &["C09-06"],
+                    hints: &["003670"],
+                    polarity: -0.85,
+                    quality_score: 80,
+                    published_at: "2026-11-27T01:20:00Z",
+                },
+            );
+            seed_signal_row(
+                &db,
+                SignalSeed {
+                    hash: "untagged-kind-smallcap",
+                    site_id: "c09_krx_kind_today",
+                    category: "C09",
+                    title: "주권매매거래정지",
+                    cells: &["C09-07"],
+                    hints: &[],
+                    polarity: -1.0,
+                    quality_score: 80,
+                    published_at: "2026-11-27T01:21:00Z",
+                },
+            );
+        }
+
+        {
+            let mut hm = service.heatmap.lock().unwrap();
+            for (cell, pol) in [
+                ("C03-01", 0.80),
+                ("C06-04", 0.75),
+                ("C09-06", -0.85),
+                ("C09-07", -0.85),
+            ] {
+                hm.update_cell(
+                    cell.parse::<CellId>().unwrap(),
+                    AttentionInputs {
+                        independent_sources: 5,
+                        categories: 2,
+                        velocity_5m: 3,
+                        polarity: pol,
+                    },
+                );
+            }
+        }
+
+        let desk_c06 = service.compute_sector_desk(Some("C06")).expect("c06 desk");
+        let posco = desk_c06
+            .active_sector_stocks
+            .iter()
+            .find(|s| s.ticker == "003670")
+            .expect("003670 in C06");
+        assert_eq!(posco.highlight_tier, HighlightTier::MineBlocked);
+
+        let desk_c03 = service.compute_sector_desk(Some("C03")).expect("c03 desk");
+        let samsung = desk_c03
+            .active_sector_stocks
+            .iter()
+            .find(|s| s.ticker == "005930")
+            .expect("005930 in C03");
+        assert_ne!(samsung.highlight_tier, HighlightTier::MineBlocked);
+
+        let now_ms = active_time.timestamp_millis();
+        let blocked = service
+            .submit_manual_order_json(&json!({
+                "user_confirmed": true,
+                "confirmed_at_ms": now_ms,
+                "client_order_id": "svc-mine-003670",
+                "symbol": "003670",
+                "side": "BUY",
+                "order_type": "LIMIT",
+                "quantity": "1",
+                "price": "150000"
+            }))
+            .await
+            .expect_err("tagged 003670 BUY must be mine_blocked");
+        assert_eq!(blocked.status, 409);
+        assert_eq!(blocked.error, "mine_blocked");
+
+        let cleared = service
+            .submit_manual_order_json(&json!({
+                "user_confirmed": true,
+                "confirmed_at_ms": now_ms,
+                "client_order_id": "svc-clear-005930",
+                "symbol": "005930",
+                "side": "BUY",
+                "order_type": "LIMIT",
+                "quantity": "1",
+                "price": "70000"
+            }))
+            .await
+            .expect_err("untagged KIND must not block 005930 BUY; reaches Layer 4");
+        assert_eq!(cleared.status, 503);
+        assert_eq!(cleared.error, "toss_keys_missing");
+    }
 }
