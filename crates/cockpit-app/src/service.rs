@@ -24,16 +24,19 @@ use cockpit_core::{
     evaluate_signal_quality, AttentionInputs, CellId, Db, HourlySituationSnapshotRow,
     RawItemSignalRow, SignalQualityInput,
 };
+use cockpit_engine::breaking::{
+    evaluate_breaking_and_jarvis, BreakingEngineInput, BreakingFlashVerdict, JarvisCommandBriefing,
+};
 use cockpit_engine::jev::GateMode;
 use cockpit_engine::openbot::{read_briefing_verified, OpenBotBriefing};
-use cockpit_engine::playbook::build_holding_playbook_v2;
+use cockpit_engine::playbook::{build_holding_playbook_v2, HoldingPlaybook};
 use cockpit_engine::recommender::{
     generate_recommended_picks_v2, trace_ticker, PickPricingMeta, PickStatus, TickerMapEntry,
 };
 use cockpit_engine::scoring::{score_picks, PickScoreInput};
 use cockpit_engine::situation::{
-    compute_hourly_situation, CellSnapshotEntry, EvidenceHeadline, HourlySituationReport,
-    MarketRegime,
+    classify_heatmap_regime, compute_hourly_situation, CellSnapshotEntry, EvidenceHeadline,
+    HourlySituationReport, MarketRegime,
 };
 use cockpit_engine::timeline::{is_eod_alert_window, kst_phase_at, KstMarketPhase, KST_OFFSET_SEC};
 use cockpit_engine::watchlist::evaluate_holding_risks;
@@ -1485,7 +1488,7 @@ impl CockpitService {
     /// Computes advisory playbooks for every active watchlist/holding entry,
     /// without fabricating a `0.0%` P&L when no market price is available, and
     /// passing real 14-day ATR% plus the 15:18 KST EOD alert window flag.
-    pub fn holding_playbooks_json(&self) -> Result<Value, String> {
+    pub fn compute_holding_playbooks(&self) -> Result<Vec<HoldingPlaybook>, String> {
         let now = self.now_utc();
         let eod_window = is_eod_alert_window(now);
         let pick_date = kst_date_compact_at(now);
@@ -1601,10 +1604,122 @@ impl CockpitService {
             playbooks.push(playbook);
         }
 
+        Ok(playbooks)
+    }
+
+    /// JSON response wrapper for `GET /api/holdings/playbooks`.
+    pub fn holding_playbooks_json(&self) -> Result<Value, String> {
+        let playbooks = self.compute_holding_playbooks()?;
         Ok(json!({
             "ok": true,
             "playbooks": playbooks,
         }))
+    }
+
+    /// Computes real-time breaking-news stock verdicts and the JARVIS command briefing
+    /// using already-computed holding playbooks.
+    fn compute_breaking_and_jarvis_with_playbooks(
+        &self,
+        playbooks: &[HoldingPlaybook],
+    ) -> (JarvisCommandBriefing, Vec<BreakingFlashVerdict>) {
+        let now = self.now_utc();
+        let today = kst_date_compact_at(now);
+        let catalog = Catalog::default_embedded();
+        let all_cell_ids: Vec<String> = catalog
+            .all_cells()
+            .iter()
+            .map(|c| c.cell_id.clone())
+            .collect();
+        let cell_refs: Vec<&str> = all_cell_ids.iter().map(String::as_str).collect();
+
+        let (signals, raw_items_by_id, holdings, recommended_picks, latest_snap) = {
+            let db = self.db.lock().unwrap();
+            let signals = db
+                .list_recent_evidence_for_cells(&cell_refs, 160)
+                .unwrap_or_default();
+            let mut raw_map: HashMap<String, RawItem> = db
+                .list_recent_raw_items(160)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| (r.id.clone(), r))
+                .collect();
+            for sig in &signals {
+                if !raw_map.contains_key(&sig.item_hash) {
+                    if let Ok(Some(item)) = db.get_raw_item(&sig.item_hash) {
+                        raw_map.insert(item.id.clone(), item);
+                    }
+                }
+            }
+            let holdings = db.list_active_watchlist().unwrap_or_default();
+            let picks = db.list_rich_picks_for_date(&today).unwrap_or_default();
+            let snap = db.latest_hourly_snapshot().ok().flatten();
+            (signals, raw_map, holdings, picks, snap)
+        };
+
+        let site_domains: HashMap<String, String> = self
+            .specs
+            .iter()
+            .map(|s| (s.site_id.clone(), s.domain.clone()))
+            .collect();
+        let prices = self.prices.lock().unwrap().clone();
+        let atr_pcts = self.atr_pcts.lock().unwrap().clone();
+        let market_data_mode = self.market_data_mode.lock().unwrap().clone();
+        let (_, dart_fresh) = self.dart_state();
+        let kst_phase = self.kst_phase_name();
+        let eod_alert_window = is_eod_alert_window(now);
+        let snap_regime = latest_snap
+            .as_ref()
+            .and_then(|s| MarketRegime::from_str_lossy(&s.regime));
+
+        let heatmap = self.heatmap.lock().unwrap();
+        let live_regime = classify_heatmap_regime(&heatmap);
+        let regime =
+            if live_regime == MarketRegime::RiskOff || snap_regime == Some(MarketRegime::RiskOff) {
+                MarketRegime::RiskOff
+            } else if live_regime != MarketRegime::Neutral {
+                live_regime
+            } else {
+                snap_regime.unwrap_or(live_regime)
+            };
+
+        let input = BreakingEngineInput {
+            signals: &signals,
+            raw_items_by_id: &raw_items_by_id,
+            site_domains: &site_domains,
+            tickers: &self.ticker_entries,
+            heatmap: &heatmap,
+            prices: &prices,
+            atr_pcts: &atr_pcts,
+            holdings: &holdings,
+            regime,
+            kst_phase,
+            eod_alert_window,
+            market_data_mode: &market_data_mode,
+            dart_fresh,
+            recommended_picks: &recommended_picks,
+            pick_drafts: &[],
+            playbooks,
+            now,
+        };
+        evaluate_breaking_and_jarvis(&input)
+    }
+
+    /// Computes real-time breaking-news verdicts and the JARVIS command briefing.
+    pub fn compute_breaking_and_jarvis(
+        &self,
+    ) -> (JarvisCommandBriefing, Vec<BreakingFlashVerdict>) {
+        let playbooks = self.compute_holding_playbooks().unwrap_or_default();
+        self.compute_breaking_and_jarvis_with_playbooks(&playbooks)
+    }
+
+    /// JSON response payload for `GET /api/breaking`.
+    pub fn breaking_and_jarvis_json(&self) -> Value {
+        let (jarvis_briefing, breaking_flashes) = self.compute_breaking_and_jarvis();
+        json!({
+            "ok": true,
+            "jarvis_briefing": jarvis_briefing,
+            "breaking_flashes": breaking_flashes,
+        })
     }
 
     /// Upserts or updates a watchlist/holding entry:
@@ -2408,11 +2523,10 @@ impl CockpitService {
             .ok()
             .and_then(|v| v.get("latest").cloned())
             .unwrap_or(Value::Null);
-        let playbooks = self
-            .holding_playbooks_json()
-            .ok()
-            .and_then(|v| v.get("playbooks").cloned())
-            .unwrap_or_else(|| json!([]));
+        let playbooks_vec = self.compute_holding_playbooks().unwrap_or_default();
+        let (jarvis_briefing, breaking_flashes) =
+            self.compute_breaking_and_jarvis_with_playbooks(&playbooks_vec);
+        let playbooks = serde_json::to_value(&playbooks_vec).unwrap_or_else(|_| json!([]));
         let (q_total, grade_a, grade_b, avg_score) = quality_tuple;
         let market_data_mode = self.market_data_mode.lock().unwrap().clone();
         let picks_revision = self.picks_revision.load(Ordering::SeqCst);
@@ -2442,6 +2556,8 @@ impl CockpitService {
             },
             "hourly_situation": hourly_situation,
             "playbooks": playbooks,
+            "jarvis_briefing": jarvis_briefing,
+            "breaking_flashes": breaking_flashes,
         })
     }
 }

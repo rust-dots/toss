@@ -26,6 +26,7 @@
 //! (`entry_price_guide` etc. are display hints, not order parameters), per
 //! `docs/reports/abuji_data_contracts.md` §7.0.
 
+pub mod breaking;
 pub mod jev;
 pub mod openbot;
 pub mod playbook;
@@ -35,6 +36,11 @@ pub mod situation;
 pub mod timeline;
 pub mod watchlist;
 
+pub use breaking::{
+    build_jarvis_command_briefing, evaluate_breaking_and_jarvis, evaluate_breaking_flashes,
+    BreakingEngineInput, BreakingFlashVerdict, FlashStockSelection, JarvisCommandBriefing,
+    JARVIS_READ_ONLY_NOTICE_KO, MAX_BREAKING_FLASHES, TICK_BREAKING_FLASHES_LIMIT,
+};
 pub use jev::{GateMode, JevAction, JevGuardSnapshot, JevVerdict};
 pub use openbot::{BriefingCandidate, OpenBotBriefing, RejectedCandidate, SourceRef};
 pub use playbook::{
@@ -47,8 +53,8 @@ pub use recommender::{
 };
 pub use scoring::{score_picks, ForwardScoreSummary, PickScoreInput, ScoredRecord};
 pub use situation::{
-    compute_hourly_situation, CellDeltaItem, CellSnapshotEntry, EvidenceHeadline,
-    HourlySituationReport, MarketRegime, SectorShift,
+    classify_heatmap_regime, compute_hourly_situation, CellDeltaItem, CellSnapshotEntry,
+    EvidenceHeadline, HourlySituationReport, MarketRegime, SectorShift,
 };
 pub use timeline::{
     is_eod_alert_window, is_krx_trading_day_kst, is_pick_generation_allowed, kst_phase_at,

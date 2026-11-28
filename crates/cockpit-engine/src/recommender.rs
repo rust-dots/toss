@@ -189,7 +189,7 @@ fn aggregate_cells(heatmap: &Heatmap, cells: &[String]) -> CellAggregate {
 }
 
 /// True when a mine cell (`C09-06`/`C09-07`) carries bearish polarity (`<= -0.25`).
-fn mine_cells_lit(heatmap: &Heatmap, cells: &[String]) -> bool {
+pub(crate) fn mine_cells_lit(heatmap: &Heatmap, cells: &[String]) -> bool {
     cells.iter().any(|cell| {
         MINE_CELLS.contains(&cell.as_str())
             && cell
@@ -527,7 +527,7 @@ pub fn generate_recommended_picks(
 }
 
 /// Rounds a reference price to the 5-won grid typical for KRX quotes.
-fn round_price(p: f64) -> f64 {
+pub(crate) fn round_price(p: f64) -> f64 {
     if p <= 0.0 {
         return 0.0;
     }
