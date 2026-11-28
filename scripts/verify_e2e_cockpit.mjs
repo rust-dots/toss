@@ -56,6 +56,29 @@
  *       POST /api/pin {C03-02, 2.0} 후 GET /api/snapshot 재조회 시 C03-02.w_pin===2.0,
  *       이어서 weight 1.0 으로 원복하고 재조회로 확인.
  *
+ *   --- Wave 8 확장 (기본 실행에 포함, --phase3 선택 시 1~10만) ---
+ *   17. GET /api/snapshot 의 sector_desk: top_sector_id 가 C01..C09,
+ *       sectors.length===9, read_only_notice_ko 가 비어 있지 않은 문자열.
+ *       GET /api/sector-desk 와 GET /api/sector-desk?sector=C03 은 HTTP 200,
+ *       ok===true, sectors.length===9.
+ *       ?sector=C03 은 active_sector_id==="C03", active_sector_stocks.length>=1.
+ *       GET /api/sector-desk?sector=INVALID 는 HTTP 400, error==="invalid_sector".
+ *       active_sector_stocks 와 prime_value_volume_picks 중 downside_shield 가
+ *       있는 종목은 max_loss_pct 가 (0, 3.0001], risk_reward_ratio>=1.799,
+ *       stop < safe_entry < target, highlight_tier 가
+ *       PRIME_VALUE_VOLUME|SECTOR_LEADER|WAIT_PULLBACK|MINE_BLOCKED.
+ *   18. Toss 수동 주문 5중 게이트. 레거시 POST /api/orders 는 9단계가 계속 본다.
+ *       GET /api/toss/order-readiness?symbol=005930 → HTTP 200, ok===true,
+ *       manual_only===true, enabled 는 boolean,
+ *       window_notice_ko 는 사람 확인 문구.
+ *       user_confirmed:false → 403 manual_confirmation_required.
+ *       confirmed_at_ms 가 120초 과거 → 400 stale_confirmation.
+ *       005930 BUY LIMIT 가격 "55813" → 422 tick_misaligned.
+ *       enabled===false 일 때만 호가 정렬 가격 "55800" 수량 "1" 을 보내고
+ *       503 toss_keys_missing 을 확인한다. GET /api/toss/buying-power 도
+ *       같은 503 이다. enabled===true 이면 실주문과 buying-power 를 보내지 않고
+ *       enabled=true safety skip 으로 통과한다.
+ *
  * 서버 기동: docs/RUNBOOK_AND_QA.md 참조.
  *
  * Node 22 내장 모듈만 사용 (fetch 내장, WebSocket 은 Node 22 전역).
@@ -787,14 +810,226 @@ async function step16_marketModeAndPin() {
   record(16, name, "PASS", ms, `market_data_mode=${mode}, 100셀 w_pin 유한, C03-02 pin 2.0 스냅샷 보존 후 1.0 원복`);
 }
 
+// ---------------------------------------------------------------- Wave 8 확장 (단계 17~18)
+
+const SECTOR_IDS = new Set(["C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09"]);
+const SHIELD_TIERS = ["PRIME_VALUE_VOLUME", "SECTOR_LEADER", "WAIT_PULLBACK", "MINE_BLOCKED"];
+const WINDOW_NOTICE_KO = "사람이 확인한 뒤에만 토스 OpenAPI로 전송됩니다. 자동 주문은 없습니다.";
+
+function inspectSectorDeskShape(desk, label, problems) {
+  if (!desk || typeof desk !== "object" || Array.isArray(desk)) {
+    problems.push(`${label} 객체 없음`);
+    return;
+  }
+  if (!SECTOR_IDS.has(desk.top_sector_id)) {
+    problems.push(`${label}.top_sector_id=${JSON.stringify(desk.top_sector_id)} (기대 C01..C09)`);
+  }
+  const sectors = Array.isArray(desk.sectors) ? desk.sectors : null;
+  if (!sectors || sectors.length !== 9) {
+    problems.push(`${label}.sectors.length=${sectors ? sectors.length : "없음"} (기대 9)`);
+  }
+  if (typeof desk.read_only_notice_ko !== "string" || desk.read_only_notice_ko.length === 0) {
+    problems.push(`${label}.read_only_notice_ko 없음`);
+  }
+}
+
+/** downside_shield 가 있는 종목만 손실 상한·손익비·가격 순서·하이라이트를 본다. */
+function inspectDownsideShields(stocks, label, problems) {
+  if (!Array.isArray(stocks)) {
+    problems.push(`${label} 가 배열이 아님`);
+    return;
+  }
+  for (const [i, stock] of stocks.entries()) {
+    if (!stock || typeof stock !== "object" || stock.downside_shield == null) continue;
+    const shield = stock.downside_shield;
+    const where = `${label}[${i}]`;
+    if (typeof shield !== "object" || Array.isArray(shield)) {
+      problems.push(`${where}.downside_shield 객체 아님`);
+      continue;
+    }
+    const maxLoss = Number(shield.max_loss_pct);
+    if (!(maxLoss > 0 && maxLoss <= 3.0001)) {
+      problems.push(`${where}.max_loss_pct=${JSON.stringify(shield.max_loss_pct)}`);
+    }
+    const reward = Number(shield.risk_reward_ratio);
+    if (!(reward >= 1.799)) {
+      problems.push(`${where}.risk_reward_ratio=${JSON.stringify(shield.risk_reward_ratio)}`);
+    }
+    const stop = Number(shield.stop_loss_price_krw);
+    const entry = Number(shield.safe_entry_price_krw);
+    const target = Number(shield.target_price_krw);
+    if (!(stop < entry && entry < target)) {
+      problems.push(`${where} stop=${stop} entry=${entry} target=${target}`);
+    }
+    if (!SHIELD_TIERS.includes(stock.highlight_tier)) {
+      problems.push(`${where}.highlight_tier=${JSON.stringify(stock.highlight_tier)}`);
+    }
+    if (problems.length >= 8) break;
+  }
+}
+
+function inspectSectorDeskStocks(desk, label, problems) {
+  inspectDownsideShields(desk?.active_sector_stocks, `${label}.active_sector_stocks`, problems);
+  inspectDownsideShields(desk?.prime_value_volume_picks, `${label}.prime_value_volume_picks`, problems);
+}
+
+/** 17. snapshot.sector_desk + /api/sector-desk + C03 전환 + INVALID 거부 */
+async function step17_promisingSectorDesk() {
+  const name = "섹터 데스크 & 하방 실드";
+  const started = performance.now();
+  const problems = [];
+
+  const snap = await api("GET", "/api/snapshot");
+  if (snap.error || snap.status !== 200) {
+    problems.push(`snapshot HTTP ${snap.status} ${snap.error ?? ""}`);
+  } else {
+    inspectSectorDeskShape(snap.json?.sector_desk, "snapshot.sector_desk", problems);
+  }
+
+  const desk = await api("GET", "/api/sector-desk");
+  if (desk.error) {
+    problems.push(`GET /api/sector-desk 연결 실패: ${desk.error}`);
+  } else if (desk.status !== 200) {
+    problems.push(`GET /api/sector-desk HTTP ${desk.status}`);
+  } else {
+    const body = desk.json ?? {};
+    if (body.ok !== true) problems.push(`sector-desk.ok=${JSON.stringify(body.ok)}`);
+    inspectSectorDeskShape(body, "sector-desk", problems);
+    inspectSectorDeskStocks(body, "sector-desk", problems);
+  }
+
+  const c03 = await api("GET", "/api/sector-desk?sector=C03");
+  if (c03.error) {
+    problems.push(`sector=C03 연결 실패: ${c03.error}`);
+  } else if (c03.status !== 200) {
+    problems.push(`sector=C03 HTTP ${c03.status}`);
+  } else {
+    const body = c03.json ?? {};
+    if (body.ok !== true) problems.push(`C03.ok=${JSON.stringify(body.ok)}`);
+    inspectSectorDeskShape(body, "C03", problems);
+    if (body.active_sector_id !== "C03") {
+      problems.push(`C03.active_sector_id=${JSON.stringify(body.active_sector_id)} (기대 "C03")`);
+    }
+    const stocks = Array.isArray(body.active_sector_stocks) ? body.active_sector_stocks : null;
+    if (!stocks || stocks.length < 1) {
+      problems.push(`C03.active_sector_stocks.length=${stocks ? stocks.length : "없음"} (기대 >=1)`);
+    }
+    inspectSectorDeskStocks(body, "C03", problems);
+  }
+
+  const invalid = await api("GET", "/api/sector-desk?sector=INVALID");
+  if (invalid.error) {
+    problems.push(`sector=INVALID 연결 실패: ${invalid.error}`);
+  } else if (invalid.status !== 400 || invalid.json?.error !== "invalid_sector") {
+    problems.push(`sector=INVALID HTTP ${invalid.status}, error=${JSON.stringify(invalid.json?.error)} (기대 400 invalid_sector)`);
+  }
+
+  const ms = Math.round(performance.now() - started);
+  if (problems.length > 0) return record(17, name, "FAIL", ms, problems.join(", "));
+  const top = snap.json?.sector_desk?.top_sector_id;
+  const activeCount = Array.isArray(c03.json?.active_sector_stocks) ? c03.json.active_sector_stocks.length : 0;
+  record(17, name, "PASS", ms, `top_sector_id=${top}, sectors 9, C03 종목 ${activeCount}개, INVALID 400, 하방 실드 상한 충족`);
+}
+
+let manualOrderSeq = 0;
+
+/** 사람 확인 수동 주문 본문. 호출마다 client_order_id 가 달라진다. */
+function manualOrderPayload(overrides = {}) {
+  manualOrderSeq += 1;
+  const payload = {
+    symbol: "005930",
+    side: "BUY",
+    order_type: "LIMIT",
+    quantity: "1",
+    price: "55800",
+    user_confirmed: true,
+    confirmed_at_ms: Date.now(),
+    client_order_id: `e2e18${manualOrderSeq}${Date.now().toString(36)}`.slice(0, 36),
+    downside_acknowledged: true,
+  };
+  return { ...payload, ...overrides };
+}
+
+function expectGate(response, status, error, label, problems) {
+  if (response.error) {
+    problems.push(`${label} 연결 실패: ${response.error}`);
+    return;
+  }
+  if (response.status !== status || response.json?.error !== error) {
+    problems.push(`${label} HTTP ${response.status}, error=${JSON.stringify(response.json?.error)} (기대 ${status} ${error})`);
+  }
+}
+
+/**
+ * 18. 수동 주문 게이트.
+ * 정렬된 유효 주문과 buying-power 조회는 enabled===false 일 때만 보낸다.
+ * enabled===true 이면 실계좌로 나가지 않게 그 두 요청을 건너뛴다.
+ */
+async function step18_manualOrderGates() {
+  const name = "Toss 수동주문 5중 게이트";
+  const started = performance.now();
+  const problems = [];
+
+  const ready = await api("GET", "/api/toss/order-readiness?symbol=005930");
+  if (ready.error || ready.status !== 200) {
+    return record(18, name, "FAIL", ready.ms, `order-readiness HTTP ${ready.status} ${ready.error ?? ""} — 실주문 미전송`);
+  }
+  const readiness = ready.json ?? {};
+  if (readiness.ok !== true) problems.push(`ok=${JSON.stringify(readiness.ok)}`);
+  if (readiness.manual_only !== true) problems.push(`manual_only=${JSON.stringify(readiness.manual_only)}`);
+  const enabledKnown = typeof readiness.enabled === "boolean";
+  if (!enabledKnown) problems.push(`enabled=${JSON.stringify(readiness.enabled)} (기대 boolean)`);
+  if (readiness.window_notice_ko !== WINDOW_NOTICE_KO) {
+    problems.push(`window_notice_ko=${JSON.stringify(readiness.window_notice_ko)}`);
+  }
+  const enabled = enabledKnown ? readiness.enabled : null;
+
+  const unconfirmed = await api("POST", "/api/toss/manual-orders", manualOrderPayload({ user_confirmed: false }));
+  expectGate(unconfirmed, 403, "manual_confirmation_required", "미확인", problems);
+
+  const stale = await api("POST", "/api/toss/manual-orders", manualOrderPayload({ confirmed_at_ms: Date.now() - 120_000 }));
+  expectGate(stale, 400, "stale_confirmation", "만료확인", problems);
+
+  const misaligned = await api("POST", "/api/toss/manual-orders", manualOrderPayload({
+    price: "55813",
+    user_confirmed: true,
+    confirmed_at_ms: Date.now(),
+  }));
+  expectGate(misaligned, 422, "tick_misaligned", "호가이탈", problems);
+
+  let tail = "";
+  if (enabled === false) {
+    const aligned = await api("POST", "/api/toss/manual-orders", manualOrderPayload({
+      price: "55800",
+      quantity: "1",
+      downside_acknowledged: true,
+      user_confirmed: true,
+      confirmed_at_ms: Date.now(),
+    }));
+    expectGate(aligned, 503, "toss_keys_missing", "키없음", problems);
+    const power = await api("GET", "/api/toss/buying-power");
+    expectGate(power, 503, "toss_keys_missing", "buying-power", problems);
+    tail = "enabled=false, 정렬주문 503, buying-power 503";
+  } else if (enabled === true) {
+    tail = "enabled=true safety skip";
+  } else {
+    problems.push("enabled 불명 — 정렬 주문과 buying-power 미전송");
+    tail = "enabled 불명 safety skip";
+  }
+
+  const ms = Math.round(performance.now() - started);
+  if (problems.length > 0) return record(18, name, "FAIL", ms, `${problems.join(", ")}; ${tail}`);
+  record(18, name, "PASS", ms, `manual_only, 미확인 403, 만료 400, 호가 422, ${tail}`);
+}
+
 // ---------------------------------------------------------------- 메인
 
 async function main() {
-  // --phase3: 기존 Phase 3 (1~10단계)만 실행. 기본은 16단계 전부.
+  // --phase3: 기존 Phase 3 (1~10단계)만 실행. 기본은 18단계 전부.
   const PHASE3_ONLY = process.argv.includes("--phase3");
   const line = "─".repeat(88);
   console.log(line);
-  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "16단계 (Wave 6C 확장)"}`);
+  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "18단계 (Wave 8 확장)"}`);
   console.log(line);
   console.log(`  대상 REST : ${BASE_URL}`);
   console.log(`  대상 WS   : ${WS_URL}`);
@@ -818,6 +1053,8 @@ async function main() {
     await step14_qualityContract();
     await step15_jarvisBreaking();
     await step16_marketModeAndPin();
+    await step17_promisingSectorDesk();
+    await step18_manualOrderGates();
   }
   const totalMs = Math.round(performance.now() - started);
 
@@ -832,7 +1069,7 @@ async function main() {
     console.log(`  ${String(r.no).padEnd(4)} ${r.name.padEnd(34)} ${r.status.padEnd(6)} ${String(r.ms + "ms").padStart(8)}  ${r.detail}`);
   }
   console.log(line);
-  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " (16단계 전체)"}`);
+  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " — 18단계 (Wave 8 확장)"}`);
   console.log(line);
 
   if (fail > 0) {
