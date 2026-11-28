@@ -563,10 +563,13 @@ fn ingest_parsed(
 }
 
 /// Persists a single connector runtime health entry into the DB.
+///
+/// Returns the row that was written so the collector round can publish one
+/// cache snapshot. Callers that persist a single site do not publish.
 fn persist_health_one(
     service: &Arc<CockpitService>,
     h: &cockpit_collector::ConnectorRuntimeHealth,
-) {
+) -> cockpit_core::ConnectorHealthRow {
     let now_iso = service.now_utc().to_rfc3339();
     let (_, dart_fresh) = service.dart_state();
     let existing = service
@@ -607,13 +610,18 @@ fn persist_health_one(
         updated_at: now_iso,
     };
     let _ = service.db.lock().unwrap().upsert_connector_health(&row);
+    row
 }
 
-/// Persists scheduler health into the DB (40 rows).
+/// Persists scheduler health into the DB and publishes one cache snapshot.
 fn persist_health(service: &Arc<CockpitService>, scheduler: &CollectorScheduler) {
-    for h in scheduler.health.all() {
-        persist_health_one(service, &h);
-    }
+    let rows: Vec<cockpit_core::ConnectorHealthRow> = scheduler
+        .health
+        .all()
+        .iter()
+        .map(|health| persist_health_one(service, health))
+        .collect();
+    service.update_connector_health_cache(rows);
 }
 
 /// Circuit state DB string.

@@ -92,6 +92,19 @@ pub struct CellWindowEvent {
     pub cluster_u: u32,
 }
 
+/// In-memory connector health snapshot for the quiet-board summary.
+///
+/// Boot seeds `generation = 1` from the connector-health rows just written.
+/// The collector publishes a new snapshot once per round. The 4Hz broadcaster
+/// reads this cache and does not query SQLite for connector health.
+#[derive(Debug, Clone)]
+struct ConnectorSummaryCache {
+    /// Monotonic publish counter. The boot seed is generation `1`.
+    generation: u64,
+    /// Rows from the latest publish.
+    rows: Vec<ConnectorHealthRow>,
+}
+
 /// The shared cockpit runtime state.
 pub struct CockpitService {
     /// Root directory containing `connectors/`, `config/`, `ui/dist/`.
@@ -141,6 +154,8 @@ pub struct CockpitService {
     pub cell_window_events: Mutex<HashMap<CellId, Vec<CellWindowEvent>>>,
     /// Optional deterministic clock override for testing timeline & freshness gates.
     pub clock_override: Mutex<Option<DateTime<Utc>>>,
+    /// Connector health cache. This is not the `db` mutex.
+    connector_health_cache: Mutex<ConnectorSummaryCache>,
     /// Shared read-only Toss OpenAPI client (single `TokenManager` owner).
     pub toss_rest: Option<Arc<TossReadOnlyRestClient>>,
     /// Human-confirmed manual Toss OpenAPI client sharing `toss_rest`'s `TokenManager`.
@@ -226,6 +241,7 @@ impl CockpitService {
             .into_iter()
             .map(|r| (r.site_id.clone(), r))
             .collect();
+        let mut seeded_health = Vec::with_capacity(specs.len());
         for spec in &specs {
             let prev = existing_health.get(&spec.site_id);
             let key_ok = spec.auth_env.iter().all(|name| env_satisfied(name)) as i64;
@@ -251,6 +267,7 @@ impl CockpitService {
             };
             db.upsert_connector_health(&row)
                 .map_err(|e| format!("connector health seed failed: {e}"))?;
+            seeded_health.push(row);
         }
 
         // 5) Restore persisted heatmap cell states & cell pins from DB.
@@ -368,6 +385,10 @@ impl CockpitService {
             focus_ticker: Mutex::new(restored_focus),
             cell_window_events: Mutex::new(HashMap::new()),
             clock_override: Mutex::new(None),
+            connector_health_cache: Mutex::new(ConnectorSummaryCache {
+                generation: 0,
+                rows: Vec::new(),
+            }),
             toss_rest,
             toss_orders,
         };
@@ -390,6 +411,13 @@ impl CockpitService {
                 let _ = service.bootstrap_picks_force();
             }
             let _ = service.db.lock().unwrap().take_dirty_cells();
+        }
+
+        // Seed once from the rows built above. No second database read.
+        {
+            let mut cache = service.connector_health_cache.lock().unwrap();
+            cache.generation = 1;
+            cache.rows = seeded_health;
         }
 
         Ok(Arc::new(service))
@@ -417,6 +445,25 @@ impl CockpitService {
     /// Overrides the internal clock for deterministic lifecycle and freshness tests.
     pub fn set_clock_override(&self, at: Option<DateTime<Utc>>) {
         *self.clock_override.lock().unwrap() = at;
+    }
+
+    /// Replaces the connector health cache and bumps its generation by one.
+    pub fn update_connector_health_cache(&self, rows: Vec<ConnectorHealthRow>) {
+        let mut cache = self.connector_health_cache.lock().unwrap();
+        cache.generation = cache.generation.wrapping_add(1);
+        cache.rows = rows;
+    }
+
+    /// Quiet-board summary from the in-memory cache.
+    ///
+    /// Locks only the cache mutex, clones the rows, drops that lock, then
+    /// summarizes. Does not lock `db`.
+    pub fn connectors_summary_json(&self) -> Value {
+        let rows = {
+            let cache = self.connector_health_cache.lock().unwrap();
+            cache.rows.clone()
+        };
+        summarize_health_rows(&rows, self.now_utc())
     }
 
     /// Compact KST `YYYYMMDD` date for `self.now_utc()`.
@@ -2573,7 +2620,7 @@ impl CockpitService {
                 })
             })
             .collect();
-        let tracker_health = summarize_health_rows(&health);
+        let tracker_health = summarize_health_rows(&health, self.now_utc());
         let (dart_age, dart_ok) = self.dart_state();
         let picks = self.picks_json_value();
         let hourly_situation = self
@@ -3526,18 +3573,185 @@ fn format_hourly_history(rows: &[HourlySituationSnapshotRow]) -> Vec<Value> {
         .collect()
 }
 
-/// Summarizes connector health into the snapshot counters.
-fn summarize_health_rows(rows: &[ConnectorHealthRow]) -> Value {
-    let total = rows.len();
-    let ok = rows
+/// `true` when the connector is waiting on a missing key.
+fn row_is_waiting(row: &ConnectorHealthRow) -> bool {
+    row.key_configured == 0
+}
+
+/// `true` when the connector is closed, keyed, and not failing.
+fn row_is_ok(row: &ConnectorHealthRow) -> bool {
+    row.circuit_state == "CLOSED" && row.key_configured == 1 && row.consecutive_failures == 0
+}
+
+/// `true` when a keyed connector is open, half-open, or failing.
+fn row_is_error(row: &ConnectorHealthRow) -> bool {
+    row.key_configured == 1 && (row.circuit_state != "CLOSED" || row.consecutive_failures > 0)
+}
+
+/// Sort rank for error sites: `OPEN` first, then `HALF_OPEN`, then the rest.
+fn circuit_rank(state: &str) -> u8 {
+    match state {
+        "OPEN" => 0,
+        "HALF_OPEN" => 1,
+        _ => 2,
+    }
+}
+
+/// Counters shared by the global summary and one `Cxx` window.
+struct HealthTallies {
+    total: usize,
+    ok: usize,
+    verified_live_ok: usize,
+    error_count: usize,
+    waiting_key: usize,
+}
+
+fn tally_health<'a>(rows: impl Iterator<Item = &'a ConnectorHealthRow>) -> HealthTallies {
+    let mut tallies = HealthTallies {
+        total: 0,
+        ok: 0,
+        verified_live_ok: 0,
+        error_count: 0,
+        waiting_key: 0,
+    };
+    for row in rows {
+        tallies.total += 1;
+        if row_is_ok(row) {
+            tallies.ok += 1;
+            if row.last_success_at.is_some() {
+                tallies.verified_live_ok += 1;
+            }
+        }
+        if row_is_error(row) {
+            tallies.error_count += 1;
+        }
+        if row_is_waiting(row) {
+            tallies.waiting_key += 1;
+        }
+    }
+    tallies
+}
+
+/// Window status. `C10` stays `"quote"` unless that window has errors, so the
+/// shadow quote feed does not stall the window on a missing success.
+fn window_status(category: &str, tallies: &HealthTallies) -> &'static str {
+    if tallies.error_count > 0 {
+        return "error";
+    }
+    if category == "C10" {
+        return "quote";
+    }
+    let runnable = tallies.total.saturating_sub(tallies.waiting_key);
+    if runnable > 0 && tallies.verified_live_ok == runnable {
+        "verified"
+    } else {
+        "pending"
+    }
+}
+
+fn window_summary(category: &str, rows: &[ConnectorHealthRow]) -> Value {
+    let tallies = tally_health(rows.iter().filter(|row| row.category == category));
+    json!({
+        "total": tallies.total,
+        "ok": tallies.ok,
+        "verified_live_ok": tallies.verified_live_ok,
+        "error_count": tallies.error_count,
+        "waiting_key": tallies.waiting_key,
+        "status": window_status(category, &tallies),
+    })
+}
+
+/// Age in whole seconds, clamped at zero when `at` is in the future.
+fn success_age_sec(now: DateTime<Utc>, at: DateTime<Utc>) -> i64 {
+    (now - at).num_seconds().max(0)
+}
+
+/// Summarizes connector health into the snapshot counters plus quiet-board fields.
+fn summarize_health_rows(rows: &[ConnectorHealthRow], now: DateTime<Utc>) -> Value {
+    let tallies = tally_health(rows.iter());
+    let degraded = tallies
+        .total
+        .saturating_sub(tallies.ok + tallies.waiting_key);
+    let open_circuit_count = rows
         .iter()
-        .filter(|r| {
-            r.circuit_state == "CLOSED" && r.key_configured == 1 && r.consecutive_failures == 0
-        })
+        .filter(|row| row.circuit_state == "OPEN")
         .count();
-    let waiting_key = rows.iter().filter(|r| r.key_configured == 0).count();
-    let degraded = total.saturating_sub(ok + waiting_key);
-    json!({ "total": total, "ok": ok, "degraded": degraded, "waiting_key": waiting_key })
+
+    let mut error_rows: Vec<&ConnectorHealthRow> =
+        rows.iter().filter(|row| row_is_error(row)).collect();
+    error_rows.sort_by(|left, right| {
+        right
+            .consecutive_failures
+            .cmp(&left.consecutive_failures)
+            .then_with(|| {
+                circuit_rank(&left.circuit_state).cmp(&circuit_rank(&right.circuit_state))
+            })
+            .then_with(|| left.site_id.cmp(&right.site_id))
+    });
+    let error_sites: Vec<Value> = error_rows
+        .iter()
+        .take(8)
+        .map(|row| {
+            json!({
+                "site_id": row.site_id,
+                "category": row.category,
+                "circuit_state": row.circuit_state,
+                "consecutive_failures": row.consecutive_failures,
+                "last_failure_at": row.last_failure_at,
+            })
+        })
+        .collect();
+    let error_sites_omitted = tallies.error_count.saturating_sub(error_sites.len());
+
+    let mut parsed_successes: Vec<(DateTime<Utc>, &str)> = Vec::new();
+    for row in rows {
+        let Some(raw) = row.last_success_at.as_deref() else {
+            continue;
+        };
+        let Ok(stamp) = DateTime::parse_from_rfc3339(raw) else {
+            continue;
+        };
+        parsed_successes.push((stamp.with_timezone(&Utc), raw));
+    }
+    let (newest_success_at, newest_success_age_sec, max_success_age_sec) =
+        match parsed_successes.iter().max_by_key(|(at, _)| *at) {
+            None => (Value::Null, Value::Null, Value::Null),
+            Some((newest_at, newest_raw)) => {
+                let max_age = parsed_successes
+                    .iter()
+                    .map(|(at, _)| success_age_sec(now, *at))
+                    .max()
+                    .unwrap_or(0);
+                (
+                    Value::String((*newest_raw).to_string()),
+                    json!(success_age_sec(now, *newest_at)),
+                    json!(max_age),
+                )
+            }
+        };
+
+    let mut by_window = BTreeMap::new();
+    for index in 1..=10 {
+        let category = format!("C{index:02}");
+        let summary = window_summary(&category, rows);
+        by_window.insert(category, summary);
+    }
+
+    json!({
+        "total": tallies.total,
+        "ok": tallies.ok,
+        "degraded": degraded,
+        "waiting_key": tallies.waiting_key,
+        "verified_live_ok": tallies.verified_live_ok,
+        "error_count": tallies.error_count,
+        "open_circuit_count": open_circuit_count,
+        "error_sites": error_sites,
+        "error_sites_omitted": error_sites_omitted,
+        "newest_success_at": newest_success_at,
+        "newest_success_age_sec": newest_success_age_sec,
+        "max_success_age_sec": max_success_age_sec,
+        "by_window": by_window,
+    })
 }
 
 /// Maps watchlist rows to the API JSON contract without focus metadata.
@@ -3880,5 +4094,223 @@ mod tests {
             .expect_err("untagged KIND must not block 005930 BUY; reaches Layer 4");
         assert_eq!(cleared.status, 503);
         assert_eq!(cleared.error, "toss_keys_missing");
+    }
+
+    fn health_row(
+        site_id: &str,
+        category: &str,
+        circuit_state: &str,
+        consecutive_failures: i64,
+        key_configured: i64,
+        last_success_at: Option<&str>,
+    ) -> ConnectorHealthRow {
+        ConnectorHealthRow {
+            site_id: site_id.to_string(),
+            category: category.to_string(),
+            circuit_state: circuit_state.to_string(),
+            consecutive_failures,
+            key_configured,
+            last_success_at: last_success_at.map(str::to_string),
+            ..ConnectorHealthRow::default()
+        }
+    }
+
+    fn assert_summary_partition(summary: &Value) {
+        let total = summary["total"].as_u64().unwrap();
+        let ok = summary["ok"].as_u64().unwrap();
+        let degraded = summary["degraded"].as_u64().unwrap();
+        let waiting_key = summary["waiting_key"].as_u64().unwrap();
+        assert_eq!(ok + degraded + waiting_key, total);
+        assert!(summary["verified_live_ok"].as_u64().unwrap() <= ok);
+        let windows = summary["by_window"].as_object().unwrap();
+        let keys: Vec<&String> = windows.keys().collect();
+        let expected: Vec<String> = (1..=10).map(|index| format!("C{index:02}")).collect();
+        assert_eq!(keys, expected.iter().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn summarize_health_rows_enriches_windows_errors_and_success_age() {
+        let now = DateTime::parse_from_rfc3339("2026-11-28T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let empty = summarize_health_rows(&[], now);
+        assert_summary_partition(&empty);
+        assert!(empty["newest_success_at"].is_null());
+        assert!(empty["newest_success_age_sec"].is_null());
+        assert!(empty["max_success_age_sec"].is_null());
+        assert_eq!(empty["error_count"], 0);
+        assert_eq!(empty["open_circuit_count"], 0);
+        assert_eq!(empty["error_sites_omitted"], 0);
+        assert_eq!(empty["by_window"]["C01"]["status"], "pending");
+        assert_eq!(empty["by_window"]["C10"]["status"], "quote");
+
+        let mut rows = vec![
+            health_row(
+                "site_ok_fresh",
+                "C01",
+                "CLOSED",
+                0,
+                1,
+                Some("2026-11-28T12:00:00Z"),
+            ),
+            health_row(
+                "site_ok_old",
+                "C01",
+                "CLOSED",
+                0,
+                1,
+                Some("2026-11-28T00:00:00Z"),
+            ),
+            health_row(
+                "site_ok_bad_ts",
+                "C01",
+                "CLOSED",
+                0,
+                1,
+                Some("not-a-timestamp"),
+            ),
+            health_row("site_ok_nosucc", "C07", "CLOSED", 0, 1, None),
+            health_row("site_wait", "C08", "CLOSED", 0, 0, None),
+            health_row("site_wait_open", "C08", "OPEN", 4, 0, None),
+            health_row(
+                "site_future",
+                "C09",
+                "CLOSED",
+                0,
+                1,
+                Some("2026-11-29T00:00:00Z"),
+            ),
+            health_row(
+                "c10_shadow_feed",
+                "C10",
+                "CLOSED",
+                0,
+                1,
+                Some("2026-11-28T06:00:00Z"),
+            ),
+            health_row("e01", "C02", "OPEN", 10, 1, None),
+            health_row("e02a", "C02", "OPEN", 9, 1, None),
+            health_row("e02b", "C02", "OPEN", 9, 1, None),
+            health_row("e03", "C03", "HALF_OPEN", 9, 1, None),
+            health_row("e04", "C03", "CLOSED", 9, 1, None),
+            health_row("e05", "C04", "OPEN", 4, 1, None),
+            health_row("e06", "C04", "HALF_OPEN", 4, 1, None),
+            health_row("e07", "C05", "OPEN", 2, 1, None),
+            health_row("e08", "C05", "CLOSED", 2, 1, None),
+            health_row("e09", "C06", "OPEN", 1, 1, None),
+            health_row("e10", "C06", "HALF_OPEN", 1, 1, None),
+        ];
+        rows.iter_mut()
+            .find(|row| row.site_id == "e01")
+            .unwrap()
+            .last_failure_at = Some("2026-11-28T11:00:00Z".to_string());
+
+        let summary = summarize_health_rows(&rows, now);
+        assert_summary_partition(&summary);
+        assert_eq!(summary["total"], 19);
+        assert_eq!(summary["ok"], 6);
+        assert_eq!(summary["waiting_key"], 2);
+        assert_eq!(summary["degraded"], 11);
+        assert_eq!(summary["verified_live_ok"], 5);
+        assert_eq!(summary["error_count"], 11);
+        assert_eq!(summary["open_circuit_count"], 7);
+        assert_eq!(summary["newest_success_at"], "2026-11-29T00:00:00Z");
+        assert_eq!(summary["newest_success_age_sec"], 0);
+        assert_eq!(summary["max_success_age_sec"], 43_200);
+        assert_eq!(summary["error_sites_omitted"], 3);
+
+        let sites = summary["error_sites"].as_array().unwrap();
+        assert_eq!(sites.len(), 8);
+        assert!(sites.iter().all(|site| site.get("last_error").is_none()));
+        assert_eq!(sites[0]["site_id"], "e01");
+        assert_eq!(sites[0]["category"], "C02");
+        assert_eq!(sites[0]["circuit_state"], "OPEN");
+        assert_eq!(sites[0]["consecutive_failures"], 10);
+        assert_eq!(sites[0]["last_failure_at"], "2026-11-28T11:00:00Z");
+        assert_eq!(sites[1]["site_id"], "e02a");
+        assert_eq!(sites[2]["site_id"], "e02b");
+        assert_eq!(sites[3]["circuit_state"], "HALF_OPEN");
+        assert_eq!(sites[4]["circuit_state"], "CLOSED");
+        assert_eq!(sites[7]["site_id"], "e07");
+
+        assert_eq!(summary["by_window"]["C01"]["status"], "verified");
+        assert_eq!(summary["by_window"]["C01"]["verified_live_ok"], 3);
+        assert_eq!(summary["by_window"]["C02"]["status"], "error");
+        assert_eq!(summary["by_window"]["C02"]["error_count"], 3);
+        assert_eq!(summary["by_window"]["C07"]["status"], "pending");
+        assert_eq!(summary["by_window"]["C08"]["status"], "pending");
+        assert_eq!(summary["by_window"]["C08"]["waiting_key"], 2);
+        assert_eq!(summary["by_window"]["C09"]["status"], "verified");
+        assert_eq!(summary["by_window"]["C10"]["status"], "quote");
+        assert_eq!(summary["by_window"]["C10"]["ok"], 1);
+        let window_total: u64 = summary["by_window"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|window| window["total"].as_u64().unwrap())
+            .sum();
+        assert_eq!(window_total, 19);
+
+        let c10_waiting = summarize_health_rows(
+            &[health_row("c10_shadow_feed", "C10", "CLOSED", 0, 0, None)],
+            now,
+        );
+        assert_eq!(c10_waiting["by_window"]["C10"]["status"], "quote");
+        assert_eq!(c10_waiting["by_window"]["C10"]["waiting_key"], 1);
+
+        let c10_error = summarize_health_rows(
+            &[health_row("c10_shadow_feed", "C10", "OPEN", 1, 1, None)],
+            now,
+        );
+        assert_eq!(c10_error["by_window"]["C10"]["status"], "error");
+        assert_eq!(c10_error["error_count"], 1);
+        assert_eq!(c10_error["open_circuit_count"], 1);
+        assert_summary_partition(&c10_error);
+    }
+
+    #[test]
+    fn connector_health_cache_seeds_generation_one_without_replacing_snapshot() {
+        let service = CockpitService::boot_in_memory().expect("boot");
+        {
+            let cache = service.connector_health_cache.lock().unwrap();
+            assert_eq!(cache.generation, 1);
+            assert_eq!(cache.rows.len(), 40);
+        }
+        let summary = service.connectors_summary_json();
+        assert_summary_partition(&summary);
+        assert_eq!(summary["total"], 40);
+        assert_eq!(summary["error_count"], 0);
+        assert_eq!(summary["open_circuit_count"], 0);
+        assert_eq!(summary["verified_live_ok"], 0);
+        assert_eq!(summary["error_sites_omitted"], 0);
+        assert_eq!(summary["by_window"]["C10"]["status"], "quote");
+        assert!(summary["newest_success_at"].is_null());
+
+        let snapshot = service.snapshot_json();
+        assert_eq!(snapshot["connectors_summary"]["total"], 40);
+        assert_eq!(
+            snapshot["connectors_summary"]["by_window"]["C10"]["status"],
+            "quote"
+        );
+
+        service.update_connector_health_cache(vec![health_row(
+            "c10_shadow_feed",
+            "C10",
+            "OPEN",
+            2,
+            1,
+            None,
+        )]);
+        {
+            let cache = service.connector_health_cache.lock().unwrap();
+            assert_eq!(cache.generation, 2);
+            assert_eq!(cache.rows.len(), 1);
+        }
+        let updated = service.connectors_summary_json();
+        assert_eq!(updated["total"], 1);
+        assert_eq!(updated["error_count"], 1);
+        assert_eq!(updated["by_window"]["C10"]["status"], "error");
+        assert_summary_partition(&updated);
+        assert_eq!(service.snapshot_json()["connectors_summary"]["total"], 40);
     }
 }

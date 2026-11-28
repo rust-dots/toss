@@ -94,6 +94,9 @@ pub struct TickMessage {
     pub jarvis_briefing: Option<JarvisCommandBriefing>,
     /// Top real-time breaking-news stock selection verdicts (up to 8).
     pub breaking_flashes: Vec<BreakingFlashVerdict>,
+    /// Quiet-board connector summary. Set on dirty ticks only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connectors_summary: Option<Value>,
 }
 
 /// One dirty cell in a tick.
@@ -189,6 +192,7 @@ pub fn spawn_broadcaster(state: AppState) {
                 }),
                 jarvis_briefing: Some(jarvis_briefing),
                 breaking_flashes,
+                connectors_summary: Some(service.connectors_summary_json()),
             };
             let _ = tx.send(msg);
         }
@@ -496,6 +500,11 @@ async fn watchlist_delete(State(state): State<AppState>, Path(id): Path<i64>) ->
     }
 }
 
+/// `GET /api/health/summary` from the in-memory connector cache.
+async fn health_summary(State(state): State<AppState>) -> Json<Value> {
+    Json(state.service.connectors_summary_json())
+}
+
 /// `GET /api/health/connectors`.
 async fn health_connectors(State(state): State<AppState>) -> Response {
     match state.service.connector_health_json() {
@@ -585,6 +594,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/watchlist", get(watchlist_get).post(watchlist_post))
         .route("/api/watchlist/:id", delete(watchlist_delete))
         .route("/api/health/connectors", get(health_connectors))
+        .route("/api/health/summary", get(health_summary))
         .route("/api/scorecard", get(scorecard))
         .route("/api/replay/trigger", post(replay_trigger))
         .route("/api/shadow-cycle/run", post(replay_trigger))
