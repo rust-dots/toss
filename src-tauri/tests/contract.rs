@@ -630,8 +630,9 @@ fn icons_are_valid_rgba_assets() {
 }
 
 /// Zero Order Surface guard: tauri.conf.json and capabilities never declare
-/// an order surface; commands are only the 15 read/watch handlers (asserted
-/// in the unit test `assert_read_only_command_surface`).
+/// an order surface; commands are only the 16 read/watch handlers plus the 3
+/// explicit human-confirmed manual Toss commands (asserted in the unit test
+/// `assert_read_only_command_surface`).
 #[test]
 fn no_order_surface_in_manifests() {
     let conf = std::fs::read_to_string(root_path("tauri.conf.json")).unwrap();
@@ -644,4 +645,145 @@ fn no_order_surface_in_manifests() {
         !cap.contains("order"),
         "order surface leaked into capabilities"
     );
+}
+
+#[test]
+fn wave8_sector_desk_and_manual_toss_ipc_contracts() {
+    let desktop = Desktop::new();
+    let now_ms = desktop.service.now_utc().timestamp_millis();
+
+    let snapshot = desktop.call("get_initial_snapshot", json!({}));
+    assert!(snapshot["sector_desk"].is_object());
+    assert_eq!(
+        snapshot["sector_desk"]["sectors"].as_array().unwrap().len(),
+        9
+    );
+
+    let desk = desktop.call("get_sector_desk", json!({}));
+    assert_eq!(desk["ok"], true);
+    assert_eq!(desk["sectors"].as_array().unwrap().len(), 9);
+    assert!(desk["top_sector_id"].as_str().is_some());
+    assert!(desk["active_sector_stocks"].is_array());
+    assert!(!desk["read_only_notice_ko"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty());
+
+    let desk_c03 = desktop.call("get_sector_desk", json!({"sector": "c03"}));
+    assert_eq!(desk_c03["ok"], true);
+    assert_eq!(desk_c03["active_sector_id"], "C03");
+    assert_eq!(
+        desktop.invoke("get_sector_desk", json!({"sector": "C99"})),
+        Err(json!("invalid_sector"))
+    );
+
+    let readiness = desktop.call("get_toss_order_readiness", json!({"symbol": "005930"}));
+    assert_eq!(readiness["ok"], true);
+    assert_eq!(readiness["manual_only"], true);
+    assert_eq!(
+        readiness["window_notice_ko"],
+        "사람이 확인한 뒤에만 토스 OpenAPI로 전송됩니다. 자동 주문은 없습니다."
+    );
+    if std::env::var("TOSS_CLIENT_ID")
+        .unwrap_or_default()
+        .trim()
+        .is_empty()
+    {
+        assert_eq!(readiness["enabled"], false);
+    }
+
+    assert_eq!(
+        desktop.invoke(
+            "submit_manual_order",
+            json!({
+                "user_confirmed": false,
+                "confirmed_at_ms": now_ms,
+                "client_order_id": "tauri-test-001",
+                "symbol": "005930",
+                "side": "BUY",
+                "order_type": "LIMIT",
+                "time_in_force": "DAY",
+                "quantity": "1",
+                "price": "70000"
+            })
+        ),
+        Err(json!("manual_confirmation_required"))
+    );
+
+    assert_eq!(
+        desktop.invoke(
+            "submit_manual_order",
+            json!({
+                "user_confirmed": true,
+                "confirmed_at_ms": now_ms,
+                "client_order_id": "tauri-test-002",
+                "symbol": "005930",
+                "side": "BUY",
+                "order_type": "LIMIT",
+                "time_in_force": "DAY",
+                "quantity": "1",
+                "price": "70050"
+            })
+        ),
+        Err(json!("tick_misaligned"))
+    );
+
+    if std::env::var("TOSS_CLIENT_ID")
+        .unwrap_or_default()
+        .trim()
+        .is_empty()
+    {
+        let valid_px = desktop
+            .service
+            .prices
+            .lock()
+            .unwrap()
+            .get("005930")
+            .copied()
+            .map(|p| ((p as u64) / 100) * 100)
+            .filter(|&p| p > 0)
+            .unwrap_or(70_000);
+        assert_eq!(
+            desktop.invoke(
+                "submit_manual_order",
+                json!({
+                    "user_confirmed": true,
+                    "confirmed_at_ms": now_ms,
+                    "client_order_id": "tauri-test-003",
+                    "symbol": "005930",
+                    "side": "BUY",
+                    "order_type": "LIMIT",
+                    "time_in_force": "DAY",
+                    "quantity": "1",
+                    "price": valid_px.to_string(),
+                    "downside_acknowledged": true
+                })
+            ),
+            Err(json!("toss_keys_missing"))
+        );
+        assert_eq!(
+            desktop.invoke(
+                "cancel_manual_order",
+                json!({
+                    "order_id": "ord-1",
+                    "user_confirmed": false,
+                    "confirmed_at_ms": now_ms,
+                    "client_order_id": "tauri-cancel-001"
+                })
+            ),
+            Err(json!("manual_confirmation_required"))
+        );
+        assert_eq!(
+            desktop.invoke(
+                "cancel_manual_order",
+                json!({
+                    "order_id": "ord-1",
+                    "user_confirmed": true,
+                    "confirmed_at_ms": now_ms,
+                    "client_order_id": "tauri-cancel-002"
+                })
+            ),
+            Err(json!("toss_keys_missing"))
+        );
+    }
 }

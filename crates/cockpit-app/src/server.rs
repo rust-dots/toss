@@ -10,6 +10,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -25,7 +26,7 @@ use serde_json::{json, Value};
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::service::{CockpitService, BROADCAST_INTERVAL_MS};
+use crate::service::{CockpitService, ManualOrderServiceError, BROADCAST_INTERVAL_MS};
 
 /// Shared server state.
 #[derive(Clone)]
@@ -42,6 +43,19 @@ pub struct AppState {
 #[derive(Debug, Deserialize, Default)]
 struct PicksQuery {
     date: Option<String>,
+}
+
+/// Optional query params for `GET /api/sector-desk`.
+#[derive(Debug, Deserialize, Default)]
+struct SectorDeskQuery {
+    sector: Option<String>,
+}
+
+/// Optional query params for `GET /api/toss/order-readiness` and
+/// `GET /api/toss/sellable-quantity`.
+#[derive(Debug, Deserialize, Default)]
+struct TossSymbolQuery {
+    symbol: Option<String>,
 }
 
 /// One `cockpit:tick` WS message payload.
@@ -217,6 +231,12 @@ fn error_json(status: StatusCode, error: &str) -> Response {
     (status, Json(json!({ "ok": false, "error": error }))).into_response()
 }
 
+/// Maps a [`ManualOrderServiceError`] into an Axum HTTP response.
+fn manual_order_error_response(err: ManualOrderServiceError) -> Response {
+    let status = StatusCode::from_u16(err.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    (status, Json(err.into_json_body())).into_response()
+}
+
 /// `GET /api/snapshot`.
 async fn snapshot(State(state): State<AppState>) -> Response {
     Json(state.service.snapshot_json()).into_response()
@@ -304,6 +324,91 @@ async fn holdings_playbooks(State(state): State<AppState>) -> Response {
 /// `GET /api/breaking`.
 async fn breaking(State(state): State<AppState>) -> Response {
     Json(state.service.breaking_and_jarvis_json()).into_response()
+}
+
+/// `GET /api/sector-desk`.
+async fn sector_desk(
+    State(state): State<AppState>,
+    Query(query): Query<SectorDeskQuery>,
+) -> Response {
+    match state.service.sector_desk_json(query.sector.as_deref()) {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) if e == "invalid_sector" => error_json(StatusCode::BAD_REQUEST, &e),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
+/// `GET /api/toss/order-readiness`.
+async fn toss_order_readiness(
+    State(state): State<AppState>,
+    Query(query): Query<TossSymbolQuery>,
+) -> Response {
+    Json(
+        state
+            .service
+            .toss_order_readiness_json(query.symbol.as_deref())
+            .await,
+    )
+    .into_response()
+}
+
+/// `GET /api/toss/buying-power`.
+async fn toss_buying_power(State(state): State<AppState>) -> Response {
+    match state.service.toss_buying_power_json().await {
+        Ok(payload) => Json(payload).into_response(),
+        Err(err) => manual_order_error_response(err),
+    }
+}
+
+/// `GET /api/toss/sellable-quantity`.
+async fn toss_sellable_quantity(
+    State(state): State<AppState>,
+    Query(query): Query<TossSymbolQuery>,
+) -> Response {
+    match state
+        .service
+        .toss_sellable_quantity_json(query.symbol.as_deref())
+        .await
+    {
+        Ok(payload) => Json(payload).into_response(),
+        Err(err) => manual_order_error_response(err),
+    }
+}
+
+/// `POST /api/toss/manual-orders`.
+async fn toss_submit_manual_order(
+    State(state): State<AppState>,
+    body: Result<Json<Value>, JsonRejection>,
+) -> Response {
+    let Json(payload) = match body {
+        Ok(json) => json,
+        Err(_) => return error_json(StatusCode::BAD_REQUEST, "invalid_json"),
+    };
+    match state.service.submit_manual_order_json(&payload).await {
+        Ok(resp) => Json(resp).into_response(),
+        Err(err) => manual_order_error_response(err),
+    }
+}
+
+/// `POST /api/toss/manual-orders/:order_id/cancel`.
+async fn toss_cancel_manual_order(
+    State(state): State<AppState>,
+    Path(order_id): Path<String>,
+    body: Result<Json<Value>, JsonRejection>,
+) -> Response {
+    let Json(payload) = match body {
+        Ok(json) => json,
+        Err(JsonRejection::MissingJsonContentType(_)) => Json(json!({})),
+        Err(_) => return error_json(StatusCode::BAD_REQUEST, "invalid_json"),
+    };
+    match state
+        .service
+        .cancel_manual_order_json(&order_id, &payload)
+        .await
+    {
+        Ok(resp) => Json(resp).into_response(),
+        Err(err) => manual_order_error_response(err),
+    }
 }
 
 /// `GET /api/cells/:cell_id/evidence`.
@@ -464,6 +569,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/situation/check", post(situation_check))
         .route("/api/holdings/playbooks", get(holdings_playbooks))
         .route("/api/breaking", get(breaking))
+        .route("/api/sector-desk", get(sector_desk))
+        .route("/api/toss/order-readiness", get(toss_order_readiness))
+        .route("/api/toss/buying-power", get(toss_buying_power))
+        .route("/api/toss/sellable-quantity", get(toss_sellable_quantity))
+        .route("/api/toss/manual-orders", post(toss_submit_manual_order))
+        .route(
+            "/api/toss/manual-orders/:order_id/cancel",
+            post(toss_cancel_manual_order),
+        )
         .route("/api/cells/:cell_id/evidence", get(cell_evidence))
         .route("/api/trace/:code", get(trace))
         .route("/api/pin", post(pin))

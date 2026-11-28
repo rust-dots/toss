@@ -27,13 +27,19 @@ use cockpit_core::{
 use cockpit_engine::breaking::{
     evaluate_breaking_and_jarvis, BreakingEngineInput, BreakingFlashVerdict, JarvisCommandBriefing,
 };
-use cockpit_engine::jev::GateMode;
+use cockpit_engine::jev::{GateMode, JevAction};
 use cockpit_engine::openbot::{read_briefing_verified, OpenBotBriefing};
 use cockpit_engine::playbook::{build_holding_playbook_v2, HoldingPlaybook};
 use cockpit_engine::recommender::{
-    generate_recommended_picks_v2, trace_ticker, PickPricingMeta, PickStatus, TickerMapEntry,
+    generate_recommended_picks_v2, trace_ticker, PickPricingMeta, PickStatus, RecommendedPickDraft,
+    TickerMapEntry,
 };
 use cockpit_engine::scoring::{score_picks, PickScoreInput};
+use cockpit_engine::sector_desk::{
+    build_downside_shield_plan, evaluate_promising_sector_desk, evaluate_ticker_mine_block,
+    HighlightTier, PromisingSectorDeskReport, SectorDeskInput, SectorQuoteSnapshot,
+    DEFAULT_MAX_LOSS_CAP_PCT,
+};
 use cockpit_engine::situation::{
     classify_heatmap_regime, compute_hourly_situation, CellSnapshotEntry, EvidenceHeadline,
     HourlySituationReport, MarketRegime,
@@ -41,11 +47,23 @@ use cockpit_engine::situation::{
 use cockpit_engine::timeline::{is_eod_alert_window, kst_phase_at, KstMarketPhase, KST_OFFSET_SEC};
 use cockpit_engine::watchlist::evaluate_holding_risks;
 use cockpit_toss::cells::{C10CellEvaluator, C10Signals};
+use cockpit_toss::order::{
+    validate_manual_order, DownsideGuardInput, InstrumentCheck, ManualOrderConfirmation,
+    ManualOrderDraft, OrderError, OrderSide, OrderType, TimeInForce, TossOrderClient,
+    TossOrderReadiness,
+};
+use cockpit_toss::rest::{TossReadOnlyRestClient, DEFAULT_BASE_URL};
 use cockpit_toss::shadow::{ShadowFeed, ShadowSnapshot};
+use cockpit_toss::token::TossCredentials;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// Poll tick of the dirty-cell diff broadcaster (4Hz).
 pub const BROADCAST_INTERVAL_MS: u64 = 250;
+
+/// Mandatory disclaimer shown on the human-confirmed manual order window.
+pub const MANUAL_ORDER_WINDOW_NOTICE_KO: &str =
+    "사람이 확인한 뒤에만 토스 OpenAPI로 전송됩니다. 자동 주문은 없습니다.";
 
 /// Embedded-safe boot path configuration separating read-only resources from
 /// writable data/database directories.
@@ -103,6 +121,8 @@ pub struct CockpitService {
     pub briefing: Mutex<Option<OpenBotBriefing>>,
     /// Last reference close/last prices per ticker (`LIVE_TOSS` / `PUBLIC_KRX` / `SHADOW`).
     pub prices: Mutex<HashMap<String, f64>>,
+    /// Quote and 3-month OHLCV snapshots per ticker (`PUBLIC_KRX` / `LIVE_TOSS`).
+    pub quote_snapshots: Mutex<HashMap<String, SectorQuoteSnapshot>>,
     /// 14-day ATR ratio per ticker (e.g. `0.025` for 2.5%).
     pub atr_pcts: Mutex<HashMap<String, f64>>,
     /// Current market quote source mode (`"LIVE_TOSS"` | `"PUBLIC_KRX"` | `"SHADOW"`).
@@ -121,6 +141,10 @@ pub struct CockpitService {
     pub cell_window_events: Mutex<HashMap<CellId, Vec<CellWindowEvent>>>,
     /// Optional deterministic clock override for testing timeline & freshness gates.
     pub clock_override: Mutex<Option<DateTime<Utc>>>,
+    /// Shared read-only Toss OpenAPI client (single `TokenManager` owner).
+    pub toss_rest: Option<Arc<TossReadOnlyRestClient>>,
+    /// Human-confirmed manual Toss OpenAPI client sharing `toss_rest`'s `TokenManager`.
+    toss_orders: Option<Arc<TossOrderClient>>,
 }
 
 /// Resolves the cockpit root directory.
@@ -291,6 +315,35 @@ impl CockpitService {
         let shadow_feed = ShadowFeed::new();
         let initial_prices = shadow_feed.latest_prices_map();
 
+        let toss_base_url = std::env::var("TOSS_API_BASE_URL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
+        let toss_creds = TossCredentials::from_env();
+        let toss_rest = toss_creds.as_ref().map(|creds| {
+            Arc::new(TossReadOnlyRestClient::new(
+                toss_base_url.clone(),
+                creds.clone(),
+                false,
+            ))
+        });
+        let toss_orders = match (&toss_rest, &toss_creds) {
+            (Some(rest), Some(creds)) => creds
+                .account_seq
+                .as_deref()
+                .map(str::trim)
+                .and_then(|s| s.parse::<i64>().ok())
+                .filter(|&seq| seq > 0)
+                .map(|seq| {
+                    Arc::new(
+                        TossOrderClient::new(toss_base_url, rest.token_manager(), seq)
+                            .with_reads((**rest).clone()),
+                    )
+                }),
+            _ => None,
+        };
+
         let service = Self {
             root: paths.resource_root,
             data_root: paths.data_root,
@@ -305,6 +358,7 @@ impl CockpitService {
             ticker_entries,
             briefing: Mutex::new(briefing),
             prices: Mutex::new(initial_prices),
+            quote_snapshots: Mutex::new(HashMap::new()),
             atr_pcts: Mutex::new(HashMap::new()),
             market_data_mode: Mutex::new("SHADOW".to_string()),
             shadow_feed: Mutex::new(shadow_feed),
@@ -314,6 +368,8 @@ impl CockpitService {
             focus_ticker: Mutex::new(restored_focus),
             cell_window_events: Mutex::new(HashMap::new()),
             clock_override: Mutex::new(None),
+            toss_rest,
+            toss_orders,
         };
 
         if has_restored_state || has_existing_picks {
@@ -2528,6 +2584,11 @@ impl CockpitService {
         let playbooks_vec = self.compute_holding_playbooks().unwrap_or_default();
         let (jarvis_briefing, breaking_flashes) =
             self.compute_breaking_and_jarvis_with_playbooks(&playbooks_vec);
+        let sector_desk = self
+            .compute_sector_desk_with_playbooks(None, &playbooks_vec)
+            .ok()
+            .and_then(|report| serde_json::to_value(report).ok())
+            .unwrap_or(Value::Null);
         let playbooks = serde_json::to_value(&playbooks_vec).unwrap_or_else(|_| json!([]));
         let (q_total, grade_a, grade_b, avg_score) = quality_tuple;
         let market_data_mode = self.market_data_mode.lock().unwrap().clone();
@@ -2560,7 +2621,808 @@ impl CockpitService {
             "playbooks": playbooks,
             "jarvis_briefing": jarvis_briefing,
             "breaking_flashes": breaking_flashes,
+            "sector_desk": sector_desk,
         })
+    }
+
+    /// Returns whether `toss_rest` and `toss_orders` share the exact same
+    /// process-wide `Arc<TokenManager>` (returns `None` when manual orders are inactive).
+    pub fn shares_single_toss_token_manager(&self) -> Option<bool> {
+        match (&self.toss_rest, &self.toss_orders) {
+            (Some(rest), Some(orders)) => {
+                Some(Arc::ptr_eq(&rest.token_manager(), &orders.token_manager()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Resolves a `SectorQuoteSnapshot` for `symbol`, falling back cleanly to
+    /// `SectorQuoteSnapshot::price_only(price)` + `atr_pcts` when `quote_snapshots`
+    /// has not populated that symbol yet.
+    fn resolve_sector_quote_for_symbol(&self, symbol: &str) -> Option<SectorQuoteSnapshot> {
+        let mut snap = self.quote_snapshots.lock().unwrap().get(symbol).copied();
+        let price = self
+            .prices
+            .lock()
+            .unwrap()
+            .get(symbol)
+            .copied()
+            .filter(|p| p.is_finite() && *p > 0.0);
+        let atr_pct = self
+            .atr_pcts
+            .lock()
+            .unwrap()
+            .get(symbol)
+            .copied()
+            .filter(|a| a.is_finite() && *a > 0.0);
+
+        match (&mut snap, price) {
+            (Some(q), Some(p)) => {
+                if !q.last_price.is_finite() || q.last_price <= 0.0 {
+                    q.last_price = p;
+                }
+                if q.atr_14_pct.is_none() {
+                    q.atr_14_pct = atr_pct;
+                    q.atr_14 = atr_pct.map(|pct| q.last_price * pct);
+                }
+            }
+            (None, Some(p)) => {
+                let mut fallback = SectorQuoteSnapshot::price_only(p);
+                fallback.atr_14_pct = atr_pct;
+                fallback.atr_14 = atr_pct.map(|pct| p * pct);
+                snap = Some(fallback);
+            }
+            _ => {}
+        }
+        snap.filter(|q| q.last_price.is_finite() && q.last_price > 0.0)
+    }
+
+    /// Evaluates the read-only Promising Sector Desk (`오늘 전망 섹터`) report.
+    pub fn compute_sector_desk(
+        &self,
+        sector_override: Option<&str>,
+    ) -> Result<PromisingSectorDeskReport, String> {
+        let playbooks = self.compute_holding_playbooks().unwrap_or_default();
+        self.compute_sector_desk_with_playbooks(sector_override, &playbooks)
+    }
+
+    /// Evaluates the Promising Sector Desk reusing precomputed `playbooks`.
+    fn compute_sector_desk_with_playbooks(
+        &self,
+        sector_override: Option<&str>,
+        playbooks: &[HoldingPlaybook],
+    ) -> Result<PromisingSectorDeskReport, String> {
+        let normalized_override: Option<String> = match sector_override {
+            Some(raw) => {
+                let s = raw.trim().to_ascii_uppercase();
+                if !matches!(
+                    s.as_str(),
+                    "C01" | "C02" | "C03" | "C04" | "C05" | "C06" | "C07" | "C08" | "C09"
+                ) {
+                    return Err("invalid_sector".to_string());
+                }
+                Some(s)
+            }
+            None => None,
+        };
+
+        let now = self.now_utc();
+        let today = kst_date_compact_at(now);
+        let catalog = Catalog::default_embedded();
+        let all_cell_ids: Vec<String> = catalog
+            .all_cells()
+            .iter()
+            .map(|c| c.cell_id.clone())
+            .collect();
+        let cell_refs: Vec<&str> = all_cell_ids.iter().map(String::as_str).collect();
+
+        let (signals, holdings, rich_picks, latest_snap) = {
+            let db = self.db.lock().unwrap();
+            let signals = db
+                .list_recent_evidence_for_cells(&cell_refs, 200)
+                .unwrap_or_default();
+            let holdings = db.list_active_watchlist().unwrap_or_default();
+            let rich_picks = db.list_rich_picks_for_date(&today).unwrap_or_default();
+            let latest_snap = db.latest_hourly_snapshot().ok().flatten();
+            (signals, holdings, rich_picks, latest_snap)
+        };
+
+        let situation = latest_snap
+            .as_ref()
+            .and_then(|row| serde_json::from_str::<HourlySituationReport>(&row.snapshot_json).ok());
+
+        let pick_drafts: Vec<RecommendedPickDraft> = rich_picks
+            .into_iter()
+            .map(|p| {
+                let trace_cells: Vec<String> = p
+                    .evidence_cells
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                let status = match p.status.as_str() {
+                    "PROPOSED" => PickStatus::Proposed,
+                    "ACTIVE" => PickStatus::Active,
+                    "LOCKED" => PickStatus::Locked,
+                    "EXPIRED" => PickStatus::Expired,
+                    "SCORED" => PickStatus::Scored,
+                    _ => PickStatus::Active,
+                };
+                RecommendedPickDraft {
+                    id: p.id,
+                    pick_date: p.pick_date,
+                    rank_no: p.rank.clamp(0, u8::MAX as i64) as u8,
+                    ticker: p.ticker,
+                    name_ko: p.company_name,
+                    jev_action: JevAction::from_str_lossy(&p.verdict).unwrap_or(JevAction::Neutral),
+                    trace_cells,
+                    catalyst_summary_ko: p.catalyst_summary_ko,
+                    entry_price_guide: p.reference_price_low.unwrap_or(0.0),
+                    take_profit_guide: p.take_profit_guide.unwrap_or(0.0),
+                    stop_loss_guide: p.stop_loss_guide.unwrap_or(0.0),
+                    confidence: p.confidence.unwrap_or(0.0),
+                    dart_fresh: p.dart_fresh != 0,
+                    gate_ok: p.gate_ok != 0,
+                    mine_cells_clear: p.mine_cells_clear != 0,
+                    quality_score: 0,
+                    quality_grade: String::new(),
+                    independent_sources_u: 0,
+                    cross_window_k: 0,
+                    official_source_backed: false,
+                    status,
+                }
+            })
+            .collect();
+
+        let mut quotes = self.quote_snapshots.lock().unwrap().clone();
+        let prices = self.prices.lock().unwrap().clone();
+        let atrs = self.atr_pcts.lock().unwrap().clone();
+        for (ticker, price) in prices {
+            if !price.is_finite() || price <= 0.0 {
+                continue;
+            }
+            let atr_pct = atrs
+                .get(&ticker)
+                .copied()
+                .filter(|a| a.is_finite() && *a > 0.0);
+            quotes
+                .entry(ticker)
+                .and_modify(|q| {
+                    if !q.last_price.is_finite() || q.last_price <= 0.0 {
+                        q.last_price = price;
+                    }
+                    if q.atr_14_pct.is_none() {
+                        q.atr_14_pct = atr_pct;
+                        q.atr_14 = atr_pct.map(|pct| q.last_price * pct);
+                    }
+                })
+                .or_insert_with(|| {
+                    let mut fallback = SectorQuoteSnapshot::price_only(price);
+                    fallback.atr_14_pct = atr_pct;
+                    fallback.atr_14 = atr_pct.map(|pct| price * pct);
+                    fallback
+                });
+        }
+
+        let heatmap = self.heatmap.lock().unwrap();
+        let live_regime = classify_heatmap_regime(&heatmap);
+        let snap_regime = situation.as_ref().map(|s| s.regime);
+        let regime =
+            if live_regime == MarketRegime::RiskOff || snap_regime == Some(MarketRegime::RiskOff) {
+                MarketRegime::RiskOff
+            } else if live_regime != MarketRegime::Neutral {
+                live_regime
+            } else {
+                snap_regime.unwrap_or(live_regime)
+            };
+        let phase = kst_phase_at(now);
+        let gate_mode = *self.gate_mode.lock().unwrap();
+        let (_, dart_fresh) = self.dart_state();
+
+        Ok(evaluate_promising_sector_desk(&SectorDeskInput {
+            heatmap: &heatmap,
+            tickers: &self.ticker_entries,
+            quotes: &quotes,
+            signals: &signals,
+            holdings: &holdings,
+            playbooks,
+            situation: situation.as_ref(),
+            recommended_picks: &pick_drafts,
+            regime,
+            phase,
+            gate_mode,
+            dart_fresh,
+            selected_sector_override: normalized_override.as_deref(),
+            now,
+        }))
+    }
+
+    /// JSON response wrapper for `GET /api/sector-desk` and Tauri `get_sector_desk`.
+    pub fn sector_desk_json(&self, sector_override: Option<&str>) -> Result<Value, String> {
+        let report = self.compute_sector_desk(sector_override)?;
+        let mut val = serde_json::to_value(report).map_err(|e| e.to_string())?;
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("ok".to_string(), json!(true));
+        }
+        Ok(val)
+    }
+
+    /// Returns human-confirmed manual Toss order readiness and best-effort balances.
+    pub async fn toss_order_readiness_json(&self, symbol: Option<&str>) -> Value {
+        let readiness = TossOrderReadiness::from_env();
+        let enabled = readiness.enabled && self.toss_orders.is_some();
+        let reason = if readiness.enabled && self.toss_orders.is_none() {
+            "service_restart_required".to_string()
+        } else {
+            readiness.reason.clone()
+        };
+
+        let mut cash_buying_power: Option<String> = None;
+        let mut sellable_quantity: Option<String> = None;
+
+        if enabled {
+            if let Some(client) = self.toss_orders.as_ref() {
+                cash_buying_power = client
+                    .get_buying_power()
+                    .await
+                    .ok()
+                    .map(|r| r.cash_buying_power);
+                if let Some(sym) = symbol
+                    .map(str::trim)
+                    .map(str::to_ascii_uppercase)
+                    .filter(|s| valid_krx_symbol(s))
+                {
+                    sellable_quantity = client
+                        .get_sellable_quantity(&sym)
+                        .await
+                        .ok()
+                        .map(|r| r.sellable_quantity);
+                }
+            }
+        }
+
+        json!({
+            "ok": true,
+            "enabled": enabled,
+            "has_trading_scope": readiness.has_trading_scope,
+            "account_bound": readiness.account_bound,
+            "reason": reason,
+            "manual_only": true,
+            "window_notice_ko": MANUAL_ORDER_WINDOW_NOTICE_KO,
+            "cash_buying_power": cash_buying_power,
+            "sellable_quantity": sellable_quantity,
+        })
+    }
+
+    /// Queries Toss KRW buying power (`GET /api/toss/buying-power`).
+    pub async fn toss_buying_power_json(&self) -> Result<Value, ManualOrderServiceError> {
+        let readiness = TossOrderReadiness::from_env();
+        let Some(client) = self.toss_orders.as_ref().filter(|_| readiness.enabled) else {
+            return Err(ManualOrderServiceError::keys_missing(readiness.reason));
+        };
+        let r = client.get_buying_power().await.map_err(map_order_error)?;
+        Ok(json!({
+            "ok": true,
+            "currency": r.currency,
+            "cash_buying_power": r.cash_buying_power,
+        }))
+    }
+
+    /// Queries Toss sellable share quantity (`GET /api/toss/sellable-quantity?symbol=XXXXXX`).
+    pub async fn toss_sellable_quantity_json(
+        &self,
+        symbol: Option<&str>,
+    ) -> Result<Value, ManualOrderServiceError> {
+        let sym = symbol
+            .map(str::trim)
+            .map(str::to_ascii_uppercase)
+            .filter(|s| valid_krx_symbol(s))
+            .ok_or_else(|| ManualOrderServiceError::simple(400, "invalid_symbol"))?;
+        let readiness = TossOrderReadiness::from_env();
+        let Some(client) = self.toss_orders.as_ref().filter(|_| readiness.enabled) else {
+            return Err(ManualOrderServiceError::keys_missing(readiness.reason));
+        };
+        let r = client
+            .get_sellable_quantity(&sym)
+            .await
+            .map_err(map_order_error)?;
+        Ok(json!({
+            "ok": true,
+            "symbol": sym,
+            "sellable_quantity": r.sellable_quantity,
+        }))
+    }
+
+    /// Validates and transmits a human-confirmed manual Toss order across the
+    /// strict 5-layer verification pipeline (`POST /api/toss/manual-orders`).
+    pub async fn submit_manual_order_json(
+        &self,
+        body: &Value,
+    ) -> Result<Value, ManualOrderServiceError> {
+        let req: ManualOrderSubmitRequest = serde_json::from_value(body.clone()).map_err(|e| {
+            ManualOrderServiceError::with_detail(400, "invalid_request", e.to_string())
+        })?;
+        let now_ms = self.now_utc().timestamp_millis();
+
+        // Layer 1: Human witness (`user_confirmed == true`, non-stale, valid `client_order_id`).
+        let confirmation = ManualOrderConfirmation::try_new(
+            req.user_confirmed,
+            req.confirmed_at_ms,
+            req.client_order_id.trim(),
+            now_ms,
+        )
+        .map_err(map_order_error)?;
+
+        // Layer 2: Field formats + DART 60s & per-ticker mine isolation on BUY.
+        let symbol = req.symbol.trim().to_ascii_uppercase();
+        if !valid_krx_symbol(&symbol) {
+            return Err(ManualOrderServiceError::simple(400, "invalid_symbol"));
+        }
+        let side = OrderSide::from_code(&req.side).map_err(map_order_error)?;
+        let order_type = OrderType::from_code(&req.order_type).map_err(map_order_error)?;
+        let time_in_force = TimeInForce::from_code(&req.time_in_force).map_err(map_order_error)?;
+        let quantity = req.quantity.trim();
+        if !is_positive_ascii_int(quantity) {
+            return Err(ManualOrderServiceError::simple(400, "invalid_quantity"));
+        }
+
+        if side == OrderSide::Buy {
+            let gate_mode = *self.gate_mode.lock().unwrap();
+            let (_, dart_fresh) = self.dart_state();
+            if gate_mode == GateMode::Live && !dart_fresh {
+                return Err(ManualOrderServiceError::simple(409, "dart_fail_closed"));
+            }
+
+            let catalog = Catalog::default_embedded();
+            let all_cell_ids: Vec<String> = catalog
+                .all_cells()
+                .iter()
+                .map(|c| c.cell_id.clone())
+                .collect();
+            let cell_refs: Vec<&str> = all_cell_ids.iter().map(String::as_str).collect();
+            let signals = self
+                .db
+                .lock()
+                .unwrap()
+                .list_recent_evidence_for_cells(&cell_refs, 200)
+                .unwrap_or_default();
+            let verdict = {
+                let heatmap = self.heatmap.lock().unwrap();
+                evaluate_ticker_mine_block(&symbol, &signals, &heatmap, &self.ticker_entries)
+            };
+            if verdict.blocked {
+                return Err(ManualOrderServiceError {
+                    status: 409,
+                    error: "mine_blocked".to_string(),
+                    reason: verdict.reason_ko.clone(),
+                    detail: verdict.reason_ko,
+                });
+            }
+        }
+
+        // Layer 3: KRX tick grid, notional caps & <= 3.0% downside shield.
+        let is_etf = self
+            .ticker_entries
+            .iter()
+            .find(|t| t.ticker == symbol)
+            .is_some_and(|t| t.kind.eq_ignore_ascii_case("ETF"));
+        let local_instrument = InstrumentCheck {
+            market: "KRX".to_string(),
+            security_type: if is_etf { "EF" } else { "EQ" }.to_string(),
+            is_suspended: false,
+            status: Some("ACTIVE".to_string()),
+        };
+
+        let quote_snap = self.resolve_sector_quote_for_symbol(&symbol);
+        let shield = quote_snap
+            .as_ref()
+            .and_then(|q| build_downside_shield_plan(q, is_etf, HighlightTier::SectorLeader));
+        let shield_stop = shield.as_ref().map(|p| p.stop_loss_price_krw as f64);
+        let last_price_opt = quote_snap.as_ref().map(|q| q.last_price);
+        let market_last_price_krw = last_price_opt
+            .filter(|p| p.is_finite() && *p >= 1.0)
+            .map(|p| p.round() as u64);
+
+        let price_opt = req
+            .price
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let downside = (side == OrderSide::Buy).then_some(DownsideGuardInput {
+            stop_loss_ref: shield_stop,
+            last_price: last_price_opt,
+            downside_acknowledged: req.downside_acknowledged,
+        });
+
+        let local_draft = ManualOrderDraft {
+            client_order_id: confirmation.client_order_id().to_string(),
+            symbol: symbol.clone(),
+            side,
+            order_type,
+            time_in_force,
+            quantity: quantity.to_string(),
+            price: price_opt.clone(),
+            high_value_acknowledged: req.high_value_acknowledged,
+            market_last_price_krw,
+            instrument: Some(local_instrument),
+            downside,
+            position: None,
+        };
+        validate_manual_order(&confirmation, &local_draft, now_ms).map_err(map_order_error)?;
+
+        if side == OrderSide::Buy && order_type == OrderType::Limit && !req.downside_acknowledged {
+            if let (Some(stop), Some(limit_px)) = (
+                shield_stop,
+                price_opt.as_deref().and_then(|p| p.parse::<u64>().ok()),
+            ) {
+                let limit_f = limit_px as f64;
+                if limit_f > stop {
+                    let risk_pct = (limit_f - stop) / limit_f * 100.0;
+                    if risk_pct > DEFAULT_MAX_LOSS_CAP_PCT + 1e-9 {
+                        return Err(ManualOrderServiceError::with_detail(
+                            422,
+                            "downside_shield_warning",
+                            format!(
+                                "limit price {limit_px} is {risk_pct:.2}% above stop_loss_ref {stop} (> {DEFAULT_MAX_LOSS_CAP_PCT:.1}%)"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Layer 4: Credentials readiness.
+        let readiness = TossOrderReadiness::from_env();
+        let Some(client) = self.toss_orders.as_ref().filter(|_| readiness.enabled) else {
+            return Err(ManualOrderServiceError::keys_missing(readiness.reason));
+        };
+
+        // Layer 5: Live Toss OpenAPI execution (`instrument: None` verifies `GET /api/v1/stocks`).
+        let mut live_draft = local_draft;
+        live_draft.instrument = None;
+        let resp = client
+            .submit_manual_order(&confirmation, &live_draft, now_ms)
+            .await
+            .map_err(map_order_error)?;
+        Ok(json!({
+            "ok": true,
+            "order_id": resp.order_id,
+            "client_order_id": resp
+                .client_order_id
+                .unwrap_or_else(|| confirmation.client_order_id().to_string()),
+        }))
+    }
+
+    /// Cancels a human-confirmed manual Toss order
+    /// (`POST /api/toss/manual-orders/:order_id/cancel`).
+    pub async fn cancel_manual_order_json(
+        &self,
+        order_id: &str,
+        body: &Value,
+    ) -> Result<Value, ManualOrderServiceError> {
+        let req: ManualOrderCancelRequest = serde_json::from_value(body.clone()).map_err(|e| {
+            ManualOrderServiceError::with_detail(400, "invalid_request", e.to_string())
+        })?;
+        let now_ms = self.now_utc().timestamp_millis();
+
+        // Layer 1: Human witness.
+        let confirmation = ManualOrderConfirmation::try_new(
+            req.user_confirmed,
+            req.confirmed_at_ms,
+            req.client_order_id.trim(),
+            now_ms,
+        )
+        .map_err(map_order_error)?;
+
+        let id = order_id.trim();
+        if id.is_empty()
+            || id.len() > 256
+            || !id
+                .chars()
+                .all(|c| !c.is_whitespace() && c != '/' && c != '?')
+        {
+            return Err(ManualOrderServiceError::simple(400, "invalid_order_id"));
+        }
+
+        // Layer 4: Credentials readiness.
+        let readiness = TossOrderReadiness::from_env();
+        let Some(client) = self.toss_orders.as_ref().filter(|_| readiness.enabled) else {
+            return Err(ManualOrderServiceError::keys_missing(readiness.reason));
+        };
+
+        // Layer 5: Live Toss cancel.
+        let resp = client
+            .cancel_manual_order(&confirmation, id, now_ms)
+            .await
+            .map_err(map_order_error)?;
+        Ok(json!({
+            "ok": true,
+            "order_id": resp.order_id,
+            "cancelled_order_id": id,
+        }))
+    }
+}
+
+/// Structured HTTP/IPC error returned by manual Toss order endpoints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManualOrderServiceError {
+    /// HTTP status code (`400` / `403` / `409` / `422` / `429` / `502` / `503` / `504`).
+    pub status: u16,
+    /// Machine-readable error code.
+    pub error: String,
+    /// Optional reason string (e.g. missing Toss credential keys).
+    pub reason: Option<String>,
+    /// Optional human/diagnostic detail.
+    pub detail: Option<String>,
+}
+
+impl ManualOrderServiceError {
+    fn simple(status: u16, error: impl Into<String>) -> Self {
+        Self {
+            status,
+            error: error.into(),
+            reason: None,
+            detail: None,
+        }
+    }
+
+    fn with_detail(status: u16, error: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            status,
+            error: error.into(),
+            reason: None,
+            detail: Some(detail.into()),
+        }
+    }
+
+    fn keys_missing(reason: String) -> Self {
+        Self {
+            status: 503,
+            error: "toss_keys_missing".to_string(),
+            reason: Some(reason),
+            detail: None,
+        }
+    }
+
+    /// Serializes the error into the canonical JSON envelope (`{"ok": false, ...}`).
+    pub fn into_json_body(&self) -> Value {
+        let mut obj = serde_json::Map::new();
+        obj.insert("ok".to_string(), json!(false));
+        obj.insert("error".to_string(), json!(self.error));
+        if let Some(ref reason) = self.reason {
+            obj.insert("reason".to_string(), json!(reason));
+        }
+        if let Some(ref detail) = self.detail {
+            obj.insert("detail".to_string(), json!(detail));
+        }
+        Value::Object(obj)
+    }
+}
+
+fn default_day_tif() -> String {
+    "DAY".to_string()
+}
+
+fn de_bool_strict_or_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Value::deserialize(deserializer)?;
+    Ok(matches!(val, Value::Bool(true)))
+}
+
+fn de_string_or_number<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Value::deserialize(deserializer)?;
+    match val {
+        Value::String(s) => Ok(s),
+        Value::Number(n) => Ok(n.to_string()),
+        Value::Null => Ok(String::new()),
+        other => Err(serde::de::Error::custom(format!(
+            "expected string or number, got {other}"
+        ))),
+    }
+}
+
+fn de_opt_string_or_number<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Value::deserialize(deserializer)?;
+    match val {
+        Value::Null => Ok(None),
+        Value::String(s) => Ok(Some(s)),
+        Value::Number(n) => Ok(Some(n.to_string())),
+        other => Err(serde::de::Error::custom(format!(
+            "expected string, number, or null, got {other}"
+        ))),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ManualOrderSubmitRequest {
+    #[serde(
+        default,
+        alias = "userConfirmed",
+        deserialize_with = "de_bool_strict_or_false"
+    )]
+    user_confirmed: bool,
+    #[serde(default, alias = "confirmedAtMs")]
+    confirmed_at_ms: i64,
+    #[serde(default, alias = "clientOrderId")]
+    client_order_id: String,
+    #[serde(default)]
+    symbol: String,
+    #[serde(default)]
+    side: String,
+    #[serde(default, alias = "orderType")]
+    order_type: String,
+    #[serde(default = "default_day_tif", alias = "timeInForce")]
+    time_in_force: String,
+    #[serde(default, deserialize_with = "de_string_or_number")]
+    quantity: String,
+    #[serde(default, deserialize_with = "de_opt_string_or_number")]
+    price: Option<String>,
+    #[serde(
+        default,
+        alias = "highValueAcknowledged",
+        alias = "confirmHighValueOrder"
+    )]
+    high_value_acknowledged: bool,
+    #[serde(default, alias = "downsideAcknowledged")]
+    downside_acknowledged: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ManualOrderCancelRequest {
+    #[serde(
+        default,
+        alias = "userConfirmed",
+        deserialize_with = "de_bool_strict_or_false"
+    )]
+    user_confirmed: bool,
+    #[serde(default, alias = "confirmedAtMs")]
+    confirmed_at_ms: i64,
+    #[serde(default, alias = "clientOrderId")]
+    client_order_id: String,
+}
+
+fn valid_krx_symbol(symbol: &str) -> bool {
+    let bytes = symbol.as_bytes();
+    bytes.len() == 6 && bytes.iter().all(u8::is_ascii_alphanumeric)
+}
+
+fn is_positive_ascii_int(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 18
+        && bytes[0] != b'0'
+        && bytes.iter().all(u8::is_ascii_digit)
+        && raw.parse::<u128>().is_ok_and(|n| n > 0)
+}
+
+fn map_order_error(err: OrderError) -> ManualOrderServiceError {
+    match err {
+        OrderError::ManualConfirmationRequired => {
+            ManualOrderServiceError::simple(403, "manual_confirmation_required")
+        }
+        OrderError::StaleConfirmation => ManualOrderServiceError::simple(400, "stale_confirmation"),
+        OrderError::InvalidClientOrderId => {
+            ManualOrderServiceError::simple(400, "invalid_client_order_id")
+        }
+        OrderError::ClientOrderIdMismatch => {
+            ManualOrderServiceError::simple(400, "client_order_id_mismatch")
+        }
+        OrderError::InvalidSymbol => ManualOrderServiceError::simple(400, "invalid_symbol"),
+        OrderError::InvalidSide => ManualOrderServiceError::simple(400, "invalid_side"),
+        OrderError::InvalidOrderType => ManualOrderServiceError::simple(400, "invalid_order_type"),
+        OrderError::InvalidTimeInForce => {
+            ManualOrderServiceError::simple(400, "invalid_time_in_force")
+        }
+        OrderError::InvalidQuantity => ManualOrderServiceError::simple(400, "invalid_quantity"),
+        OrderError::InvalidPrice => ManualOrderServiceError::simple(400, "invalid_price"),
+        OrderError::TickMisaligned { price, tick } => ManualOrderServiceError::with_detail(
+            422,
+            "tick_misaligned",
+            format!("price {price} is not a multiple of tick {tick}"),
+        ),
+        OrderError::MarketNotionalUnknown => {
+            ManualOrderServiceError::simple(422, "market_notional_unknown")
+        }
+        OrderError::HighValueConfirmationRequired { notional_krw } => {
+            ManualOrderServiceError::with_detail(
+                422,
+                "high_value_confirmation_required",
+                format!("notional {notional_krw} KRW >= 100000000 KRW requires confirmation"),
+            )
+        }
+        OrderError::MaxOrderAmountExceeded { notional_krw } => {
+            ManualOrderServiceError::with_detail(
+                422,
+                "max_order_amount_exceeded",
+                format!("notional {notional_krw} KRW exceeds 3000000000 KRW cap"),
+            )
+        }
+        OrderError::DownsideShieldWarning { stop_loss_ref } => {
+            ManualOrderServiceError::with_detail(
+                422,
+                "downside_shield_warning",
+                format!("stop_loss_ref={stop_loss_ref}"),
+            )
+        }
+        OrderError::DownsideShieldUnchecked => {
+            ManualOrderServiceError::simple(422, "downside_shield_unchecked")
+        }
+        OrderError::UnsupportedInstrument => {
+            ManualOrderServiceError::simple(422, "unsupported_instrument")
+        }
+        OrderError::InstrumentUnverified => {
+            ManualOrderServiceError::simple(502, "instrument_unverified")
+        }
+        OrderError::SuspendedInstrument => {
+            ManualOrderServiceError::simple(409, "suspended_instrument")
+        }
+        OrderError::InsufficientBuyingPowerPreflight {
+            cash_krw,
+            notional_krw,
+        } => ManualOrderServiceError::with_detail(
+            422,
+            "insufficient_buying_power",
+            format!("cash {cash_krw} < notional {notional_krw}"),
+        ),
+        OrderError::InsufficientSellableQuantity { sellable, quantity } => {
+            ManualOrderServiceError::with_detail(
+                422,
+                "insufficient_sellable_quantity",
+                format!("sellable {sellable} < quantity {quantity}"),
+            )
+        }
+        OrderError::KeysMissing { missing } => {
+            ManualOrderServiceError::keys_missing(format!("missing {}", missing.join(", ")))
+        }
+        OrderError::PathForbidden(path) => {
+            ManualOrderServiceError::with_detail(403, "path_forbidden", path)
+        }
+        OrderError::OrderOutcomeUnknown => {
+            ManualOrderServiceError::simple(504, "order_outcome_unknown")
+        }
+        OrderError::RateLimited {
+            retries,
+            retry_after_secs,
+        } => ManualOrderServiceError::with_detail(
+            429,
+            "toss_rate_limited",
+            format!("retries={retries}, retry_after_secs={retry_after_secs:?}"),
+        ),
+        OrderError::Api {
+            status,
+            code,
+            message,
+            ..
+        } => ManualOrderServiceError::with_detail(
+            if (400..600).contains(&status) {
+                status
+            } else {
+                502
+            },
+            if code.is_empty() {
+                "toss_api_error".to_string()
+            } else {
+                code
+            },
+            message,
+        ),
+        OrderError::Transport(msg) => {
+            ManualOrderServiceError::with_detail(502, "toss_transport_error", msg)
+        }
+        OrderError::Json(msg) => {
+            ManualOrderServiceError::with_detail(502, "toss_invalid_response", msg)
+        }
     }
 }
 
