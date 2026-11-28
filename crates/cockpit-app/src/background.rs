@@ -199,6 +199,11 @@ async fn refresh_public_atr_only(
 /// persists connector health.
 pub fn spawn_collector_loop(state: AppState) {
     tokio::spawn(async move {
+        // rustls cannot finish the post-handshake renegotiation that
+        // fred.stlouisfed.org requests, so that one host is fetched below
+        // with curl.exe (schannel). A 5s connect deadline does not help:
+        // the TCP handshake already succeeds and the body never arrives.
+        // Forcing HTTP/1 on this shared client is also the wrong lever.
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(7))
             .build()
@@ -277,6 +282,9 @@ async fn run_collector_round(
         let fetch_sched = Arc::clone(fetch_sched);
         let http = http.clone();
         async move {
+            if let Some(payloads) = fred_csv_via_curl(&spec).await {
+                return (spec, Ok(payloads));
+            }
             let started = std::time::Instant::now();
             let fut = async {
                 let mut payloads = fetch_sched.fetch_symbol_bytes(&http, &spec).await?;
@@ -360,6 +368,21 @@ async fn run_collector_round(
                 scheduler
                     .health
                     .record_failure(&spec.site_id, err, remaining, &ts_iso);
+                let (failures, circuit_open) = {
+                    let row = scheduler.health.site_health(&spec.site_id);
+                    (
+                        row.map(|health| health.consecutive_failures).unwrap_or(0),
+                        row.is_some_and(|health| {
+                            health.circuit_state == cockpit_collector::CircuitState::Open
+                        }),
+                    )
+                };
+                let failed_ms = Utc::now().timestamp_millis().max(0) as u64;
+                if let Some(stamp) =
+                    long_interval_retry_stamp(failed_ms, spec.poll_sec, failures, circuit_open)
+                {
+                    scheduler.last_poll_ms.insert(spec.site_id.clone(), stamp);
+                }
                 if let Some(h) = scheduler.health.site_health(&spec.site_id).cloned() {
                     persist_health_one(service, &h);
                 }
@@ -379,6 +402,76 @@ async fn run_collector_round(
         elapsed_ms = round_started.elapsed().as_millis() as u64,
         "collector round finished"
     );
+}
+
+/// `c01_fred_csv` only. Akamai answers the GET and then renegotiates TLS.
+/// rustls never completes that step, so the shared reqwest client times out
+/// and the Chrome UA fallback tarpits. Windows curl uses schannel, which
+/// renegotiates, and the spec UA is kept (a browser UA is not sent).
+async fn fred_csv_via_curl(spec: &ConnectorSpec) -> Option<Vec<(Vec<u8>, u64, String)>> {
+    if spec.site_id != "c01_fred_csv" {
+        return None;
+    }
+    let url = spec.url.clone();
+    let user_agent = spec
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+        .map(|(_, value)| value.clone())
+        .unwrap_or_else(|| "radial-cockpit/0.1 (macro heatmap collector)".to_string());
+    let effective_url = url.clone();
+    let fetched = tokio::task::spawn_blocking(move || curl_http1_get(&url, &user_agent))
+        .await
+        .ok()
+        .flatten()?;
+    Some(vec![(fetched.0, fetched.1, effective_url)])
+}
+
+/// GET through `curl.exe --http1.1`. `None` when curl is missing or the
+/// status is not successful, so the caller can keep the reqwest path.
+fn curl_http1_get(url: &str, user_agent: &str) -> Option<(Vec<u8>, u64)> {
+    let started = std::time::Instant::now();
+    let mut command = std::process::Command::new("curl.exe");
+    // Hide the transient console the windows subsystem GUI would otherwise flash.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command
+        .arg("--http1.1")
+        .arg("--silent")
+        .arg("--show-error")
+        .arg("--fail")
+        .arg("--max-time")
+        .arg("15")
+        .arg("--user-agent")
+        .arg(user_agent)
+        .arg(url)
+        .output()
+        .ok()?;
+    if !output.status.success() || output.stdout.is_empty() {
+        return None;
+    }
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    Some((output.stdout, elapsed_ms.max(1)))
+}
+
+/// Poll stamp for a long-interval route after a failure that has not opened
+/// the circuit. The next due check lands about 60s later instead of the full
+/// `poll_sec` (30 minutes for `c01_fred_csv`).
+fn long_interval_retry_stamp(
+    now_ms: u64,
+    poll_sec: f64,
+    consecutive_failures: u32,
+    circuit_open: bool,
+) -> Option<u64> {
+    if circuit_open || poll_sec <= 60.0 || consecutive_failures == 0 || consecutive_failures >= 3 {
+        return None;
+    }
+    let poll_ms = (poll_sec * 1000.0) as u64;
+    let backoff_ms = 60_000u64.min(poll_ms);
+    Some(now_ms.saturating_add(backoff_ms).saturating_sub(poll_ms))
 }
 
 /// Parses fetched bytes, computes real `age_minutes`, gates/scores signals,
@@ -878,4 +971,24 @@ pub fn spawn_openbot_loop(state: AppState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::long_interval_retry_stamp;
+
+    #[test]
+    fn long_interval_failure_retries_after_one_minute_until_the_circuit_opens() {
+        let now = 10_000_000u64;
+        let poll_sec = 1800.0;
+        let poll_ms = 1_800_000u64;
+        let stamp = long_interval_retry_stamp(now, poll_sec, 1, false).unwrap();
+        assert!((now + 59_000).saturating_sub(stamp) < poll_ms);
+        assert!((now + 60_000).saturating_sub(stamp) >= poll_ms);
+        assert!(long_interval_retry_stamp(now, poll_sec, 2, false).is_some());
+        assert!(long_interval_retry_stamp(now, poll_sec, 3, false).is_none());
+        assert!(long_interval_retry_stamp(now, poll_sec, 1, true).is_none());
+        assert!(long_interval_retry_stamp(now, 60.0, 1, false).is_none());
+        assert!(long_interval_retry_stamp(now, 30.0, 1, false).is_none());
+    }
 }
