@@ -1,15 +1,10 @@
 /**
  * 중앙 허브 4탭 — 추천&감시(Cockpit) / 정세 변화 1H(Situation) / 전진 채점(Scorecard) / 커넥터 헬스(Health).
  *
- * ── Zero Order Surface (절대 준수) ──────────────────────────────────────
- * 이 컴포넌트(및 하위)에는 매수·매도 주문 버튼, 주문 모달, 수량 입력,
- * 주문 실행 버튼이 존재하지 않는다. 추천 종목은 "참고 가이드" 라벨과
- * 참고 가격만 표시하며, 실제 주문은 토스 앱/WTS에서 사용자가 직접 한다.
- * [매수 기록] 버튼은 토스 앱/WTS 체결 결과를 보유 목록에 수동 기록하는
- * 100% 읽기 전용 폼(주문 기능 없음)만 연다.
+ * [매수 기록]은 토스 앱/WTS 체결 결과를 보유 목록에 기록한다.
  */
 
-import { useState, type Ref } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { JARVIS_READ_ONLY_NOTICE } from "../api/client";
 import type {
   BreakingFlashVerdict,
@@ -21,12 +16,17 @@ import type {
   HoldingPlaybook,
   HourlySituationResponse,
   PlaybookAction,
+  PromisingSectorDeskReport,
   RecommendedPickView,
   ScorecardResponse,
+  SessionOrder,
   TickMessage,
   WatchlistHoldingView,
 } from "../api/types";
 import { CELL_BY_ID } from "../data/cells";
+import type { OrderActions, OrderSessionLedger } from "./ManualOrderWindow";
+import { SectorOrderDeck } from "./SectorOrderDeck";
+import { CompactPager, ConnectorStatusRibbon, pageWindow, RegimeThermometer, SectorMomentumBars, WinRateDonut } from "./VizWidgets";
 
 interface CockpitTabProps {
   picks: RecommendedPickView[];
@@ -47,18 +47,50 @@ interface CockpitTabProps {
   evidenceStatus: string | null;
   pinError: string | null;
   playbookHeadingRef?: Ref<HTMLHeadingElement>;
+  onCloseEvidence?: () => void;
+  sectorDesk?: PromisingSectorDeskReport;
+  selectedSectorId?: string;
+  onSelectSector?: (sector: string) => void;
+  sectorStatus?: string;
+  orderOffline?: boolean;
+  apiClient?: OrderActions;
+  sessionOrders?: SessionOrder[];
+  sessionLedger?: OrderSessionLedger;
+  onSessionOrdersChange?: (update: (previous: SessionOrder[]) => SessionOrder[]) => void;
 }
 
 export function CockpitTab(props: CockpitTabProps): JSX.Element {
   const {
     picks, traceTicker, traceError, onToggleTrace, holdings, onSaveHolding, onRemoveHolding,
     onSetFocus, holdingBusy, holdingError, watchAlert, offline, playbooks, selectedCell,
-    cellEvidence, evidenceStatus, pinError, playbookHeadingRef,
+    cellEvidence, evidenceStatus, pinError, playbookHeadingRef, onCloseEvidence, sectorDesk,
+    selectedSectorId, onSelectSector, sectorStatus, orderOffline, apiClient, sessionOrders, sessionLedger, onSessionOrdersChange,
   } = props;
   const [ticker, setTicker] = useState("");
   const [nameKo, setNameKo] = useState("");
-  const [registration, setRegistration] = useState<"WATCH" | "HOLDING">("WATCH");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [overlay, setOverlay] = useState<{ id: string; anchor: HTMLElement }>();
+  const playbookHeadingElement = useRef<HTMLHeadingElement | null>(null);
+  const [playbookPageNumber, setPlaybookPage] = useState(1);
+  const [watchPageNumber, setWatchPage] = useState(1);
+  const playbookPage = pageWindow(playbooks.length, 2, playbookPageNumber);
+  const watchPage = pageWindow(holdings.length, 3, watchPageNumber);
+
+  function closeOverlay(): void {
+    if (overlay?.anchor.isConnected) overlay.anchor.focus({ preventScroll: true });
+    setOverlay(undefined);
+  }
+
+  function toggleOverlay(id: string, anchor: HTMLElement): void {
+    if (overlay?.id === id) closeOverlay();
+    else setOverlay({ id, anchor });
+  }
+
+  useLayoutEffect(() => {
+    if (overlay && !overlay.anchor.isConnected) {
+      setOverlay(undefined);
+      playbookHeadingElement.current?.focus({ preventScroll: true });
+    }
+  });
 
   async function registerWatch(): Promise<void> {
     const code = ticker.trim();
@@ -70,7 +102,8 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
   }
 
   return (
-    <div data-testid="tab-cockpit">
+    <div className="cockpit-tab" data-testid="tab-cockpit">
+      <div className="cockpit-status">
       {watchAlert && (
         <div className={`rotate-banner alert-${watchAlert.level}`} role="alert" data-testid="rotate-banner">
           {watchAlert.level} 경보 · {watchAlert.ticker}{watchAlert.message_ko && ` — ${watchAlert.message_ko}`}
@@ -79,13 +112,19 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
       {offline && <div className="empty-hint">백엔드 미연결 · 내장 데모 추천 (읽기 전용)</div>}
       {traceError && <div role="alert" className="empty-hint">{traceError}</div>}
       {pinError && <div role="alert" className="empty-hint">{pinError}</div>}
-      <EvidenceStrip selectedCell={selectedCell} evidence={cellEvidence} status={evidenceStatus} />
+      {holdingError && !overlay && <div role="alert" className="holding-error" title={holdingError}>{holdingError}</div>}
+      </div>
+      {selectedCell && <EvidenceStrip selectedCell={selectedCell} evidence={cellEvidence} status={evidenceStatus} onClose={onCloseEvidence} />}
 
-      <div className="section-title">TODAY'S PICKS #1~#3</div>
-      {picks.length === 0 ? (
+      <SectorOrderDeck desk={sectorDesk} selectedSectorId={selectedSectorId} status={sectorStatus}
+        onSelectSector={(sector) => { closeOverlay(); onSelectSector?.(sector); }}
+        offline={orderOffline ?? offline} actions={apiClient} orders={sessionOrders ?? []} ledger={sessionLedger}
+        onOrdersChange={onSessionOrdersChange ?? (() => undefined)} playbooks={playbooks}
+        renderPicks={(select) => <div className="picks-grid" aria-label="오늘의 추천 종목">
+          {picks.length === 0 ? (
         <div className="empty-hint">오늘 지정된 추천 종목이 없습니다.</div>
       ) : (
-        picks.map((pick) => (
+        [...new Map(picks.map((pick) => [pick.ticker, pick])).values()].slice(0, 3).map((pick) => (
           <PickCard
             key={pick.ticker}
             pick={pick}
@@ -94,36 +133,45 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
             onFocus={() => void onSetFocus(pick.ticker)}
             onSaveHolding={onSaveHolding}
             busy={holdingBusy}
+            onSelect={() => { closeOverlay(); select(pick); }}
+            overlay={overlay?.id === `pick-${pick.ticker}` ? overlay.anchor : undefined}
+            onOpen={(anchor) => toggleOverlay(`pick-${pick.ticker}`, anchor)}
+            onClose={closeOverlay}
+            error={holdingError}
           />
         ))
-      )}
-
-      <h2 ref={playbookHeadingRef} tabIndex={-1} className="section-title playbook-heading">보유·관리 종목 대응책</h2>
+      )}</div>} />
+      <div className="cockpit-lower-grid">
+      <section className="cockpit-col">
+      <div className="holding-strip-head">
+      <h2 ref={(element) => {
+        playbookHeadingElement.current = element;
+        if (typeof playbookHeadingRef === "function") playbookHeadingRef(element);
+        else if (playbookHeadingRef) Object.assign(playbookHeadingRef, { current: element });
+      }} tabIndex={-1} className="section-title playbook-heading">보유·관리 종목 대응책</h2>
+      {playbooks.length > 2 && <CompactPager {...playbookPage} label="보유 대응책" onPage={(page) => { closeOverlay(); setPlaybookPage(page); }} />}
+      </div>
       {playbooks.length > 0 ? (
         <div className="playbook-list" data-testid="playbook-list">
-          {playbooks.map((pb) => (
-            <PlaybookCard key={pb.holding_id || `${pb.ticker}-${pb.kind}`} playbook={pb} />
-          ))}
+          {playbooks.slice(playbookPage.rangeStart - 1, playbookPage.rangeEnd).map((pb) => {
+            const id = `pb-${pb.holding_id || `${pb.ticker}-${pb.kind}`}`;
+            return <PlaybookCard key={id} playbook={pb} overlay={overlay?.id === id ? overlay.anchor : undefined}
+              onOpen={(anchor) => toggleOverlay(id, anchor)} onClose={closeOverlay} />;
+          })}
         </div>
       ) : (
         <div className="empty-hint">등록된 종목의 플레이북이 없습니다.</div>
       )}
-
-      <div className="section-title">보유·관리 종목 감시</div>
-      {holdingError && <div role="alert" className="empty-hint">{holdingError}</div>}
+      </section>
+      <section className="cockpit-col">
+      <div className="holding-strip-head">
+        <h2 className="section-title">보유·관리 종목 감시</h2>
+        {holdings.length > 3 && <CompactPager {...watchPage} label="보유·감시 목록" onPage={(page) => { closeOverlay(); setWatchPage(page); }} />}
+      </div>
       <form className="watch-form" onSubmit={(e) => {
         e.preventDefault();
-        if (registration === "WATCH" && !holdingBusy) void registerWatch();
+        if (!holdingBusy) void registerWatch();
       }}>
-        <select
-          className="tb-select"
-          aria-label="등록 유형"
-          value={registration}
-          onChange={(e) => setRegistration(e.target.value === "HOLDING" ? "HOLDING" : "WATCH")}
-        >
-          <option value="WATCH">감시 종목</option>
-          <option value="HOLDING">보유 기록</option>
-        </select>
         <input
           placeholder="종목코드 (예: 005930)"
           value={ticker}
@@ -136,30 +184,30 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
           onChange={(e) => setNameKo(e.target.value)}
           aria-label="종목명"
         />
-        {registration === "WATCH" && (
-          <button type="submit" className="tb-btn" disabled={holdingBusy || !ticker.trim()}>
-            감시 등록
-          </button>
-        )}
+        <button type="submit" className="tb-btn" disabled={holdingBusy || !ticker.trim()}>감시 등록</button>
+        <button type="button" className="tb-btn" disabled={holdingBusy || !ticker.trim()} aria-expanded={overlay?.id === "register"}
+          onClick={(event) => toggleOverlay("register", event.currentTarget)}>보유 기록</button>
       </form>
-      {registration === "HOLDING" && (
+      {overlay?.id === "register" && <FixedOverlay anchor={overlay.anchor} onClose={closeOverlay}>
         <HoldingRecordForm
           key="register-holding"
           busy={holdingBusy || !ticker.trim()}
           submitLabel="보유 기록 등록"
+          error={holdingError}
+          onCancel={closeOverlay}
           onSave={async (values) => {
             const code = ticker.trim();
             const saved = await onSaveHolding({ ...values, ticker: code, name_ko: nameKo.trim() || code, kind: "HOLDING" });
             if (saved) {
               setTicker("");
               setNameKo("");
-              setRegistration("WATCH");
+              closeOverlay();
             }
           }}
         />
-      )}
+      </FixedOverlay>}
       <div className="watch-list">
-        {holdings.map((holding) => (
+        {holdings.slice(watchPage.rangeStart - 1, watchPage.rangeEnd).map((holding) => (
           <div key={holding.id} data-testid={`watch-${holding.ticker}`}>
             <div className="watch-row">
               {holding.is_focus && <span className="focus-star" title="포커스 종목">★</span>}
@@ -172,9 +220,11 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
               {holding.alert_level !== "NONE" && (
                 <span className={`alert-tag alert-${holding.alert_level}`}>{holding.alert_level}</span>
               )}
+              {holding.notes && <span className="watch-note" title={holding.notes}>{holding.notes}</span>}
+              {holding.alert_message_ko && <span className="watch-note" title={holding.alert_message_ko}>{holding.alert_message_ko}</span>}
               {holding.kind !== "WATCH" && (
-                <button type="button" className="icon-btn" aria-expanded={editingId === holding.id} disabled={holdingBusy}
-                  onClick={() => setEditingId((id) => id === holding.id ? null : holding.id)}>
+                <button type="button" className="icon-btn" aria-expanded={overlay?.id === `watch-${holding.id}`} disabled={holdingBusy}
+                  onClick={(event) => toggleOverlay(`watch-${holding.id}`, event.currentTarget)}>
                   수정
                 </button>
               )}
@@ -187,24 +237,25 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
                 ✕
               </button>
             </div>
-            {holding.notes && <div className="watch-note">{holding.notes}</div>}
-            {holding.alert_message_ko && <div className="watch-note">{holding.alert_message_ko}</div>}
-            {editingId === holding.id && (
+            {overlay?.id === `watch-${holding.id}` && <FixedOverlay anchor={overlay.anchor} onClose={closeOverlay}>
               <HoldingRecordForm
                 key={holding.id}
                 holding={holding}
                 busy={holdingBusy}
                 submitLabel="수정 저장"
-                onCancel={() => setEditingId(null)}
+                onCancel={closeOverlay}
+                error={holdingError}
                 onSave={async (values) => {
                   if (await onSaveHolding({ ...values, ticker: holding.ticker, name_ko: holding.name_ko, kind: "HOLDING" })) {
-                    setEditingId(null);
+                    closeOverlay();
                   }
                 }}
               />
-            )}
+            </FixedOverlay>}
           </div>
         ))}
+      </div>
+      </section>
       </div>
     </div>
   );
@@ -212,8 +263,47 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
 
 type HoldingRecordValues = Required<Pick<HoldingInput, "avg_price" | "quantity" | "notes">>;
 
+function FixedOverlay({ anchor, drawer, onClose, children }: {
+  anchor: HTMLElement;
+  drawer?: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}): JSX.Element {
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    if (typeof element.showPopover === "function") {
+      element.setAttribute("popover", "manual");
+      element.showPopover();
+    }
+    const position = () => {
+      const box = anchor.getBoundingClientRect();
+      const { offsetWidth: width, offsetHeight: height } = element;
+      const margin = 16;
+      const hub = anchor.closest(".center-hub")?.getBoundingClientRect();
+      const desiredX = drawer && hub ? hub.right - width - margin : box.left;
+      const desiredY = drawer && hub ? (hub.top + hub.bottom - height) / 2
+        : box.bottom + height + margin <= window.innerHeight ? box.bottom + 6 : box.top - height - 6;
+      element.style.left = `${Math.max(margin, Math.min(desiredX, window.innerWidth - width - margin))}px`;
+      element.style.top = `${Math.max(46, Math.min(desiredY, window.innerHeight - height - margin))}px`;
+    };
+    position();
+    element.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+    window.addEventListener("resize", position);
+    return () => {
+      window.removeEventListener("resize", position);
+      if (typeof element.hidePopover === "function") element.hidePopover();
+    };
+  }, [anchor, drawer]);
+  return <div ref={panel} className={`fixed-overlay${drawer ? " detail-drawer" : ""}`}
+    onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
+    {children}
+  </div>;
+}
+
 function HoldingRecordForm({
-  holding, busy, submitLabel, onSave, onCancel, testTicker,
+  holding, busy, submitLabel, onSave, onCancel, testTicker, error,
 }: {
   holding?: WatchlistHoldingView;
   busy: boolean;
@@ -221,6 +311,7 @@ function HoldingRecordForm({
   onSave: (values: HoldingRecordValues) => Promise<void>;
   onCancel?: () => void;
   testTicker?: string;
+  error?: string | null;
 }): JSX.Element {
   const [avgPrice, setAvgPrice] = useState(holding?.avg_price?.toString() ?? "");
   const [qty, setQty] = useState(holding?.quantity?.toString() ?? "");
@@ -270,7 +361,7 @@ function HoldingRecordForm({
         {submitLabel}
       </button>
       {onCancel && <button type="button" className="tb-btn" onClick={onCancel}>취소</button>}
-      {validationError && <div role="alert">{validationError}</div>}
+      {(validationError || error) && <div className="record-error" role="alert">{validationError || error}</div>}
     </form>
   );
 }
@@ -302,29 +393,34 @@ export function BreakingTab({ flashes, activeTrace, onTrace }: {
   onTrace: FlashTrace;
 }): JSX.Element {
   const [filter, setFilter] = useState<(typeof BREAKING_FILTERS)[number]["id"]>("all");
+  const [pageNumber, setPage] = useState(1);
   const rows = (flashes ?? []).flatMap((flash) => {
     const buy = filter === "sell" ? [] : flash.buy_candidates.filter((row) => filter !== "held" || row.is_held);
     const sell = filter === "buy" ? [] : flash.sell_avoid_candidates.filter((row) => filter !== "held" || row.is_held);
     return filter === "all" || buy.length > 0 || sell.length > 0 ? [{ flash, buy, sell }] : [];
   });
+  const PAGE_SIZE = 4;
+  const page = pageWindow(rows.length, PAGE_SIZE, pageNumber);
   return (
     <section className="breaking-feed" aria-label="속보 대응" data-testid="tab-breaking">
       <div className="breaking-controls">
         <div className="breaking-filters" role="group" aria-label="속보 필터">
           {BREAKING_FILTERS.map(({ id, label }) => (
-            <button type="button" className="tb-btn" key={id} aria-pressed={id === filter} onClick={() => setFilter(id)}>
+            <button type="button" className="tb-btn" key={id} aria-pressed={id === filter}
+              onClick={() => { setFilter(id); setPage(1); }}>
               {label}
             </button>
           ))}
         </div>
         <p className="jarvis-notice">{JARVIS_READ_ONLY_NOTICE}</p>
       </div>
+      <div className="breaking-grid">
       {rows.length === 0 && (
         <p className="empty-hint">
           {flashes === undefined ? "속보 데이터 수신 대기 중입니다." : "표시할 속보가 없습니다."}
         </p>
       )}
-      {rows.map(({ flash, buy, sell }) => {
+      {rows.slice(page.rangeStart - 1, page.rangeEnd).map(({ flash, buy, sell }) => {
         const published = Date.parse(flash.published_at);
         const urgencyTone = flash.urgency === "CRITICAL" ? "critical" : flash.urgency === "HIGH" ? "high" : "normal";
         return (
@@ -344,28 +440,35 @@ export function BreakingTab({ flashes, activeTrace, onTrace }: {
                 : flash.title}
             </h3>
             {flash.jarvis_verdict_ko && <p className="flash-verdict">{flash.jarvis_verdict_ko}</p>}
-            <FlashSelections flash={flash} selections={buy} tone="buy" activeTrace={activeTrace} onTrace={onTrace} />
-            <FlashSelections flash={flash} selections={sell} tone="sell" activeTrace={activeTrace} onTrace={onTrace} />
+            <div className="flash-candidate-groups">
+              <FlashSelections flash={flash} selections={buy} tone="buy" compact={sell.length > 0} activeTrace={activeTrace} onTrace={onTrace} />
+              <FlashSelections flash={flash} selections={sell} tone="sell" compact={buy.length > 0} activeTrace={activeTrace} onTrace={onTrace} />
+            </div>
           </article>
         );
       })}
+      </div>
+      <CompactPager {...page} label="속보 페이지" onPage={setPage} />
     </section>
   );
 }
 
-function FlashSelections({ flash, selections, tone, activeTrace, onTrace }: {
+function FlashSelections({ flash, selections, tone, compact, activeTrace, onTrace }: {
   flash: BreakingFlashVerdict;
   selections: FlashStockSelection[];
   tone: "buy" | "sell";
+  compact: boolean;
   activeTrace?: string | null;
   onTrace: FlashTrace;
 }): JSX.Element | null {
+  const [pageNumber, setPage] = useState(1);
   if (!selections.length) return null;
+  const page = pageWindow(selections.length, compact ? 1 : 2, pageNumber);
   return (
     <div className={`flash-selections flash-${tone}`}>
       <h4>{tone === "buy" ? "[매수 선별]" : "[매도·회피 선별]"}</h4>
       <ul>
-        {selections.map((row) => {
+        {selections.slice(page.rangeStart - 1, page.rangeEnd).map((row) => {
           const key = flashTraceKey(flash, row);
           const active = key === activeTrace;
           return (
@@ -388,11 +491,12 @@ function FlashSelections({ flash, selections, tone, activeTrace, onTrace }: {
                 </>}
                 <div><dt>손절 참고가</dt><dd>{won(row.stop_loss_guide)}</dd></div>
               </dl>
-              {row.reason_ko && <p>{row.reason_ko}</p>}
+              {row.reason_ko && <p title={row.reason_ko}>{row.reason_ko}</p>}
             </li>
           );
         })}
       </ul>
+      {selections.length > 2 && <CompactPager {...page} label={tone === "buy" ? "매수 후보" : "매도·회피 후보"} onPage={setPage} />}
     </div>
   );
 }
@@ -422,10 +526,14 @@ function PickCard(props: {
   onToggleTrace: () => void;
   onFocus: () => void;
   onSaveHolding: (holding: HoldingInput) => Promise<boolean>;
+  onSelect: () => void;
+  overlay?: HTMLElement;
+  onOpen: (anchor: HTMLElement) => void;
+  onClose: () => void;
+  error: string | null;
   busy: boolean;
 }): JSX.Element {
-  const { pick, traceMode, onToggleTrace, onFocus, onSaveHolding, busy } = props;
-  const [recordOpen, setRecordOpen] = useState(false);
+  const { pick, traceMode, onToggleTrace, onFocus, onSaveHolding, busy, onSelect, overlay, onOpen, onClose, error } = props;
   const badge = qualityBadgeText(pick);
 
   return (
@@ -436,7 +544,10 @@ function PickCard(props: {
     >
       <div className="pick-head">
         <span className="pick-rank">#{pick.rank}</span>
-        <span className="pick-name">{pick.name_ko}</span>
+        <button type="button" className="pick-name pick-select" onClick={onSelect} aria-label={`${pick.name_ko} ${pick.ticker}`}
+          title={[`진입 ${won(pick.ref_entry)} · 목표 ${won(pick.ref_target)} · 손절 ${won(pick.ref_stop)}`, pick.reasoning_ko].filter(Boolean).join(" · ")}>
+          {pick.name_ko}
+        </button>
         <span className="pick-ticker">{pick.ticker}</span>
         {badge ? (
           <span
@@ -453,42 +564,41 @@ function PickCard(props: {
         <span>진입 <b>{won(pick.ref_entry)}</b></span>
         <span>목표 <b>{won(pick.ref_target)}</b></span>
         <span>손절 <b>{won(pick.ref_stop)}</b></span>
-        <button type="button" className="tb-btn" style={{ marginLeft: "auto" }} onClick={onFocus} disabled={busy}>
-          포커스 감시
-        </button>
-        <button type="button" className={`trace-toggle${traceMode ? " on" : ""}`}
-          aria-pressed={traceMode} data-testid={`trace-toggle-${pick.ticker}`} onClick={onToggleTrace}>
-          [TRACE FLOW]
-        </button>
       </div>
-      {pick.reasoning_ko ? <div className="pick-reasoning">{pick.reasoning_ko}</div> : null}
       <div className="guide-label">
         참고 가이드 (실제 주문은 토스 앱/WTS에서 직접 수행)
       </div>
       <div className="record-row">
+        <button type="button" className={`trace-toggle${traceMode ? " on" : ""}`}
+          aria-pressed={traceMode} data-testid={`trace-toggle-${pick.ticker}`} onClick={onToggleTrace}>
+          [TRACE FLOW]
+        </button>
+        <button type="button" className="tb-btn" onClick={onFocus} disabled={busy}>포커스 감시</button>
         <button
           type="button"
           className="record-btn"
           data-testid={`record-btn-${pick.ticker}`}
-          aria-expanded={recordOpen}
-          onClick={() => setRecordOpen((v) => !v)}
+          aria-expanded={!!overlay}
+          onClick={(event) => onOpen(event.currentTarget)}
         >
           [매수 기록]
         </button>
-        <span className="record-note">토스 앱/WTS 매수 체결 수동 기록 · 주문 기능 없음</span>
       </div>
-      {recordOpen ? (
+      <span className="record-note">토스 앱/WTS 매수 체결 수동 기록 · 주문 기능 없음</span>
+      {overlay && <FixedOverlay anchor={overlay} onClose={onClose}>
         <HoldingRecordForm
           busy={busy}
           testTicker={pick.ticker}
           submitLabel="보유 목록에 기록"
+          onCancel={onClose}
+          error={error}
           onSave={async (values) => {
             if (await onSaveHolding({ ...values, ticker: pick.ticker, name_ko: pick.name_ko, kind: "HOLDING" })) {
-              setRecordOpen(false);
+              onClose();
             }
           }}
         />
-      ) : null}
+      </FixedOverlay>}
     </article>
   );
 }
@@ -510,17 +620,20 @@ function actionLabelKo(action: PlaybookAction | string): string {
   }
 }
 
-function PlaybookCard(props: { playbook: HoldingPlaybook }): JSX.Element {
-  const { playbook: pb } = props;
-  const [open, setOpen] = useState(false);
+function PlaybookCard({ playbook: pb, overlay, onOpen, onClose }: {
+  playbook: HoldingPlaybook;
+  overlay?: HTMLElement;
+  onOpen: (anchor: HTMLElement) => void;
+  onClose: () => void;
+}): JSX.Element {
   const pnl = pb.pnl_pct;
   return (
     <article className={`playbook-card urgency-${pb.urgency}`} data-testid={`playbook-${pb.ticker}`}>
       <button
         type="button"
         className="playbook-head"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
+        onClick={(event) => onOpen(event.currentTarget)}
+        aria-expanded={!!overlay}
       >
         <span className={`action-badge action-${pb.action}`}>{actionLabelKo(pb.action)}</span>
         <span className="pick-name" style={{ fontSize: 11 }}>{pb.name_ko}</span>
@@ -532,9 +645,45 @@ function PlaybookCard(props: { playbook: HoldingPlaybook }): JSX.Element {
             {pnl >= 0 ? "+" : ""}{pnl.toFixed(2)}%
           </span>
         ) : null}
-        <span className="playbook-chevron">{open ? "▾" : "▸"}</span>
+        <span className="playbook-chevron">{overlay ? "▾" : "▸"}</span>
       </button>
-      {open ? (
+      {overlay && <FixedOverlay anchor={overlay} drawer onClose={onClose}>
+        <div className="playbook-drawer-head">
+          <b>{pb.name_ko} · {pb.ticker} 대응책</b>
+          <button type="button" className="tb-btn" onClick={onClose}>닫기</button>
+        </div>
+        <PlaybookDetails playbook={pb} />
+      </FixedOverlay>}
+      <div className="pb-notice">
+        {pb.read_only_notice_ko || "읽기 전용 참고 정보 · 실제 매매는 토스 앱/WTS에서 직접 수행"}
+      </div>
+    </article>
+  );
+}
+
+function PlaybookDetails({ playbook: pb }: { playbook: HoldingPlaybook }): JSX.Element {
+  const [pageNumber, setPage] = useState(1);
+  const rows: { label: string; text: string; evidence?: EvidenceHeadline }[] = [];
+  function add(label: string, text: string, evidence?: EvidenceHeadline): void {
+    const chars = Array.from(text);
+    for (let offset = 0; offset < chars.length; offset += 66) {
+      const line = chars.slice(offset, offset + 66).join("");
+      rows.push({ label, text: line, evidence });
+    }
+  }
+  add("1H 정세 영향", pb.hourly_situation_impact_ko);
+  pb.action_steps_ko.forEach((text, index) => add("대응 3단계", `${index + 1}. ${text}`));
+  pb.invalidation_triggers_ko.forEach((text) => add("무효화 조건", text));
+  const replacement = pb.replace_candidate;
+  if (replacement) {
+    const confidence = replacement.confidence == null ? "" : ` · 신뢰도 ${Math.round(replacement.confidence * 100)}%`;
+    add("교체 후보", `${replacement.name_ko}(${replacement.ticker}) · ${replacement.reason_ko}${confidence}`);
+  }
+  add("셀 근거", [...pb.risk_cells_alerting, ...pb.bullish_cells_lit]
+    .map((id) => `${id} ${CELL_BY_ID.get(id)?.titleKo ?? ""}`.trim()).join(" · "));
+  pb.evidence_headlines.forEach((evidence) => add("원천 뉴스 근거", evidence.title, evidence));
+  const page = pageWindow(rows.length, 8, pageNumber);
+  return (
         <div className="playbook-body">
           <div className="pb-grid">
             <span>평균 단가</span>
@@ -550,61 +699,17 @@ function PlaybookCard(props: { playbook: HoldingPlaybook }): JSX.Element {
             <span>2차 익절 참고</span>
             <b className="pos-text">{won(pb.take_profit_2_ref)}</b>
           </div>
-          {pb.hourly_situation_impact_ko ? (
-            <div className="pb-line"><b>1H 정세 영향</b> {pb.hourly_situation_impact_ko}</div>
-          ) : null}
-          {pb.action_steps_ko.length > 0 ? (
-            <div className="pb-line">
-              <b>대응 3단계</b>
-              <ol className="pb-steps">
-                {pb.action_steps_ko.map((s, i) => <li key={i}>{s}</li>)}
-              </ol>
+          {rows.slice(page.rangeStart - 1, page.rangeEnd).map(({ label, text, evidence }, index, visible) => (
+            <div className="pb-line" key={page.rangeStart + index}>
+              {visible[index - 1]?.label !== label && <b>{label}</b>}
+              {evidence ? <EvidenceItem evidence={{ ...evidence, title: text }} /> : text}
             </div>
-          ) : null}
-          {pb.invalidation_triggers_ko.length > 0 ? (
-            <div className="pb-line">
-              <b>무효화 조건</b>
-              <ul className="pb-steps">
-                {pb.invalidation_triggers_ko.map((s, i) => <li key={i}>{s}</li>)}
-              </ul>
-            </div>
-          ) : null}
-          {pb.replace_candidate ? (
-            <div className="pb-line">
-              <b>교체 후보</b> {pb.replace_candidate.name_ko}({pb.replace_candidate.ticker}) —{" "}
-              {pb.replace_candidate.reason_ko}
-              {pb.replace_candidate.confidence != null && ` · 신뢰도 ${Math.round(pb.replace_candidate.confidence * 100)}%`}
-            </div>
-          ) : null}
-          {pb.risk_cells_alerting.length > 0 || pb.bullish_cells_lit.length > 0 ? (
-            <div className="pb-line">
-              <b>셀 근거</b>{" "}
-              {[...pb.risk_cells_alerting, ...pb.bullish_cells_lit]
-                .map((id) => {
-                  const e = CELL_BY_ID.get(id);
-                  return `${id}${e ? ` ${e.titleKo}` : ""}`;
-                })
-                .join(" · ")}
-            </div>
-          ) : null}
-          {pb.evidence_headlines.length > 0 ? (
-            <div className="pb-line">
-              <b>원천 뉴스 근거</b>
-              <ul className="pb-evidence">
-                {pb.evidence_headlines.map((ev, i) => (
-                  <li key={i}>
-                    <EvidenceItem evidence={ev} />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
+          ))}
+          <footer className="playbook-drawer-footer">
+            <span>{pb.read_only_notice_ko || "읽기 전용 참고 정보 · 실제 매매는 토스 앱/WTS에서 직접 수행"}</span>
+            {page.totalPages > 1 && <CompactPager {...page} label="대응책 상세 페이지" onPage={setPage} />}
+          </footer>
         </div>
-      ) : null}
-      <div className="pb-notice">
-        {pb.read_only_notice_ko || "읽기 전용 참고 정보 · 실제 매매는 토스 앱/WTS에서 직접 수행"}
-      </div>
-    </article>
   );
 }
 
@@ -613,8 +718,9 @@ export function EvidenceStrip(props: {
   selectedCell: string | null;
   evidence: EvidenceHeadline[];
   status?: string | null;
+  onClose?: () => void;
 }): JSX.Element {
-  const { selectedCell, evidence, status } = props;
+  const { selectedCell, evidence, status, onClose } = props;
   if (!selectedCell) return <></>;
   const title = CELL_BY_ID.get(selectedCell)?.titleKo ?? "";
   const top = evidence.slice(0, 3);
@@ -636,6 +742,7 @@ export function EvidenceStrip(props: {
           ))}
         </ul>
       )}
+      {onClose && <button type="button" className="icon-btn" aria-label="원천 근거 닫기" onClick={onClose}>✕</button>}
     </div>
   );
 }
@@ -673,11 +780,14 @@ function DeltaList(props: {
   items: CellDeltaItem[];
   tone: "up" | "down" | "flip";
 }): JSX.Element {
+  const [pageNumber, setPage] = useState(1);
+  const page = pageWindow(props.items.length, 3, pageNumber);
   if (props.items.length === 0) return <div className="empty-hint">해당 없음</div>;
   return (
+    <>
     <ul className={`delta-list tone-${props.tone}`}>
-      {props.items.map((d) => (
-        <li key={d.cell_id}>
+      {props.items.slice(page.rangeStart - 1, page.rangeEnd).map((d) => (
+        <li key={d.cell_id} title={`${d.title_ko} · ${d.reason_ko}`}>
           <b>{d.cell_id}</b> {d.title_ko}{" "}
           <span className="delta-score">
             {(d.prev_score * 100).toFixed(0)} → {(d.curr_score * 100).toFixed(0)}
@@ -687,12 +797,17 @@ function DeltaList(props: {
         </li>
       ))}
     </ul>
+    {page.totalPages > 1 && <CompactPager {...page} label="셀 변화 페이지" onPage={setPage} />}
+    </>
   );
 }
 
 export function SituationTab(props: { situation: HourlySituationResponse | null }): JSX.Element {
   const { situation } = props;
-  if (!situation) return <div className="empty-hint">1H 정세 데이터 로딩 중…</div>;
+  const [historyPageNumber, setHistoryPage] = useState(1);
+  const [evidencePageNumber, setEvidencePage] = useState(1);
+  const [alertPageNumber, setAlertPage] = useState(1);
+  if (!situation) return <div className="empty-hint" data-testid="tab-situation">1H 정세 데이터 로딩 중…</div>;
   const latest = situation.latest;
   if (!latest) {
     return (
@@ -703,8 +818,12 @@ export function SituationTab(props: { situation: HourlySituationResponse | null 
       </div>
     );
   }
+  const historyPage = pageWindow(situation.history.length, 4, historyPageNumber);
+  const evidencePage = pageWindow(latest.top_evidence.length, 3, evidencePageNumber);
+  const alertPage = pageWindow(latest.holding_alerts_ko.length, 3, alertPageNumber);
   return (
-    <div data-testid="tab-situation">
+    <div className="situation-tab" data-testid="tab-situation">
+      <section className="situation-overview">
       <div className="situation-head">
         <span className={`regime-badge ${regimeClass(latest.regime)}`} data-testid="regime-badge">
           {latest.regime}
@@ -719,44 +838,33 @@ export function SituationTab(props: { situation: HourlySituationResponse | null 
           {Math.round(latest.avg_quality_score)}점
         </span>
       </div>
+      <RegimeThermometer regime={latest.regime} prevRegime={latest.prev_regime} />
       {latest.summary_ko ? (
-        <div className="situation-summary" data-testid="situation-summary">
+        <div className="situation-summary" data-testid="situation-summary" title={latest.summary_ko}>
           {latest.summary_ko}
         </div>
       ) : null}
+      </section>
 
-      <div className="section-title">신규 점등 셀</div>
-      <DeltaList items={latest.newly_lit} tone="up" />
-      <div className="section-title">약화/소등 셀</div>
-      <DeltaList items={latest.cooled_cells} tone="down" />
-      <div className="section-title">극성 반전 셀</div>
-      <DeltaList items={latest.polarity_flipped} tone="flip" />
-
+      <section className="situation-momentum">
       <div className="section-title">섹터 모멘텀</div>
-      {latest.sector_shifts.length === 0 ? (
-        <div className="empty-hint">해당 없음</div>
-      ) : (
-        <div className="sector-row">
-          {latest.sector_shifts.map((s) => (
-            <span
-              key={s.category}
-              className={`sector-chip bias-${s.bias}`}
-              title={`${s.category} 평균 ${(s.avg_score * 100).toFixed(0)}점`}
-            >
-              {s.category} {s.delta_score >= 0 ? "+" : ""}
-              {(s.delta_score * 100).toFixed(0)}
-            </span>
-          ))}
-        </div>
-      )}
+      <SectorMomentumBars shifts={latest.sector_shifts} />
+      </section>
 
+      <div className="situation-deltas">
+        <section><div className="section-title">신규 점등 셀</div><DeltaList items={latest.newly_lit} tone="up" /></section>
+        <section><div className="section-title">약화/소등 셀</div><DeltaList items={latest.cooled_cells} tone="down" /></section>
+        <section><div className="section-title">극성 반전 셀</div><DeltaList items={latest.polarity_flipped} tone="flip" /></section>
+      </div>
+
+      <section className="situation-history">
       <div className="section-title">시간별 변화 타임라인</div>
       {situation.history.length === 0 ? (
         <div className="empty-hint">이력 없음</div>
       ) : (
         <ul className="timeline" data-testid="situation-timeline">
-          {situation.history.map((h, i) => (
-            <li key={i}>
+          {situation.history.slice(historyPage.rangeStart - 1, historyPage.rangeEnd).map((h, i) => (
+            <li key={i} title={h.summary_ko}>
               <span className="tl-time">{h.kst_hour_bucket || h.checked_at}</span>
               <span className={`regime-badge sm ${regimeClass(h.regime)}`}>{h.regime}</span>
               {h.regime_changed ? <span className="tl-change">변경</span> : null}
@@ -765,27 +873,33 @@ export function SituationTab(props: { situation: HourlySituationResponse | null 
           ))}
         </ul>
       )}
+      {historyPage.totalPages > 1 && <CompactPager {...historyPage} label="정세 이력" onPage={setHistoryPage} />}
+      </section>
 
+      <section className="situation-evidence">
       <div className="section-title">주요 원천 헤드라인</div>
       {latest.top_evidence.length === 0 ? (
         <div className="empty-hint">원천 헤드라인 없음</div>
       ) : (
         <ul className="strip-list">
-          {latest.top_evidence.map((ev, i) => (
-            <li key={i}>
+          {latest.top_evidence.slice(evidencePage.rangeStart - 1, evidencePage.rangeEnd).map((ev, i) => (
+            <li key={i} title={ev.title}>
               <EvidenceItem evidence={ev} />
             </li>
           ))}
         </ul>
       )}
+      {evidencePage.totalPages > 1 && <CompactPager {...evidencePage} label="정세 헤드라인" onPage={setEvidencePage} />}
+      </section>
 
       {latest.holding_alerts_ko.length > 0 ? (
-        <>
+        <section className="situation-alerts">
           <div className="section-title">보유 종목 알림</div>
           <ul className="pb-steps">
-            {latest.holding_alerts_ko.map((a, i) => <li key={i}>{a}</li>)}
+            {latest.holding_alerts_ko.slice(alertPage.rangeStart - 1, alertPage.rangeEnd).map((a, i) => <li key={i} title={a}>{a}</li>)}
           </ul>
-        </>
+          {alertPage.totalPages > 1 && <CompactPager {...alertPage} label="정세 보유 알림" onPage={setAlertPage} />}
+        </section>
       ) : null}
     </div>
   );
@@ -793,16 +907,19 @@ export function SituationTab(props: { situation: HourlySituationResponse | null 
 
 export function ScorecardTab(props: { scorecard: ScorecardResponse | null }): JSX.Element {
   const { scorecard } = props;
+  const [pageNumber, setPage] = useState(1);
   if (!scorecard) {
-    return <div className="empty-hint">채점 데이터 로딩 중…</div>;
+    return <div className="empty-hint" data-testid="tab-scorecard">채점 데이터 로딩 중…</div>;
   }
   const s = scorecard.summary;
   const pending = s.total_scored === 0;
+  const page = pageWindow(scorecard.daily_records.length, 5, pageNumber);
+  const total = (counts: typeof s.hits) => Object.values(counts).reduce((sum, count) => sum + (count ?? 0), 0);
   return (
-    <div data-testid="tab-scorecard">
+    <div className="table-tab scorecard-tab" data-testid="tab-scorecard">
       <div className="kpi-grid">
-        <div className="kpi-card">
-          <div className="kpi-value" data-testid="kpi-hit-rate">{pending ? "채점 대기" : `${s.hit_rate_pct.toFixed(1)}%`}</div>
+        <div className="kpi-card kpi-donut">
+          <WinRateDonut hitRatePct={s.hit_rate_pct} hits={total(s.hits)} misses={total(s.misses)} pending={pending} />
           <div className="kpi-label">적중률 ({s.total_scored}건)</div>
         </div>
         <div className="kpi-card">
@@ -826,7 +943,7 @@ export function ScorecardTab(props: { scorecard: ScorecardResponse | null }): JS
           </tr>
         </thead>
         <tbody>
-          {scorecard.daily_records.map((r) => (
+          {scorecard.daily_records.slice(page.rangeStart - 1, page.rangeEnd).map((r) => (
             <tr key={r.date}>
               <td>{r.date}</td>
               <td>{r.picks_count}</td>
@@ -845,6 +962,7 @@ export function ScorecardTab(props: { scorecard: ScorecardResponse | null }): JS
           ))}
         </tbody>
       </table>
+      <CompactPager {...page} label="일별 채점 페이지" onPage={setPage} />
     </div>
   );
 }
@@ -853,8 +971,9 @@ export function HealthTab(props: { health: ConnectorHealthResponse | null }): JS
   const { health } = props;
   const [catFilter, setCatFilter] = useState("ALL");
   const [tierFilter, setTierFilter] = useState("ALL");
+  const [pageNumber, setPage] = useState(1);
 
-  if (!health) return <div className="empty-hint">커넥터 헬스 로딩 중…</div>;
+  if (!health) return <div className="empty-hint" data-testid="tab-health">커넥터 헬스 로딩 중…</div>;
 
   const cats = ["ALL", ...Array.from(new Set(health.connectors.map((c) => c.category))).sort()];
   const tiers = ["ALL", ...Array.from(new Set(health.connectors.map((c) => c.tier))).sort()];
@@ -863,19 +982,21 @@ export function HealthTab(props: { health: ConnectorHealthResponse | null }): JS
       (catFilter === "ALL" || c.category === catFilter) &&
       (tierFilter === "ALL" || c.tier === tierFilter),
   );
+  const page = pageWindow(rows.length, 6, pageNumber);
 
   return (
-    <div data-testid="tab-health">
+    <div className="table-tab health-tab" data-testid="tab-health">
+      <ConnectorStatusRibbon connectors={health.connectors} dartFailClosed={health.dart_fail_closed} />
       <div className="filter-row">
         <label>
           카테고리{" "}
-          <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+          <select value={catFilter} onChange={(e) => { setCatFilter(e.target.value); setPage(1); }}>
             {cats.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
         <label>
           티어{" "}
-          <select value={tierFilter} onChange={(e) => setTierFilter(e.target.value)}>
+          <select value={tierFilter} onChange={(e) => { setTierFilter(e.target.value); setPage(1); }}>
             {tiers.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
         </label>
@@ -888,7 +1009,7 @@ export function HealthTab(props: { health: ConnectorHealthResponse | null }): JS
           </tr>
         </thead>
         <tbody>
-          {rows.map((c) => (
+          {rows.slice(page.rangeStart - 1, page.rangeEnd).map((c) => (
             <tr key={c.site_id}>
               <td title={c.domain}>{c.site_id}</td>
               <td>{c.category}</td>
@@ -900,13 +1021,14 @@ export function HealthTab(props: { health: ConnectorHealthResponse | null }): JS
                 {c.env_keys_ok ? (
                   <span className="circuit-CLOSED">OK</span>
                 ) : (
-                  <span className="env-missing">누락 {c.missing_env_keys.join(",")}</span>
+                  <span className="env-missing" title={c.missing_env_keys.join(", ")}>누락 {c.missing_env_keys.join(",")}</span>
                 )}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      <CompactPager {...page} label="커넥터 페이지" onPage={setPage} />
     </div>
   );
 }
