@@ -10,11 +10,16 @@
  *   1.  GET /api/snapshot         → ok===true, cells.length===100 (C01-01..C10-10 중복 0),
  *                                   connectors_summary.total===40,
  *                                   ok+degraded+waiting_key===total,
- *                                   (있을 때) by_window C01..C10 상태 검증
+ *                                   (있을 때) by_window C01..C10 상태 검증,
+ *                                   Wave 10: 셀 collection_status(VERIFIED_LIVE|ERROR)·
+ *                                   error_reason_code·verified_sources·last_verified_at,
+ *                                   global_money_flow 계약 검증
  *   2.  WS 연결 + POST /api/replay/trigger {scenario:"semiconductor_surge"}
  *       → 5초 내 cockpit:tick 수신, dirty_cells.length>0 && <100 (dirty-cell diff 규격)
- *   3.  GET /api/picks            → 1~3개, trace_cells/entry_price_guide/
- *                                   take_profit_guide/stop_loss_guide/mine_cells_clear 존재
+ *   3.  GET /api/picks            → 1~2개 (--live-all-error 시 0~2개),
+ *                                   trace_cells/entry_price_guide/
+ *                                   take_profit_guide/stop_loss_guide/mine_cells_clear 존재,
+ *                                   ETF/ETN/레버리지/인버스/KOSDAQ/우선주 0건
  *   4.  GET /api/trace/005930     → cause_cells.length>0, flows.length>0
  *   5.  POST /api/pin {C03-02, 2.0} → ok===true, w_pin===2.0
  *       POST /api/pin {C03-02, 3.5} → invalid_weight 오류
@@ -41,12 +46,13 @@
  *   13. GET /api/cells/C03-02/evidence → 200 + ok===true + cell_id==="C03-02" +
  *       evidence[] 스키마 (source_type/items/item_count 필수)
  *   14. GET /api/snapshot 실데이터 유입·품질 계약 → live_items_ingested>=1 또는
- *       quality_summary 존재 + picks[] 각 항목에 quality_score/quality_grade
+ *       quality_summary 존재 + picks[] (<=2, KOSPI 우량주) 각 항목에 quality_score/quality_grade
  *
  *   --- Wave 6C 확장 (기본 실행에 포함, --phase3 선택 시 1~10만) ---
  *   15. JARVIS 전술 브리핑 & 실시간 속보 매수·매도 선별 계약:
  *       GET /api/snapshot → jarvis_briefing.{regime, world_headline_ko,
- *       buy_directive_ko, sell_directive_ko, read_only_notice_ko} 비어 있지 않은 문자열,
+ *       buy_directive_ko, sell_directive_ko, read_only_notice_ko} 비어 있지 않은 문자열
+ *       (Wave 10 '토스 수동 주문' 안내 및 --phase3/레거시 '100% 읽기 전용' 모두 허용),
  *       Array.isArray(breaking_flashes).
  *       GET /api/breaking → HTTP 200, ok===true, 동일 jarvis_briefing·breaking_flashes.
  *       breaking_flashes[] 원소는 BreakingFlashVerdict:
@@ -60,21 +66,23 @@
  *       POST /api/pin {C03-02, 2.0} 후 GET /api/snapshot 재조회 시 C03-02.w_pin===2.0,
  *       이어서 weight 1.0 으로 원복하고 재조회로 확인.
  *
- *   --- Wave 8 확장 (기본 실행에 포함, --phase3 선택 시 1~10만) ---
+ *   --- Wave 8/10 확장 (기본 실행에 포함, --phase3 선택 시 1~10만) ---
  *   17. GET /api/snapshot 의 sector_desk: top_sector_id 가 C01..C09,
  *       sectors.length===9, read_only_notice_ko 가 비어 있지 않은 문자열.
  *       GET /api/sector-desk 와 GET /api/sector-desk?sector=C03 은 HTTP 200,
  *       ok===true, sectors.length===9.
  *       ?sector=C03 은 active_sector_id==="C03", active_sector_stocks.length>=1.
  *       GET /api/sector-desk?sector=INVALID 는 HTTP 400, error==="invalid_sector".
- *       active_sector_stocks 와 prime_value_volume_picks 중 downside_shield 가
+ *       active_sector_stocks 와 prime_value_volume_picks (<=2) 중 downside_shield 가
  *       있는 종목은 max_loss_pct 가 (0, 3.0001], risk_reward_ratio>=1.799,
  *       stop < safe_entry < target, highlight_tier 가
  *       PRIME_VALUE_VOLUME|SECTOR_LEADER|WAIT_PULLBACK|MINE_BLOCKED.
- *   18. Toss 수동 주문 5중 게이트. 레거시 POST /api/orders 는 9단계가 계속 본다.
+ *       lead_picks(존재 시 <=2)·prime_value_volume_picks·active_sector_stocks 는
+ *       ETF/KOSDAQ/우선주 0건.
+ *   18. Toss 수동 주문 5중 게이트 + 계좌 요약 & 자격증명 검증. 레거시 POST /api/orders 는 9단계가 계속 본다.
  *       GET /api/toss/order-readiness?symbol=005930 → HTTP 200, ok===true,
- *       manual_only===true, enabled 는 boolean,
- *       window_notice_ko 는 사람 확인 문구.
+ *       manual_only===true, enabled 는 boolean, window_notice_ko 는 사람 확인 문구,
+ *       market_phase/regular_session_open/manual_hint_ko 포함.
  *       user_confirmed:false → 403 manual_confirmation_required.
  *       confirmed_at_ms 가 120초 과거 → 400 stale_confirmation.
  *       005930 BUY LIMIT 가격 "55813" → 422 tick_misaligned.
@@ -82,12 +90,17 @@
  *       503 toss_keys_missing 을 확인한다. GET /api/toss/buying-power 도
  *       같은 503 이다. enabled===true 이면 실주문과 buying-power 를 보내지 않고
  *       enabled=true safety skip 으로 통과한다.
+ *       GET /api/v1/account/summary → HTTP 200, connected===false(키 미설정 시),
+ *       positions 배열, error_message(시크릿 0건).
+ *       POST /api/v1/toss/credentials (빈 값) → HTTP 400, .env 미변조·시크릿 0건.
  *
  * 서버 기동: docs/RUNBOOK_AND_QA.md 참조.
  *
  * Node 22 내장 모듈만 사용 (fetch 내장, WebSocket 은 Node 22 전역).
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import process from "process";
 
 const BASE_URL = process.env.COCKPIT_URL ?? "http://127.0.0.1:8787";
@@ -188,6 +201,108 @@ const TELEMETRY_WINDOW_IDS = [
 const C01_C09_TELEMETRY_STATUSES = ["verified", "pending", "error"];
 const C10_TELEMETRY_STATUSES = ["quote", "error"];
 
+const PURGED_NON_KOSPI_TICKERS = new Set([
+  "091160", "471760", "487240", "449450", "466920",
+  "305540", "244580", "466940", "069500", "305720",
+  "247540", "196170", "035760", "005935",
+  "122630", "114800", "252670", "233740",
+]);
+const NON_BLUE_CHIP_NAME_RE =
+  /^(?:KODEX|TIGER|KBSTAR|ARIRANG|ACE|SOL|PLUS|KOSEF|HANARO|TIMEFOLIO)\b|\bETN\b|레버리지|인버스|스팩/i;
+const VALID_CELL_ERROR_REASON_CODES = new Set([
+  "KEY_MISSING",
+  "CIRCUIT_OPEN",
+  "FETCH_FAILED",
+  "NO_VERIFIED_RECORDS",
+  "STALE",
+  "SYNTHETIC_ONLY",
+  "UNOFFICIAL_ONLY",
+  "NO_LIVE_DATA",
+  "OFFLINE",
+]);
+const KNOWN_MARKET_DIRECTIONS = [
+  "RISK_ON", "NEUTRAL", "CAUTION", "RISK_OFF",
+  "RiskOn", "Neutral", "Caution", "RiskOff",
+];
+const SECRET_KEYS = [
+  "client_secret",
+  "access_token",
+  "refresh_token",
+  "client_id",
+  "account_seq",
+  "account_no",
+];
+
+function inspectBlueChipPick(item, where, problems) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) {
+    problems.push(`${where} 객체 아님`);
+    return;
+  }
+  const ticker = String(item.ticker ?? item.code ?? item.symbol ?? "").trim();
+  if (!ticker) {
+    problems.push(`${where} ticker 없음`);
+    return;
+  }
+  if (PURGED_NON_KOSPI_TICKERS.has(ticker)) {
+    problems.push(`${where} 금지 티커 ${ticker} (ETF/KOSDAQ/우선주)`);
+  }
+  if (/^\d{6}$/.test(ticker) && !ticker.endsWith("0")) {
+    problems.push(`${where} 우선주/비보통주 의심 티커 ${ticker}`);
+  }
+  if (typeof item.kind === "string") {
+    const kind = item.kind.trim().toUpperCase();
+    if (!["EQUITY", "STOCK"].includes(kind)) {
+      problems.push(`${where}.kind=${JSON.stringify(item.kind)} (기대 EQUITY/STOCK)`);
+    }
+  }
+  if (typeof item.security_type === "string") {
+    const secType = item.security_type.trim().toUpperCase();
+    if (!["STOCK", "EQ", "EQUITY"].includes(secType)) {
+      problems.push(`${where}.security_type=${JSON.stringify(item.security_type)} (기대 STOCK/EQ)`);
+    }
+  }
+  if (typeof item.market === "string") {
+    const market = item.market.trim().toUpperCase();
+    if (!["KOSPI", "KRX"].includes(market)) {
+      problems.push(`${where}.market=${JSON.stringify(item.market)} (기대 KOSPI/KRX)`);
+    }
+  }
+  if (item.is_etf === true) {
+    problems.push(`${where}.is_etf=true`);
+  }
+  const nameKo = item.name_ko ?? item.name;
+  if (typeof nameKo === "string" && NON_BLUE_CHIP_NAME_RE.test(nameKo)) {
+    problems.push(`${where} 비우량/ETF/ETN/스팩 종목명=${JSON.stringify(nameKo)}`);
+  }
+}
+
+function assertNoSecrets(obj, text, label, problems) {
+  if (obj && typeof obj === "object") {
+    const stack = [obj];
+    const seen = new Set();
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      if (!cur || typeof cur !== "object" || seen.has(cur)) continue;
+      seen.add(cur);
+      if (Array.isArray(cur)) {
+        for (const el of cur) stack.push(el);
+        continue;
+      }
+      for (const k of SECRET_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(cur, k)) {
+          problems.push(`${label} 시크릿 키 노출(${k})`);
+        }
+      }
+      for (const v of Object.values(cur)) {
+        if (v && typeof v === "object") stack.push(v);
+      }
+    }
+  }
+  if (typeof text === "string" && /TOSS_CLIENT_SECRET\s*=\s*\S+/i.test(text)) {
+    problems.push(`${label} 원문 시크릿 문자열 노출`);
+  }
+}
+
 /** Wave 9 창별 텔레메트리(by_window C01..C10) 구조·상태 검증 */
 function inspectByWindow(byWindow, label, problems) {
   if (!byWindow || typeof byWindow !== "object" || Array.isArray(byWindow)) {
@@ -211,8 +326,122 @@ function inspectByWindow(byWindow, label, problems) {
   }
 }
 
-/** 1. snapshot: 100셀 + 40커넥터 + Wave 9 텔레메트리 요약 */
-async function step1_snapshot() {
+/** Wave 10 셀 진실 계약 검증 */
+function inspectCellsTruth(cells, problems) {
+  const cellErrs = [];
+  let verifiedCount = 0;
+  let errorCount = 0;
+  for (const c of cells) {
+    const id = c?.cell_id ?? c?.id ?? "?";
+    const status = c?.collection_status;
+    if (status !== "VERIFIED_LIVE" && status !== "ERROR") {
+      cellErrs.push(`${id}.collection_status=${JSON.stringify(status)}`);
+      continue;
+    }
+    if (!Array.isArray(c.verified_sources)) {
+      cellErrs.push(`${id}.verified_sources 배열 아님`);
+      continue;
+    }
+    if (status === "ERROR") {
+      errorCount += 1;
+      if (typeof c.error_reason_code !== "string" || !VALID_CELL_ERROR_REASON_CODES.has(c.error_reason_code)) {
+        cellErrs.push(`${id}.error_reason_code=${JSON.stringify(c.error_reason_code)}`);
+      }
+      if (c.verified_sources.length !== 0) {
+        cellErrs.push(`${id}.verified_sources=${JSON.stringify(c.verified_sources)} (ERROR 시 [])`);
+      }
+      if (c.last_verified_at !== null) {
+        cellErrs.push(`${id}.last_verified_at=${JSON.stringify(c.last_verified_at)} (ERROR 시 null)`);
+      }
+    } else {
+      verifiedCount += 1;
+      if (c.verified_sources.length < 1 || c.verified_sources.includes("c10_shadow_feed")) {
+        cellErrs.push(`${id}.verified_sources=${JSON.stringify(c.verified_sources)} (VERIFIED_LIVE 부적합)`);
+      }
+      if (typeof c.last_verified_at !== "string" || c.last_verified_at.trim().length === 0) {
+        cellErrs.push(`${id}.last_verified_at=${JSON.stringify(c.last_verified_at)} (VERIFIED_LIVE 시 문자열 필수)`);
+      }
+    }
+  }
+  if (cellErrs.length > 0) {
+    const preview = cellErrs.slice(0, 4).join(", ");
+    problems.push(`셀 truth 계약 위반 ${cellErrs.length}건 (${preview}${cellErrs.length > 4 ? " …" : ""})`);
+  }
+  return { verifiedCount, errorCount };
+}
+
+/** Wave 10 global_money_flow 계약 검증 */
+function inspectGlobalMoneyFlow(gmf, liveAllError, problems) {
+  if (!gmf || typeof gmf !== "object" || Array.isArray(gmf)) {
+    problems.push("global_money_flow 객체 없음");
+    return null;
+  }
+  if (typeof gmf.regime_headline !== "string" || gmf.regime_headline.trim().length === 0) {
+    problems.push(`global_money_flow.regime_headline=${JSON.stringify(gmf.regime_headline)}`);
+  }
+  if (typeof gmf.market_direction !== "string" || !KNOWN_MARKET_DIRECTIONS.includes(gmf.market_direction)) {
+    problems.push(`global_money_flow.market_direction=${JSON.stringify(gmf.market_direction)}`);
+  }
+  for (const listName of ["inflow_sectors", "outflow_sectors"]) {
+    const arr = gmf[listName];
+    if (!Array.isArray(arr)) {
+      problems.push(`global_money_flow.${listName} 배열 아님`);
+      continue;
+    }
+    for (const [i, sec] of arr.entries()) {
+      if (sec?.lead_picks !== undefined && sec?.lead_picks !== null) {
+        if (!Array.isArray(sec.lead_picks)) {
+          problems.push(`global_money_flow.${listName}[${i}].lead_picks 배열 아님`);
+        } else {
+          if (sec.lead_picks.length > 2) {
+            problems.push(`global_money_flow.${listName}[${i}].lead_picks.length=${sec.lead_picks.length} (기대 <=2)`);
+          }
+          for (const [j, pk] of sec.lead_picks.entries()) {
+            inspectBlueChipPick(pk, `global_money_flow.${listName}[${i}].lead_picks[${j}]`, problems);
+          }
+        }
+      }
+    }
+  }
+  for (const sigName of ["bull_signals", "bear_signals"]) {
+    const arr = gmf[sigName];
+    if (!Array.isArray(arr)) {
+      problems.push(`global_money_flow.${sigName} 배열 아님`);
+      continue;
+    }
+    for (const [i, sig] of arr.entries()) {
+      if (sig?.collection_status !== undefined && sig.collection_status !== "VERIFIED_LIVE") {
+        problems.push(`global_money_flow.${sigName}[${i}].collection_status=${JSON.stringify(sig.collection_status)}`);
+      }
+    }
+  }
+  if (!Array.isArray(gmf.top_picks)) {
+    problems.push("global_money_flow.top_picks 배열 아님");
+  } else {
+    if (gmf.top_picks.length > 2) {
+      problems.push(`global_money_flow.top_picks.length=${gmf.top_picks.length} (기대 <=2)`);
+    }
+    for (const [i, pk] of gmf.top_picks.entries()) {
+      inspectBlueChipPick(pk, `global_money_flow.top_picks[${i}]`, problems);
+    }
+  }
+  const vCnt = gmf.verified_cell_count;
+  const eCnt = gmf.error_cell_count;
+  if (!Number.isInteger(vCnt) || vCnt < 0 || !Number.isInteger(eCnt) || eCnt < 0) {
+    problems.push(`global_money_flow 셀 카운트 비정상 (verified=${JSON.stringify(vCnt)}, error=${JSON.stringify(eCnt)})`);
+  } else if (vCnt + eCnt !== 100) {
+    problems.push(`global_money_flow 셀 합계 불일치: ${vCnt}+${eCnt}!==100`);
+  } else if (eCnt === 100 && (gmf.bull_signals?.length > 0 || gmf.bear_signals?.length > 0)) {
+    problems.push(`error_cell_count=100 인데 bull/bear_signals 비어 있지 않음 (${gmf.bull_signals?.length}/${gmf.bear_signals?.length})`);
+  }
+  if (liveAllError && eCnt !== 100) {
+    problems.push(`--live-all-error 모드 기대 error_cell_count=100 (실제 ${JSON.stringify(eCnt)})`);
+  }
+  return { vCnt, eCnt };
+}
+
+/** 1. snapshot: 100셀 + 40커넥터 + Wave 9 텔레메트리 + Wave 10 셀 진실 & global_money_flow */
+async function step1_snapshot(phase3Only = false, liveAllError = false) {
   const r = await api("GET", "/api/snapshot");
   if (r.error) return record(1, "GET /api/snapshot", "FAIL", r.ms, `연결 실패: ${r.error} — 서버가 실행 중인지 확인 (RUNBOOK §3)`);
   if (r.status !== 200) return record(1, "GET /api/snapshot", "FAIL", r.ms, `HTTP ${r.status}`);
@@ -253,10 +482,25 @@ async function step1_snapshot() {
   for (let w = 1; w <= 10; w++) for (let c = 1; c <= 10; c++) expected.add(`C${String(w).padStart(2, "0")}-${String(c).padStart(2, "0")}`);
   const missing = [...expected].filter((id) => !unique.has(id));
   if (missing.length > 0) problems.push(`미커버 ${missing.length}셀 (예: ${missing.slice(0, 3).join(",")})`);
+
+  const hasCellTruth = cells.some((c) => c && typeof c === "object" && "collection_status" in c);
+  let truthCounts = null;
+  if (!phase3Only || hasCellTruth) {
+    truthCounts = inspectCellsTruth(cells, problems);
+  }
+  let gmfTag = "";
+  if (!phase3Only || j.global_money_flow !== undefined) {
+    const gmfCounts = inspectGlobalMoneyFlow(j.global_money_flow, liveAllError, problems);
+    if (gmfCounts) {
+      gmfTag = `, gmf(${j.global_money_flow.market_direction}, V=${gmfCounts.vCnt}/E=${gmfCounts.eCnt})`;
+    }
+  }
+
   if (problems.length > 0) record(1, "GET /api/snapshot", "FAIL", r.ms, problems.join(", "));
   else {
     const windowTag = cs?.by_window ? ", by_window C01..C10" : "";
-    record(1, "GET /api/snapshot", "PASS", r.ms, `ok=true, 100셀(C01-01..C10-10, 중복 0), connectors ${cs.ok}+${cs.degraded}+${cs.waiting_key}=${total}${windowTag}`);
+    const cellTag = truthCounts ? `, cells V=${truthCounts.verifiedCount}/E=${truthCounts.errorCount}` : "";
+    record(1, "GET /api/snapshot", "PASS", r.ms, `ok=true, 100셀(C01-01..C10-10, 중복 0), connectors ${cs.ok}+${cs.degraded}+${cs.waiting_key}=${total}${windowTag}${cellTag}${gmfTag}`);
   }
 }
 
@@ -361,14 +605,16 @@ async function step2_tick() {
   }
 }
 
-/** 3. picks: 1~3개 추천 + 필수 필드 */
-async function step3_picks() {
+/** 3. picks: 1~2개 추천 (--live-all-error 시 0~2개) + 필수 필드 + KOSPI 블루칩 전용 */
+async function step3_picks(liveAllError = false) {
   const r = await api("GET", "/api/picks");
   if (r.error || r.status !== 200) return record(3, "GET /api/picks", "FAIL", r.ms, `HTTP ${r.status} ${r.error ?? ""}`);
   const j = r.json ?? {};
   const picks = Array.isArray(j.picks) ? j.picks : Array.isArray(j) ? j : [];
-  if (picks.length < 1 || picks.length > 3) {
-    return record(3, "GET /api/picks", "FAIL", r.ms, `추천 ${picks.length}개 (기대 1~3개)`);
+  const minPicks = liveAllError ? 0 : 1;
+  const maxPicks = 2;
+  if (picks.length < minPicks || picks.length > maxPicks) {
+    return record(3, "GET /api/picks", "FAIL", r.ms, `추천 ${picks.length}개 (기대 ${minPicks}~${maxPicks}개)`);
   }
   const required = ["trace_cells", "entry_price_guide", "take_profit_guide", "stop_loss_guide", "mine_cells_clear"];
   const problems = [];
@@ -376,9 +622,10 @@ async function step3_picks() {
     for (const f of required) {
       if (!(f in p)) problems.push(`picks[${i}].${f} 없음`);
     }
+    inspectBlueChipPick(p, `picks[${i}]`, problems);
   }
   if (problems.length > 0) record(3, "GET /api/picks", "FAIL", r.ms, problems.join(", "));
-  else record(3, "GET /api/picks", "PASS", r.ms, `${picks.length}개 추천, 필수 필드 5종 모두 존재 (trace/가격가이드/지뢰확인)`);
+  else record(3, "GET /api/picks", "PASS", r.ms, `${picks.length}개 추천 (상한 <=2, KOSPI 우량주 전용), 필수 필드 5종 모두 존재`);
 }
 
 /** 4. trace: 005930 인과 체인 */
@@ -721,7 +968,7 @@ async function step13_cellEvidence() {
 }
 
 /** 14. 실데이터 유입·품질 계약 (snapshot 확장 필드) */
-async function step14_qualityContract() {
+async function step14_qualityContract(liveAllError = false) {
   const r = await api("GET", "/api/snapshot");
   if (r.error || r.status !== 200) return record(14, "GET /api/snapshot (품질 계약)", "FAIL", r.ms, `HTTP ${r.status} ${r.error ?? ""}`);
   const j = r.json ?? {};
@@ -732,13 +979,17 @@ async function step14_qualityContract() {
     problems.push(`live_items_ingested=${JSON.stringify(j.live_items_ingested)}, quality_summary=${j.quality_summary === undefined ? "없음" : typeof j.quality_summary} — 둘 중 하나는 필요`);
   }
   const picks = Array.isArray(j.picks) ? j.picks : [];
-  if (picks.length === 0) {
+  if (picks.length > 2) {
+    problems.push(`snapshot.picks.length=${picks.length} (기대 <=2)`);
+  }
+  if (picks.length === 0 && !liveAllError) {
     problems.push("picks[] 비어 있음 (품질 필드 검증 불가)");
   } else {
     for (const [i, p] of picks.entries()) {
       if (!("quality_score" in p)) problems.push(`picks[${i}].quality_score 없음`);
       if (!("quality_grade" in p)) problems.push(`picks[${i}].quality_grade 없음`);
-      if (problems.length >= 4) break;
+      inspectBlueChipPick(p, `snapshot.picks[${i}]`, problems);
+      if (problems.length >= 6) break;
     }
   }
   if (problems.length > 0) return record(14, "GET /api/snapshot (품질 계약)", "FAIL", r.ms, problems.join(", "));
@@ -757,16 +1008,23 @@ const JARVIS_FIELDS = [
   "sell_directive_ko",
   "read_only_notice_ko",
 ];
+const BRIEFING_NOTICE_KEYWORDS = [
+  "토스 수동 주문",
+  "직접 확인",
+  "수동",
+  "100% 읽기 전용",
+  "읽기 전용",
+];
 const FLASH_CANDIDATE_FIELDS = ["ticker", "name_ko", "action", "reason_ko"];
 const MARKET_DATA_MODES = ["LIVE_TOSS", "PUBLIC_KRX", "SHADOW"];
 
 function requireNonEmptyString(value, label, problems) {
-  if (typeof value !== "string" || value.length === 0) {
+  if (typeof value !== "string" || value.trim().length === 0) {
     problems.push(`${label}=${JSON.stringify(value)}`);
   }
 }
 
-/** jarvis_briefing 객체 5필드. 주문 페이로드가 아니라 읽기 전용 안내문이다. */
+/** jarvis_briefing 객체 5필드. Wave 10 수동주문/레거시 100% 읽기 전용 안내문을 모두 수용한다. */
 function inspectJarvisBriefing(briefing, label, problems) {
   if (!briefing || typeof briefing !== "object" || Array.isArray(briefing)) {
     problems.push(`${label} 객체 없음`);
@@ -774,6 +1032,13 @@ function inspectJarvisBriefing(briefing, label, problems) {
   }
   for (const field of JARVIS_FIELDS) {
     requireNonEmptyString(briefing[field], `${label}.${field}`, problems);
+  }
+  if (
+    typeof briefing.read_only_notice_ko === "string" &&
+    briefing.read_only_notice_ko.trim().length > 0 &&
+    !BRIEFING_NOTICE_KEYWORDS.some((kw) => briefing.read_only_notice_ko.includes(kw))
+  ) {
+    problems.push(`${label}.read_only_notice_ko=${JSON.stringify(briefing.read_only_notice_ko)} (기대 '토스 수동 주문' 또는 '읽기 전용' 안내)`);
   }
 }
 
@@ -935,6 +1200,21 @@ const SECTOR_IDS = new Set(["C01", "C02", "C03", "C04", "C05", "C06", "C07", "C0
 const SHIELD_TIERS = ["PRIME_VALUE_VOLUME", "SECTOR_LEADER", "WAIT_PULLBACK", "MINE_BLOCKED"];
 const WINDOW_NOTICE_KO = "사람이 확인한 뒤에만 토스 OpenAPI로 전송됩니다. 자동 주문은 없습니다.";
 
+function inspectLeadPicksCap(leadPicks, where, problems) {
+  if (leadPicks === undefined || leadPicks === null) return;
+  if (!Array.isArray(leadPicks)) {
+    problems.push(`${where} 배열 아님`);
+    return;
+  }
+  if (leadPicks.length > 2) {
+    problems.push(`${where}.length=${leadPicks.length} (기대 <=2)`);
+  }
+  for (const [i, pick] of leadPicks.entries()) {
+    inspectBlueChipPick(pick, `${where}[${i}]`, problems);
+    if (problems.length >= 12) break;
+  }
+}
+
 function inspectSectorDeskShape(desk, label, problems) {
   if (!desk || typeof desk !== "object" || Array.isArray(desk)) {
     problems.push(`${label} 객체 없음`);
@@ -946,10 +1226,18 @@ function inspectSectorDeskShape(desk, label, problems) {
   const sectors = Array.isArray(desk.sectors) ? desk.sectors : null;
   if (!sectors || sectors.length !== 9) {
     problems.push(`${label}.sectors.length=${sectors ? sectors.length : "없음"} (기대 9)`);
+  } else {
+    for (const [i, sec] of sectors.entries()) {
+      inspectLeadPicksCap(sec?.lead_picks, `${label}.sectors[${i}].lead_picks`, problems);
+    }
   }
-  if (typeof desk.read_only_notice_ko !== "string" || desk.read_only_notice_ko.length === 0) {
+  if (typeof desk.read_only_notice_ko !== "string" || desk.read_only_notice_ko.trim().length === 0) {
     problems.push(`${label}.read_only_notice_ko 없음`);
   }
+  if (desk.prime_value_volume_picks !== undefined && desk.prime_value_volume_picks !== null) {
+    inspectLeadPicksCap(desk.prime_value_volume_picks, `${label}.prime_value_volume_picks`, problems);
+  }
+  inspectLeadPicksCap(desk.lead_picks, `${label}.lead_picks`, problems);
 }
 
 /** downside_shield 가 있는 종목만 손실 상한·손익비·가격 순서·하이라이트를 본다. */
@@ -983,16 +1271,28 @@ function inspectDownsideShields(stocks, label, problems) {
     if (!SHIELD_TIERS.includes(stock.highlight_tier)) {
       problems.push(`${where}.highlight_tier=${JSON.stringify(stock.highlight_tier)}`);
     }
-    if (problems.length >= 8) break;
+    if (problems.length >= 12) break;
   }
 }
 
 function inspectSectorDeskStocks(desk, label, problems) {
   inspectDownsideShields(desk?.active_sector_stocks, `${label}.active_sector_stocks`, problems);
   inspectDownsideShields(desk?.prime_value_volume_picks, `${label}.prime_value_volume_picks`, problems);
+  if (!Array.isArray(desk?.prime_value_volume_picks)) {
+    problems.push(`${label}.prime_value_volume_picks 배열 아님`);
+  } else {
+    inspectLeadPicksCap(desk.prime_value_volume_picks, `${label}.prime_value_volume_picks`, problems);
+  }
+  if (Array.isArray(desk?.active_sector_stocks)) {
+    for (const [i, stock] of desk.active_sector_stocks.entries()) {
+      inspectBlueChipPick(stock, `${label}.active_sector_stocks[${i}]`, problems);
+      if (problems.length >= 12) break;
+    }
+  }
+  inspectLeadPicksCap(desk?.lead_picks, `${label}.lead_picks`, problems);
 }
 
-/** 17. snapshot.sector_desk + /api/sector-desk + C03 전환 + INVALID 거부 */
+/** 17. snapshot.sector_desk + /api/sector-desk + C03 전환 + INVALID 거부 + 블루칩 <=2 캡 */
 async function step17_promisingSectorDesk() {
   const name = "섹터 데스크 & 하방 실드";
   const started = performance.now();
@@ -1047,7 +1347,8 @@ async function step17_promisingSectorDesk() {
   if (problems.length > 0) return record(17, name, "FAIL", ms, problems.join(", "));
   const top = snap.json?.sector_desk?.top_sector_id;
   const activeCount = Array.isArray(c03.json?.active_sector_stocks) ? c03.json.active_sector_stocks.length : 0;
-  record(17, name, "PASS", ms, `top_sector_id=${top}, sectors 9, C03 종목 ${activeCount}개, INVALID 400, 하방 실드 상한 충족`);
+  const primeCount = Array.isArray(desk.json?.prime_value_volume_picks) ? desk.json.prime_value_volume_picks.length : 0;
+  record(17, name, "PASS", ms, `top_sector_id=${top}, sectors 9, prime=${primeCount}<=2, C03 종목 ${activeCount}개(KOSPI 전용), INVALID 400, 하방 실드 상한 충족`);
 }
 
 let manualOrderSeq = 0;
@@ -1065,6 +1366,7 @@ function manualOrderPayload(overrides = {}) {
     confirmed_at_ms: Date.now(),
     client_order_id: `e2e18${manualOrderSeq}${Date.now().toString(36)}`.slice(0, 36),
     downside_acknowledged: true,
+    session_acknowledged: true,
   };
   return { ...payload, ...overrides };
 }
@@ -1079,13 +1381,21 @@ function expectGate(response, status, error, label, problems) {
   }
 }
 
+function snapshotEnvFiles() {
+  return [".env", path.join("data", ".env")].map((rel) => {
+    const abs = path.resolve(process.cwd(), rel);
+    if (!fs.existsSync(abs)) return { rel, exists: false, buf: null };
+    return { rel, exists: true, buf: fs.readFileSync(abs) };
+  });
+}
+
 /**
- * 18. 수동 주문 게이트.
+ * 18. 수동 주문 게이트 + Wave 10 계좌 요약 & 자격증명 검증.
  * 정렬된 유효 주문과 buying-power 조회는 enabled===false 일 때만 보낸다.
  * enabled===true 이면 실계좌로 나가지 않게 그 두 요청을 건너뛴다.
  */
 async function step18_manualOrderGates() {
-  const name = "Toss 수동주문 5중 게이트";
+  const name = "Toss 수동주문 5중 게이트 & 계좌";
   const started = performance.now();
   const problems = [];
 
@@ -1100,6 +1410,17 @@ async function step18_manualOrderGates() {
   if (!enabledKnown) problems.push(`enabled=${JSON.stringify(readiness.enabled)} (기대 boolean)`);
   if (readiness.window_notice_ko !== WINDOW_NOTICE_KO) {
     problems.push(`window_notice_ko=${JSON.stringify(readiness.window_notice_ko)}`);
+  }
+  if (typeof readiness.market_phase !== "string" || readiness.market_phase.trim().length === 0) {
+    problems.push(`market_phase=${JSON.stringify(readiness.market_phase)}`);
+  }
+  if (typeof readiness.regular_session_open !== "boolean") {
+    problems.push(`regular_session_open=${JSON.stringify(readiness.regular_session_open)} (기대 boolean)`);
+  }
+  if (typeof readiness.manual_hint_ko !== "string") {
+    problems.push(`manual_hint_ko=${JSON.stringify(readiness.manual_hint_ko)} (기대 string)`);
+  } else if (readiness.regular_session_open === false && readiness.manual_hint_ko.trim().length === 0) {
+    problems.push("regular_session_open=false 인데 manual_hint_ko 비어 있음");
   }
   const enabled = enabledKnown ? readiness.enabled : null;
 
@@ -1136,28 +1457,79 @@ async function step18_manualOrderGates() {
     tail = "enabled 불명 safety skip";
   }
 
+  const acctRes = await api("GET", "/api/v1/account/summary");
+  if (acctRes.error || acctRes.status !== 200) {
+    problems.push(`account/summary HTTP ${acctRes.status} ${acctRes.error ?? ""}`);
+  } else if (!acctRes.json || typeof acctRes.json !== "object" || Array.isArray(acctRes.json)) {
+    problems.push("account/summary JSON 객체 아님");
+  } else {
+    const acct = acctRes.json;
+    if (!Array.isArray(acct.positions)) {
+      problems.push("account/summary.positions 배열 아님");
+    }
+    if (enabled === false) {
+      if (acct.connected !== false) {
+        problems.push(`account/summary.connected=${JSON.stringify(acct.connected)} (키 미설정 시 false 기대)`);
+      }
+      if (typeof acct.error_message !== "string" || acct.error_message.trim().length === 0) {
+        problems.push(`account/summary.error_message=${JSON.stringify(acct.error_message)}`);
+      }
+    } else if (typeof acct.connected !== "boolean") {
+      problems.push(`account/summary.connected=${JSON.stringify(acct.connected)} (기대 boolean)`);
+    } else if (acct.connected === false && (typeof acct.error_message !== "string" || acct.error_message.trim().length === 0)) {
+      problems.push(`account/summary.error_message=${JSON.stringify(acct.error_message)}`);
+    }
+    assertNoSecrets(acct, acctRes.text, "account/summary", problems);
+  }
+
+  const envBefore = snapshotEnvFiles();
+  const credRes = await api("POST", "/api/v1/toss/credentials", {
+    client_id: "",
+    client_secret: "",
+    account_seq: "",
+  });
+  const envAfter = snapshotEnvFiles();
+  if (credRes.error) {
+    problems.push(`toss/credentials 연결 실패: ${credRes.error}`);
+  } else if (credRes.status !== 400) {
+    problems.push(`toss/credentials 빈값 HTTP ${credRes.status} (기대 400)`);
+  } else if (!credRes.json || typeof credRes.json !== "object" || Array.isArray(credRes.json)) {
+    problems.push("toss/credentials JSON 객체 아님");
+  } else {
+    assertNoSecrets(credRes.json, credRes.text, "toss/credentials", problems);
+  }
+  for (let i = 0; i < envBefore.length; i += 1) {
+    const b = envBefore[i];
+    const a = envAfter[i];
+    if (b.exists !== a.exists || (b.exists && Buffer.compare(b.buf, a.buf) !== 0)) {
+      problems.push(`toss/credentials 실패 후 ${b.rel} 변조됨`);
+    }
+  }
+
   const ms = Math.round(performance.now() - started);
   if (problems.length > 0) return record(18, name, "FAIL", ms, `${problems.join(", ")}; ${tail}`);
-  record(18, name, "PASS", ms, `manual_only, 미확인 403, 만료 400, 호가 422, ${tail}`);
+  record(18, name, "PASS", ms, `manual_only, 세션(${readiness.market_phase}), 미확인 403, 만료 400, 호가 422, ${tail}, 계좌요약 200, 빈자격증명 400(.env 미변조)`);
 }
 
 // ---------------------------------------------------------------- 메인
 
 async function main() {
   // --phase3: 기존 Phase 3 (1~10단계)만 실행. 기본은 18단계 전부.
+  // --live-all-error: 무키+빈 raw_items 라이브 부트 검증 시 0~2 추천 및 100 ERROR 셀 허용.
   const PHASE3_ONLY = process.argv.includes("--phase3");
+  const LIVE_ALL_ERROR = process.argv.includes("--live-all-error");
   const line = "─".repeat(88);
   console.log(line);
-  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "18단계 (Wave 8·9 확장)"}`);
+  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "18단계 (Wave 8·9·10 확장)"}`);
   console.log(line);
   console.log(`  대상 REST : ${BASE_URL}`);
   console.log(`  대상 WS   : ${WS_URL}`);
   console.log(line);
 
   const started = performance.now();
-  await step1_snapshot();
+  await step1_snapshot(PHASE3_ONLY, LIVE_ALL_ERROR);
   await step2_tick();
-  await step3_picks();
+  await step3_picks(LIVE_ALL_ERROR);
   await step4_trace();
   await step5_pin();
   await step6_watchlist();
@@ -1169,7 +1541,7 @@ async function main() {
     await step11_situation();
     await step12_playbooks();
     await step13_cellEvidence();
-    await step14_qualityContract();
+    await step14_qualityContract(LIVE_ALL_ERROR);
     await step15_jarvisBreaking();
     await step16_marketModeAndPin();
     await step17_promisingSectorDesk();
@@ -1188,7 +1560,7 @@ async function main() {
     console.log(`  ${String(r.no).padEnd(4)} ${r.name.padEnd(34)} ${r.status.padEnd(6)} ${String(r.ms + "ms").padStart(8)}  ${r.detail}`);
   }
   console.log(line);
-  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " — 18단계 (Wave 8·9 확장)"}`);
+  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " — 18단계 (Wave 8·9·10 확장)"}`);
   console.log(line);
 
   if (fail > 0) {
