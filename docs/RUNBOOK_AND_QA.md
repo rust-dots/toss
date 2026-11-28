@@ -98,18 +98,32 @@ cargo run --release -p cockpit-core
 
 ### 3.3 Tauri v2 데스크톱 앱
 
-`src-tauri/` 스캐폴드가 준비된 이후 기준:
+저장소 루트에서 UI를 빌드한 뒤 독립 Tauri 워크스페이스를 빌드한다.
+기본 `custom-protocol` 기능이 `ui/dist`를 실행 파일에 내장한다.
+
+```powershell
+npm --prefix ui ci
+npm --prefix ui run build
+cargo build --manifest-path src-tauri/Cargo.toml
+```
+
+Windows에서는 `src-tauri/target/debug/radial-cockpit-tauri.exe`를 빈 폴더로 복사해 실행할 수 있다.
+WebView2 Runtime이 필요하며 UI와 수집기는 데스크톱 프로세스에서 동작한다.
+`COCKPIT_ROOT` 또는 현재 작업 폴더의 상위 경로에 `config/cell_catalog.json`과 `connectors/`가 있으면 해당 개발 루트를 사용한다.
+독립 실행에서는 `%LOCALAPPDATA%\com.andong.radialcockpit\data\cockpit.db`에 데이터를 저장한다.
+앱 로컬 데이터 폴더를 사용할 수 없으면 `%TEMP%\com.andong.radialcockpit`를 사용한다.
+첫 실행에 필요한 커넥터 스펙 40개는 설치 리소스 또는 실행 파일 내장본으로 준비된다.
 
 ```powershell
 # Tauri CLI (1회)
 cargo install tauri-cli --version "^2"
 
-# 데스크톱 개발 실행 (핫리로드)
-cargo tauri dev
+# 데스크톱 개발 실행 (별도 터미널에서 npm --prefix ui run dev 실행 중)
+cargo run --manifest-path src-tauri/Cargo.toml --no-default-features
 
-# 배포용 번들 (Windows: MSI/NSIS)
+# Windows 배포용 번들 빌드 (UI 빌드 훅 자동 실행)
 cargo tauri build
-# 결과: target/release/bundle/msi/*.msi, .../nsis/*.exe
+# 결과: src-tauri/target/release/bundle/msi/*.msi, .../nsis/*.exe
 ```
 
 > Tauri v2 IPC 계약(`cockpit:tick` 4Hz dirty-cell diff, `get_recommended_picks`,

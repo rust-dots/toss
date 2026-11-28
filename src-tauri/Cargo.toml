@@ -9,14 +9,17 @@ description = "Radial Intelligence Cockpit desktop shell (Tauri v2, 100% read-on
 license = "MIT"
 
 [features]
+default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
 tauri = { version = "2", features = [] }
 cockpit-app = { path = "../crates/cockpit-app" }
+cockpit-collector = { path = "../crates/cockpit-collector" }
 cockpit-core = { path = "../crates/cockpit-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 tokio = { version = "1", features = ["full"] }
 
 [lib]
@@ -29,6 +32,9 @@ path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 
 [dependencies.chrono]
 version = "0.4"
