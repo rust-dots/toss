@@ -180,3 +180,69 @@ Wave 9은 Wave 8에서 구축한 유망 섹터 데스크·`-3%` 하방 실드·�
 | **라우트·실데이터 품질** | `verify_routes.mjs --strict-100cells`, `verify_data_quality.mjs` | **PASS** (`40/40` specs, `100/100` cells, Soft Error `0`) |
 | **라이브 E2E 18단계 + 텔레메트리** | `cockpit-server.exe` + `node scripts/verify_e2e_cockpit.mjs` | **PASS 18 / FAIL 0 / SKIP 0 (595ms)** (`verified_live_ok=25`, `error_count=0`, `by_window C01..C10`) |
 | **WebView2 이중 뷰포트 CDP** | `1480×920` & `3462×1390`, `11/11` views | **`totalOverflows=0`, `totalOverlaps=0`, `totalNoticeClipped=0`, `badCells=0`, `badWindowHealth=0`, `consoleErrors=[]`, `exceptions=[]`, top badge `● 수신 무결점 · 에러 0건 (실증 25/25 정상)`** |
+
+---
+
+## 6. Wave 10 — 초단순 3-Zone 허브 · 단일 코어 녹/적 과장 FX · 코스피 우량주(≤2) · 토스 핫연결 · 셀 ERROR 진실 계약
+
+Wave 10은 3대 Council 통합 명세(`Council 1` 초단순 3-Zone 허브 & 토스 수동 집행 지원, `Council 2` 코스피 보통주 우량주 `<= 2` & 토스 라이브 핫연결 & 셀 `ERROR` 진실 계약, `Council 3` 단일 코어 녹/적 과장 `FlowCanvas` FX & `SignalConvergenceCore`)를 구현하고, `verify_e2e_cockpit.mjs` 18단계 게이트에 신규 불변식을 통합했다.
+
+### 6.1 아키텍처 & 핵심 계약 상세
+
+1. **초단순 3-Zone 중앙 허브 & 이중 뷰포트 정밀 좌표 (`1480×920` / `3462×1390`, Zero-Scroll)**
+   - 외곽 5행 × 2개 창(`C01`..`C10`, 각 10셀 = 100셀) 레일은 유지하고, 중앙 허브(`.center-hub`)에서 기존 다단 JARVIS 카드·섹터 9칩·중복 추천 목록을 제거한 **3-Zone 고정 그리드(`Zone 1 → Zone 2 → Zone 3`)** 로 통합했다.
+   - 6개 모드(`cockpit` 메인, `situation` 1H 정세, `scorecard` 전진 채점, `health` 커넥터 헬스, `breaking` 속보 대응, `holdings` 보유종목 감시)를 한 줄 탭으로 제공하며, 모드 전환 시에도 Zone 1과 Zone 2는 동일 DOM 위치를 유지한다.
+   - 루트/허브/모달 스크롤 오버플로 `0px`, `backdrop-filter` 선언 `<= 4`개(`.window-frame` + `.center-hub` 표준·`-webkit-`만 허용) 불변식을 유지한다.
+
+   | 요소 | `1480×920` `(x, y, w, h)` | `3462×1390` `(x, y, w, h)` |
+   | :--- | ---: | ---: |
+   | 좌·우 각 레일 폭 | `343` | `554` |
+   | 중앙 허브 (`.center-hub`) | `(365, 46, 750, 862)` | `(576, 60, 2310, 1318)` |
+   | **Zone 1** 전체 (`.hub-zone--overview`) | `(378, 59, 724, 116)` | `(597, 81, 2268, 148)` |
+   | ├─ 계좌 스트립 (`AccountSummaryStrip`) | `(378, 59, 724, 50)` | `(597, 81, 2268, 62)` |
+   | ├─ 정세·수급 스트립 (`GlobalMoneyFlowStrip`) | `(378, 109, 724, 38)` | `(597, 143, 2268, 50)` |
+   | └─ 모드 스위처 (`HubModeSwitcher`) | `(378, 147, 724, 28)` | `(597, 193, 2268, 36)` |
+   | **Zone 2** 수렴 코어 (`[data-testid="signal-convergence-core"]`) | `(378, 185, 724, 176)` | `(597, 245, 2268, 272)` |
+   | **Zone 3** 작업면 (`[data-testid="decision-desk"]`) | `(378, 371, 724, 524)` | `(597, 533, 2268, 824)` |
+   | ├─ 좌측 추천 (`[data-testid="kospi-prime-picks"]`) | `(378, 371, 356, 524)` | `(597, 533, 1124, 824)` |
+   | └─ 우측 수동 주문 (`[data-testid="manual-order-window"]`) | `(746, 371, 356, 524)` | `(1741, 533, 1124, 824)` |
+
+2. **`global_money_flow` 전세계 국면·자금 유입/유출 DTO**
+   - `GET /api/snapshot`, Tauri `get_initial_snapshot`, `GET /api/v1/flow` 가 단일 `global_money_flow` 객체를 제공한다.
+   - 필수 스키마: `regime_headline`(1문장 국면·코스피 방향), `market_direction`(`RISK_ON` | `NEUTRAL` | `CAUTION` | `RISK_OFF`), `kst_phase`, `inflow_sectors`(`<= 4`, Green), `outflow_sectors`(`<= 4`, Red), `bull_signals` & `bear_signals`(`collection_status === "VERIFIED_LIVE"` 인 `C01`..`C10` 셀만 포함, `ERROR` 셀 배제), `top_picks`(`len <= 2`), `verified_cell_count` + `error_cell_count === 100`.
+
+3. **100% 코스피 보통주 우량주 유니버스 정화 (`config/kospi_blue_chips.json`) & 추천 상한 `<= 2`**
+   - 기존 31주식 + 10 ETF 체계에서 **비적격 14개 종목을 전면 퇴출**했다:
+     - **ETF 10종**: `091160`, `471760`, `487240`, `449450`, `466920`, `305540`, `244580`, `466940`, `069500`, `305720`
+     - **KOSDAQ 3종**: `247540`(에코프로비엠), `196170`(알테오젠), `035760`(CJ ENM)
+     - **우선주 1종**: `005935`(삼성전자우)
+   - `config/kospi_blue_chips.json` (`kospi_blue_chip_catalog.v1`, Naver `stockEndType=stock` & `stockExchangeType.nameEng=KOSPI` 검증 69종목, `042700` 한미반도체 포함)과 런타임 가드 `is_kospi_blue_chip_eligible`(`BlueChipReject`)를 `cockpit-core`에 도입해 랭커(`recommender.rs`, `sector_desk.rs`, `breaking.rs`, `openbot.rs`)와 `validate_manual_order`가 ETF·ETN·레버리지·인버스·SPAC·우선주·KOSDAQ을 원천 차단한다(기존 계좌의 유니버스 외 보유분 매도는 `sellable-quantity > 0` 및 `user_confirmed: true` 일 때만 경고와 함께 허용).
+   - `MAX_RECOMMENDATIONS = 2` 를 모든 추천 DTO(`GET /api/picks`, `global_money_flow.top_picks`, `sector_desk.prime_value_volume_picks`, `lead_picks`)에 강제하며, E2E 기본 그림자 부트스트랩 검증 상한도 `1..=3` 에서 **`1..=2`** 로 조였다(`--live-all-error` 모드에서만 `0..=2` 허용).
+
+4. **토스 실시간 계좌 요약 · 무재시작 핫연결 · 정규장 세션 분리**
+   - **`GET /api/v1/account/summary` (`get_account_summary`)**: `connected`, `mode`(`LIVE` | `DISCONNECTED` | `DEGRADED`), `account_masked`, `cash_krw`, `total_eval_krw`, `total_pnl_krw`, `return_rate_pct`, `positions`, `error_message`, `market_phase`, `regular_session_open`, `as_of` 를 반환하며 시크릿(`client_id`, `client_secret`, `access_token`, 원문 `account_no`/`account_seq`)은 절대 노출하지 않는다.
+   - **`POST /api/v1/toss/credentials` (`save_toss_credentials`)**: 빈 자격증명/`account_seq <= 0` 은 `.env` 를 수정하지 않고 `HTTP 400 invalid_credentials` 로 즉시 거부한다. 유효 입력은 gitignored `data_root/.env` 에 원자적 임시파일 교체로 저장한 뒤 `POST /oauth2/token` · `GET /api/v1/accounts` 검증을 거쳐 락 보호 아래 `Arc` 클라이언트를 무재시작 핫스왑한다.
+   - **추천 잠금(`15:10` `LOCKED` / `15:35` `SCORED`)과 현금 정규장(`regular_session_open`: 평일 `09:00..15:30` KST) 분리**: `GET /api/toss/order-readiness` 가 `market_phase`, `regular_session_open`, `manual_hint_ko` 를 추가로 제공하며, 정규장 외 시간대에는 `session_acknowledged: true` 확인이 없으면 `409 regular_session_closed` 로 방어한다. 레거시 `ANY /api/orders*` `403 order_submission_disabled` 와 무인 자동매매 금지(`verify_zero_order_surface.mjs` 0건)는 그대로 유지한다.
+
+5. **단일 코어 녹/적 과장 `FlowCanvas` FX (`[data-testid="convergence-orb"]`)**
+   - `FlowCanvas.tsx` 가 외곽 테두리 분산 도킹을 폐기하고, `Zone 2` 중앙의 단일 특이점 `[data-testid="convergence-orb"]`(`122×122px` / `148×148px`) 중심으로 **Skyway 3차 베지어 곡선** 을 수렴시킨다.
+   - 호재는 선명한 녹색 `#00E676`(`0, 230, 118`), 악재·지뢰는 선명한 적색 `#FF1744`(`255, 23, 68`), 선택·추적 스캐너(`TRACE FLOW`)는 `#2979FF`(`41, 121, 255`)만 사용하며 황색·주황색 계열은 금지한다.
+   - 4겹 `lighter` 가산 필라멘트, 5~8개 테이퍼링 플라즈마 혜성 패킷, `dirty_cells` 버스트 시 동심 충격파 링(`ShockwaveRing`), 양반구 강착 광채를 구동하되, 2단계 정밀 가독성 마스크(`source-over` 보호 `clearRect` + `destination-out` 텍스트/오브 중앙 판독 스크림)로 Zone 1/3·코어 문자를 보호하고 `ERROR` 셀에서는 발사 빔·파티클을 0개로 차단한다.
+
+6. **셀 단위 `ERROR` 진실 계약 (`C01-01..C10-10`) & E2E 18단계 갱신**
+   - `GET /api/snapshot` 의 100개 셀과 `GET /api/cells/:cell_id/evidence` 의 `cell_state` 는 `collection_status`(`"VERIFIED_LIVE"` | `"ERROR"`), 7종 `error_reason_code`(`KEY_MISSING`, `CIRCUIT_OPEN`, `FETCH_FAILED`, `SYNTHETIC_ONLY`, `UNOFFICIAL_ONLY`, `NO_VERIFIED_RECORDS`, `STALE`), `verified_sources`(`ERROR` 시 `[]`), `last_verified_at`(`ERROR` 시 `null`)를 정직하게 보고한다.
+   - `RadialWindow.tsx` 는 미수집/키미설정/실패 셀에서 기존 `"감시 대기"` / `"수급 대기"` 위장 문구를 제거하고 `-45deg` 적색 폴트 해치와 `ERROR` 배지 + 한국어 사유(`키 없음`/`회로 개방`/`수집 실패` 등)를 표시한다.
+   - `scripts/verify_e2e_cockpit.mjs` 는 `--phase3` 호환성을 유지한 채 Step 1(100셀 truth + `global_money_flow`), Step 3(`1..=2` & 비적격 티커 0건), Step 15(Wave 10 수동 주문 브리핑 문구 수용), Step 17(`prime_value_volume_picks`/`lead_picks <= 2` & 블루칩 전용), Step 18(`order-readiness` 세션 필드 + `GET /api/v1/account/summary` + `POST /api/v1/toss/credentials` 400 미변조·무시크릿)을 검증하도록 갱신했다.
+
+### 6.2 Wave 10 통합 게이트 실측 결과 (병합 후 최종 게이트 실행 대기)
+
+| 검증 항목 | 명령 / 대상 | 실측 결과 |
+| :--- | :--- | :--- |
+| **Rust 포맷·린트·워크스페이스 테스트** | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` | `pending coordinator final gate run after merge` |
+| **프론트엔드 테스트·빌드** | `npm --prefix ui test && npm --prefix ui run build` | `pending coordinator final gate run after merge` |
+| **Tauri v2 셸 검증·빌드** | `src-tauri` `cargo fmt` / `clippy` / `test` / `build --release` | `pending coordinator final gate run after merge` |
+| **Zero Unattended Guard** | `node scripts/verify_zero_order_surface.mjs` | `pending coordinator final gate run after merge` |
+| **라우트·실데이터 품질** | `node scripts/verify_routes.mjs --strict-100cells`, `node scripts/verify_data_quality.mjs` | `pending coordinator final gate run after merge` |
+| **라이브 E2E 18단계 (Wave 10 게이트)** | `cockpit-server.exe` + `node scripts/verify_e2e_cockpit.mjs` | `pending coordinator final gate run after merge` |
+| **WebView2 이중 뷰포트 CDP** | `radial-cockpit-tauri.exe` (`1480×920` & `3462×1390`, 3-Zone·`convergence-orb`·셀 `ERROR` 실측) | `pending coordinator final gate run after merge` |
+
