@@ -14,4 +14,4 @@ pub mod server;
 pub mod service;
 
 pub use server::{build_router, serve, AppState, TickMessage};
-pub use service::{resolve_root, CockpitService};
+pub use service::{resolve_root, BootPaths, CockpitService};
