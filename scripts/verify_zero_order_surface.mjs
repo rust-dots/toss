@@ -26,7 +26,7 @@ const MANUAL_PATHS = new Set([
   "ui/src/components/ManualOrderWindow.tsx",
   "ui/src/components/SectorOrderDeck.tsx",
 ]);
-const MANUAL_TEST_PATH = /^(?:crates\/cockpit-(?:toss|app)\/tests\/|src-tauri\/tests\/|ui\/src\/test\/)/;
+const MANUAL_TEST_PATH = /^(?:crates\/cockpit-(?:toss|app)\/tests\/|src-tauri\/tests\/|ui\/src\/test\/|scripts\/verify_e2e_cockpit\.mjs$)/;
 const MANUAL_WINDOW = "ui/src/components/ManualOrderWindow.tsx";
 const WINDOW_NOTICE = "사람이 확인한 뒤에만 토스 OpenAPI로 전송됩니다. 자동 주문은 없습니다.";
 

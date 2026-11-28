@@ -1,12 +1,12 @@
-# Radial Intelligence Trading Cockpit — Wave 6A~6C 3-에이전트 통합 및 자비스(JARVIS) 실증 완료 보고서
+# Radial Intelligence Trading Cockpit — Wave 6A~8 통합 보고서
 
-> **원칙 준수**: **100% 읽기 전용(Zero Order Surface)**. 앱 내 주문 실행·조건주문·주문 수정/취소 기능은 구조적으로 배제되었으며(`ANY /api/orders*` → HTTP `403 order_submission_disabled`), 실제 매매 주문은 사용자가 토스증권 앱/WTS에서 직접 수행한다.
+> **원칙**: 무인 자동매매는 금지한다. `ANY /api/orders*` 는 HTTP `403 order_submission_disabled` 이다. Wave 8 수동 주문은 사람이 확인한 뒤에만 `POST /api/toss/manual-orders` 로 토스 OpenAPI에 나간다. 창 문구는 "사람이 확인한 뒤에만 토스 OpenAPI로 전송됩니다. 자동 주문은 없습니다."
 
 ---
 
 ## 1. 최종 통합 결과 요약 (`main` 브랜치)
 
-`C:\Users\권을\Documents\toss` (`radial_intelligence_trading_design.md` v2.0 기반)에서 **3-에이전트 정밀 감사 및 분담 구현(영인 `codex` · 영아 `grok` · 가을이 `antigravity`)** 으로 Wave 6A·6B·6C를 완료해 `main`에 통합하고, 워크스페이스·UI·Tauri·실데이터·라이브 E2E 16단계 및 **외부 서버(`8787`/`5173`) 없는 단독 네이티브 `radial-cockpit-tauri.exe` 기동 실증**까지 통과했다.
+`C:\Users\권을\Documents\toss` (`radial_intelligence_trading_design.md` v2.0 기반)에서 **3-에이전트 정밀 감사 및 분담 구현(영인 `codex` · 영아 `grok` · 가을이 `antigravity`)** 으로 Wave 6A·6B·6C를 완료해 `main`에 통합하고, 워크스페이스·UI·Tauri·실데이터·라이브 E2E 16단계 및 **외부 서버(`8787`/`5173`) 없는 단독 네이티브 `radial-cockpit-tauri.exe` 기동 실증**까지 통과했다. Wave 7(Zero-Scroll · Glow Holo UI · Autopilot)과 Wave 8(`PromisingSectorDesk` · 사람 확인 수동 주문 · 18단계 E2E)은 아래 절에 적는다. Wave 8 라이브 게이트 수치는 **[Wave 8B 최종 통합 검증에서 갱신 예정]** 이다.
 
 ### Wave 5 기반 커밋 (`main`)
 | 커밋 | 내용 |
@@ -31,7 +31,34 @@
 | 6C | 영인 (`codex`) | `f6752e0` / `ecf0a8b` | `JarvisCommandBar.tsx` 상단 전술 HUD + 5번째 탭 `속보 대응`(`전체`·`매수 선별`·`매도·회피`·`내 보유 직결` 필터), 보유중 즉시 경보 및 `TRACE FLOW` |
 | 6C | 코디 · 영아 (`grok`) | `1bb4a2e`, `6ee8400` / `7b233a0` | `service.rs` `data_root` OpenBot 브리핑 우선 로드 수정, `verify_e2e_cockpit.mjs` 16단계 JARVIS·`PUBLIC_KRX`·`w_pin` 검증 통합 |
 
-#### 핵심 아키텍처 개선 상세
+### Wave 7 — Zero-Scroll · Glow Holo UI · Autopilot (`main`)
+
+| Wave | 에이전트 | 커밋 | 구현 내역 |
+| :--- | :--- | :--- | :--- |
+| 7A | 가을이 (`gemini`) | `7397e52` / `95d77c5` | 홀로그램 `FlowCanvas`, 컴팩트 `JarvisCommandBar` 리본, `RadialWindow` 센서 타일 |
+| 7A | 영아 (`grok`) | `5a30674` / `9ac209e` | 읽기 전용 `VizWidgets`(가격 범위, 국면, 섹터 모멘텀, 적중률 도넛, 커넥터 리본, 컴팩트 페이저)와 `vizWidgets.test.tsx` |
+| 7A | 영인 (`gpt`) | `c83f3fe` / `d8ebf4c` | Autopilot 자동 재연결(틱 침묵·WS 지수 백오프, `autopilot-pill`)과 Zero-Scroll HUD (`html`/`body`/`#root` `overflow: hidden`, 확장 `glass.css`) |
+
+조종석 루트는 스크롤 없이 한 화면에 머문다. 흐름선은 단일 캔버스 홀로그램이고, 셀 DOM에는 블러를 걸지 않는다. 틱이 끊기면 클라이언트가 백오프로 다시 구독하고 상단 알약에 `AUTOPILOT · 자동복구` 또는 `자동 재연결 중…`을 표시한다. 위젯은 참고 표시만 한다.
+
+### Wave 8 — PromisingSectorDesk · 사람 확인 수동 주문 · 18단계 E2E
+
+#### Wave 8A (이 브랜치에 병합된 커밋)
+
+| Wave | 에이전트 | 커밋 | 구현 내역 |
+| :--- | :--- | :--- | :--- |
+| 8A | 가을이 (`gemini`) | `c8b6c3d` / `1ca345c` | `PromisingSectorDesk` (`C01`..`C09` 9섹터), `PRIME_VALUE_VOLUME`, `DownsideShieldPlan` (`max_loss_pct <= 3.0`, `risk_reward_ratio >= 1.80`) |
+| 8A | 영인 (`gpt`) | `618624c` / `5fde29c` | 무인 자동매매 금지 유지, 수동 주문 허용 목록·레거시 `/api/orders` 403 계약, `verify_zero_order_surface.mjs` 가드 |
+| 8A | 영아 (`grok`) | `9047182` / `a3c51fa` | `TossOrderClient`(사람 확인 `ManualOrderConfirmation`, 공유 `TokenManager`)와 3개월 OHLCV 공개 시세 |
+
+#### Wave 8 계약 (8B 통합 목표)
+
+1. **유망 섹터 데스크.** `GET /api/snapshot` 의 `sector_desk` 와 `GET /api/sector-desk` 가 9개 섹터, `top_sector_id`, `read_only_notice_ko` 를 준다. `?sector=C03` 은 `active_sector_id === "C03"` 이고 구성 종목이 1개 이상이다. `?sector=INVALID` 는 HTTP `400` `invalid_sector` 다. `downside_shield` 가 있는 종목은 손실 상한 3.0%와 손익비 1.80을 지키고, `highlight_tier` 는 `PRIME_VALUE_VOLUME` · `SECTOR_LEADER` · `WAIT_PULLBACK` · `MINE_BLOCKED` 중 하나다.
+2. **사람 확인 수동 창.** 허용 경로는 `POST /api/toss/manual-orders`, 취소, `GET /api/toss/buying-power`, `GET /api/toss/sellable-quantity`, `GET /api/toss/order-readiness` 다. 준비 조회는 `manual_only === true` 와 창 문구를 돌려준다. 미확인은 `403 manual_confirmation_required`, 120초 지난 확인은 `400 stale_confirmation`, 호가 이탈 가격은 `422 tick_misaligned`, 키가 없으면 `503 toss_keys_missing` 이다. `enabled === true` 인 계좌에는 E2E가 정렬 주문과 매수가능금액 조회를 보내지 않는다.
+3. **Tauri IPC 19개.** Wave 6의 읽기 전용 15개 명령에 수동 창 명령을 더해 19개로 확장한다. 등록 개수의 실측은 아래 자리 표시를 쓴다.
+4. **E2E 18단계.** `scripts/verify_e2e_cockpit.mjs` 기본 실행은 18단계(Wave 8 확장)다. `--phase3` 는 1~10단계만 실행한다. 1~16단계 동작은 유지하고 17단계(`step17_promisingSectorDesk`)와 18단계(`step18_manualOrderGates`)를 붙인다. `scripts/verify_e2e_cockpit.mjs` 는 수동 마커 검사의 테스트 경로에 들어가고, 전역 금지와 `step9_ordersForbidden` 의 레거시 `/api/orders` 403 검사는 그대로다.
+
+### 핵심 아키텍처 개선 상세 (Wave 6C)
 1. **단독 네이티브 Tauri v2 (`src-tauri/`)**: `default = ["custom-protocol"]`가 `ui/dist`를 바이너리에 내장하며, 개발 루트(`COCKPIT_ROOT` 또는 `config/cell_catalog.json`)가 없는 임의 폴더에서도 `app_local_data_dir()`(폴백 `%TEMP%\com.andong.radialcockpit`)에 SQLite WAL을 생성하고 `SpecLoader::load_embedded()` 40개 스펙을 자동 시드한다. 등록된 15개 IPC 커맨드 중 주문 관련 표면은 0건이다(`assert_read_only_command_surface`).
 2. **자비스(JARVIS) 듀얼 트랙**:
    - **Track 1 — 전체 정세 HUD (`JarvisCommandBriefing`)**: 상단 `WORLD & REGIME` · `BUY VERDICT` · `SELL / HOLD VERDICT` 3카드 요약으로 현재 정세(`CAUTION` 등), 점등 섹터, 최우선 참고 매수 후보(KRX 현재가·진입/목표/손절 참고가), 보유종목 긴급 경보를 100% 읽기 전용으로 제시한다.
@@ -40,7 +67,9 @@
 
 ---
 
-## 2. 아키텍처 및 바이너리 구성 (`main`)
+## 2. 아키텍처 및 바이너리 구성 (Wave 6C 실측)
+
+아래 숫자와 바이트 수는 Wave 6C `main` 실측이다. Wave 8 통합 후의 테스트 수·바이너리 크기·IPC 개수는 3.1절의 자리 표시를 따른다.
 
 1. **6개 Rust 워크스페이스 크레이트 (`crates/*`)**:
    - `cockpit-core` (83 tests): 100셀·41종목 Catalog(현대로템 `064350`·LS `006260`·SK텔레콤 `017670`), SQLite WAL, SimHash TTL 중복제거, DART 60초 Fail-Closed + 한영 렉시콘, 10×10 히트맵, 품질 점수·원천 근거·1H 정세 저장소.
@@ -55,7 +84,9 @@
 
 ---
 
-## 3. 최종 검증 게이트 실측 결과 (`main`)
+## 3. 최종 검증 게이트 실측 결과 (Wave 6C `main`)
+
+아래 표는 Wave 6C까지 측정한 값이다. Wave 8 최종 숫자는 3.1절이다.
 
 | 검증 항목 | 명령 / 대상 | 실측 결과 |
 | :--- | :--- | :--- |
@@ -69,6 +100,20 @@
 | **OpenBot 원자적 브리핑** | `node scripts/openbot_runner.mjs` (라이브 서버 연동 포함) | `ATOMIC_WRITE` & SHA-256 검증 OK (`data/openbot/briefing_20261128.json`), `LOCAL_SERVER` 실행 시 **평가 41종 · 후보 10종**(`YAHOO_KRX_DAILY` 실가격·14일 ATR% 반영) |
 | **라이브 서버 E2E 계약 (16단계)** | `cockpit-server.exe` + `node scripts/verify_e2e_cockpit.mjs` | **PASS 16 / FAIL 0 / SKIP 0** (**482ms**): Step 1~14 전 통과 + Step 15(`jarvis_briefing` `CAUTION`, `breaking_flashes` 20건, `/api/breaking` 20건, 후보 4필드·읽기전용 안내 충족) + Step 16(`market_data_mode=PUBLIC_KRX`, 100셀 `w_pin` 유한, `C03-02` `2.0` 보존 후 `1.0` 원복), `POST /api/orders` HTTP `403` |
 | **단독 네이티브 Tauri EXE 실증** | 임의 임시 폴더(`bin/radial-cockpit-tauri.exe` 단독 복사, `8787`/`5173` 미기동, 외부 `connectors/`/`config/`/`ui/` 부재) | `http://tauri.localhost/` (`1480×920`) 기동 성공: **100셀** · `JarvisCommandBar` HUD(`CAUTION`, `BUY VERDICT KODEX 반도체 87,585원`, `SELL / HOLD VERDICT`) · `PUBLIC 시세`(`DART 최신 · 0초`, `실시간 원천 384건 · 품질 47점`, `72,000원` 가짜시세 미노출) · `속보 대응` 탭(`SI=F +7.81%`·`MU +7.60%` `[매수 선별]` 및 `NG=F -4.57%` `[매도·회피 선별]`) 전환·렌더링 확인, **JS/콘솔 에러 0건**, **주문 제어 UI 0건** |
+
+### 3.1 Wave 7·8 통합 게이트 (최종 실측 대기)
+
+코디네이터가 병합된 `main`에서 게이트를 다시 돌리기 전까지 숫자 칸은 비워 둔다. 명령은 같고, E2E 기본 실행만 18단계다. `--phase3` 는 1~10단계를 유지한다.
+
+| 검증 항목 | 명령 / 대상 | 실측 결과 |
+| :--- | :--- | :--- |
+| **Rust 포맷·린트·테스트** | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` | **[Wave 8B 최종 통합 검증에서 갱신 예정]** |
+| **프론트엔드 테스트·빌드** | `npm --prefix ui test && npm --prefix ui run build` | **[Wave 8B 최종 통합 검증에서 갱신 예정]** |
+| **Tauri 셸 (IPC 19개 포함)** | `src-tauri` `cargo fmt` / `clippy` / `test` / `build --release` | **[Wave 8B 최종 통합 검증에서 갱신 예정]** |
+| **Zero Order Surface** | `node scripts/verify_zero_order_surface.mjs` | **[Wave 8B 최종 통합 검증에서 갱신 예정]** |
+| **라우트·실데이터·OpenBot** | `verify_routes.mjs --strict-100cells`, `verify_data_quality.mjs`, `openbot_runner.mjs` | **[Wave 8B 최종 통합 검증에서 갱신 예정]** |
+| **라이브 E2E 18단계** | `cockpit-server.exe` + `node scripts/verify_e2e_cockpit.mjs` | **[Wave 8B 최종 통합 검증에서 갱신 예정]** (기대: PASS 18 / FAIL 0, 17 섹터 데스크, 18 수동 게이트. `enabled=true` 이면 정렬 주문은 safety skip) |
+| **단독 Tauri EXE** | 임시 폴더 단독 기동, `8787`/`5173` 미기동 | **[Wave 8B 최종 통합 검증에서 갱신 예정]** |
 
 ---
 
