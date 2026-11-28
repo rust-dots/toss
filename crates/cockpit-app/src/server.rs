@@ -13,7 +13,7 @@ use std::sync::Arc;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
@@ -260,45 +260,38 @@ async fn picks(State(state): State<AppState>, Query(query): Query<PicksQuery>) -
         let picks = state.service.picks_json_value();
         return Json(json!({ "ok": true, "pick_date": today, "picks": picks })).into_response();
     }
-    let rows = state
-        .service
-        .db
-        .lock()
-        .unwrap()
-        .list_rich_picks_for_date(date)
-        .unwrap_or_default();
-    let picks: Vec<Value> = rows
-        .into_iter()
-        .map(|p| {
-            let trace_cells: Vec<&str> = p
-                .evidence_cells
-                .split(',')
-                .filter(|s| !s.is_empty())
-                .collect();
-            json!({
-                "id": p.id,
-                "pick_date": p.pick_date,
-                "rank_no": p.rank,
-                "ticker": p.ticker,
-                "name_ko": p.company_name,
-                "jev_action": p.verdict,
-                "trace_cells": trace_cells,
-                "catalyst_summary_ko": p.catalyst_summary_ko,
-                "entry_price_guide": p.reference_price_low,
-                "take_profit_guide": p.take_profit_guide,
-                "stop_loss_guide": p.stop_loss_guide,
-                "confidence": p.confidence,
-                "dart_fresh": p.dart_fresh,
-                "gate_ok": p.gate_ok,
-                "mine_cells_clear": p.mine_cells_clear,
-                "status": p.status,
-                "forward_score": p.forward_score,
-                "scored_at": p.scored_at,
-                "scored_result": p.scored_result,
-            })
-        })
-        .collect();
+    let picks = state.service.historical_picks_json(date);
     Json(json!({ "ok": true, "pick_date": date, "picks": picks })).into_response()
+}
+
+/// `GET /api/v1/flow`.
+async fn global_flow(State(state): State<AppState>) -> Response {
+    Json(state.service.global_flow_json()).into_response()
+}
+
+/// `GET /api/v1/account/summary`.
+async fn account_summary(State(state): State<AppState>) -> Response {
+    let body = state.service.account_summary_json().await;
+    let mut response = Json(body).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// `POST /api/v1/toss/credentials`.
+async fn save_toss_credentials(
+    State(state): State<AppState>,
+    body: Result<Json<Value>, JsonRejection>,
+) -> Response {
+    let Json(payload) = match body {
+        Ok(json) => json,
+        Err(_) => return error_json(StatusCode::BAD_REQUEST, "invalid_json"),
+    };
+    match state.service.save_toss_credentials_json(&payload).await {
+        Ok(resp) => Json(resp).into_response(),
+        Err(err) => manual_order_error_response(err),
+    }
 }
 
 /// `GET /api/situation/hourly`.
@@ -573,6 +566,9 @@ async fn ws_loop(mut socket: WebSocket, mut rx: tokio::sync::broadcast::Receiver
 pub fn build_router(state: AppState) -> Router {
     let mut app = Router::new()
         .route("/api/snapshot", get(snapshot))
+        .route("/api/v1/flow", get(global_flow))
+        .route("/api/v1/account/summary", get(account_summary))
+        .route("/api/v1/toss/credentials", post(save_toss_credentials))
         .route("/api/picks", get(picks))
         .route("/api/situation/hourly", get(situation_hourly))
         .route("/api/situation/check", post(situation_check))

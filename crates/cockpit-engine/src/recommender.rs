@@ -19,7 +19,10 @@
 use std::collections::{HashMap, HashSet};
 
 use cockpit_core::gate::FreshnessCheck;
-use cockpit_core::{CellId, CellState, Heatmap};
+use cockpit_core::{
+    is_kospi_blue_chip_eligible, CellId, CellState, Heatmap, StockEligibilityInput,
+    MAX_RECOMMENDATIONS,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::jev::{GateMode, JevAction};
@@ -247,25 +250,65 @@ fn risk_penalty_multiplier(heatmap: &Heatmap, risk_cells: &[String]) -> f64 {
 }
 
 /// Builds candidates from briefing + heatmap and returns them sorted desc by score.
+fn cell_is_live(verified: Option<&HashSet<String>>, cell: &str) -> bool {
+    verified.map(|set| set.contains(cell)).unwrap_or(true)
+}
+
+fn eligible_equity(entry: &TickerMapEntry) -> bool {
+    let security = if entry.kind.eq_ignore_ascii_case("ETF") {
+        "ETF"
+    } else {
+        "STOCK"
+    };
+    is_kospi_blue_chip_eligible(&StockEligibilityInput {
+        ticker: &entry.ticker,
+        name_ko: &entry.name_ko,
+        market: "KOSPI",
+        security_type: security,
+        leverage_factor: None,
+        is_common_share: Some(true),
+        is_spac: false,
+        is_suspended: false,
+        mine_blocked: false,
+    })
+    .is_ok()
+}
+
 fn build_candidates(
     heatmap: &Heatmap,
     tickers: &[TickerMapEntry],
     pricing: &HashMap<String, PickPricingMeta>,
     briefing: Option<&OpenBotBriefing>,
     mode: GateMode,
+    verified: Option<&HashSet<String>>,
 ) -> Vec<ScoredCandidate> {
     let mut candidates: Vec<ScoredCandidate> = Vec::new();
 
     for entry in tickers {
-        if entry.bullish_cells.is_empty() {
+        if !eligible_equity(entry) {
+            continue;
+        }
+        let bullish: Vec<String> = entry
+            .bullish_cells
+            .iter()
+            .filter(|cell| cell_is_live(verified, cell))
+            .cloned()
+            .collect();
+        let risk: Vec<String> = entry
+            .risk_cells
+            .iter()
+            .filter(|cell| cell_is_live(verified, cell))
+            .cloned()
+            .collect();
+        if bullish.is_empty() {
             continue;
         }
         // Mine-cell blocking (§1): lit C09-06/C09-07 (polarity <= -0.25) ⇒ blocked.
-        if mine_cells_lit(heatmap, &entry.risk_cells) {
+        if mine_cells_lit(heatmap, &risk) {
             continue;
         }
 
-        let heat = heat_score(heatmap, &entry.bullish_cells);
+        let heat = heat_score(heatmap, &bullish);
         if heat <= 0.0 {
             continue; // no unmuted bullish live signal at all
         }
@@ -284,10 +327,9 @@ fn build_candidates(
             .filter(|q| q.is_finite())
             .map(|q| 0.20 * (q.clamp(0.0, 100.0) / 100.0))
             .unwrap_or(0.0);
-        let score =
-            (base_score + quality_bonus) * risk_penalty_multiplier(heatmap, &entry.risk_cells);
+        let score = (base_score + quality_bonus) * risk_penalty_multiplier(heatmap, &risk);
 
-        let agg = aggregate_cells(heatmap, &entry.bullish_cells);
+        let agg = aggregate_cells(heatmap, &bullish);
 
         // Gate inputs must clear the *mode* thresholds to produce an entry
         // recommendation; otherwise the ticker stays out of the ranked list.
@@ -297,8 +339,7 @@ fn build_candidates(
         }
 
         // Trace cells: unmuted bullish cells sorted by attention score (desc).
-        let mut trace: Vec<(f64, String)> = entry
-            .bullish_cells
+        let mut trace: Vec<(f64, String)> = bullish
             .iter()
             .filter_map(|c| {
                 active_bullish_cell(heatmap, c).map(|(_, s)| (s.attention_score, c.clone()))
@@ -431,17 +472,18 @@ pub fn generate_recommended_picks_v2(
     phase: KstMarketPhase,
     mode: GateMode,
     pick_date: &str,
+    verified_cells: Option<&HashSet<String>>,
 ) -> Vec<RecommendedPickDraft> {
     // ④ Time lock + ② DART fail-closed: hard stop for entry picks.
     if !phase.allows_pick_generation() || !dart_check.allowed {
         return Vec::new();
     }
 
-    let candidates = build_candidates(heatmap, tickers, pricing, briefing, mode);
+    let candidates = build_candidates(heatmap, tickers, pricing, briefing, mode, verified_cells);
     let status = PickStatus::initial_for_phase(phase);
 
     let mut picks = Vec::new();
-    for (idx, c) in candidates.iter().enumerate().take(3) {
+    for (idx, c) in candidates.iter().enumerate().take(MAX_RECOMMENDATIONS) {
         let rank_no = (idx + 1) as u8;
         let confidence = c.briefing_confidence.unwrap_or_else(|| {
             // Heat-only confidence: scale score (≤ 0.45 domain) to [0,1].
@@ -522,7 +564,7 @@ pub fn generate_recommended_picks(
         })
         .collect();
     generate_recommended_picks_v2(
-        heatmap, tickers, &pricing, briefing, dart_check, phase, mode, pick_date,
+        heatmap, tickers, &pricing, briefing, dart_check, phase, mode, pick_date, None,
     )
 }
 
@@ -1147,10 +1189,9 @@ mod tests {
             GateMode::Shadow,
             "20261127",
         );
-        assert_eq!(picks.len(), 3);
+        assert_eq!(picks.len(), 2);
         assert_eq!(picks[0].ticker, "042700");
         assert_eq!(picks[1].ticker, "005930");
-        assert_eq!(picks[2].ticker, "000660");
     }
 
     #[test]
@@ -1197,12 +1238,12 @@ mod tests {
             KstMarketPhase::Active,
             GateMode::Shadow,
             "20261127",
+            None,
         );
-        assert_eq!(picks.len(), 3);
+        assert_eq!(picks.len(), 2);
         // Quality score breaks equal-heat tie cleanly: 95 > 65 > 30.
         assert_eq!(picks[0].ticker, "000660");
         assert_eq!(picks[1].ticker, "042700");
-        assert_eq!(picks[2].ticker, "005930");
 
         // 000660: entry=100,000 -> TP +9.0% = 109,000, SL -3.5% = 96,500.
         assert!((picks[0].take_profit_guide - 109_000.0).abs() < 1e-9);
@@ -1210,8 +1251,5 @@ mod tests {
         // 042700: entry=100,000 -> TP +3.75% = 103,750 -> round_price(500) = 104,000; SL -2.5% = 97,500.
         assert!((picks[1].take_profit_guide - 104_000.0).abs() < 1e-9);
         assert!((picks[1].stop_loss_guide - 97_500.0).abs() < 1e-9);
-        // 005930: entry=100,000 -> TP +3.5% = 103,500; SL -2.0% = 98,000.
-        assert!((picks[2].take_profit_guide - 103_500.0).abs() < 1e-9);
-        assert!((picks[2].stop_loss_guide - 98_000.0).abs() < 1e-9);
     }
 }

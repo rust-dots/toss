@@ -102,11 +102,9 @@ pub type PublicQuote = PublicQuoteSnapshot;
 
 /// Maps a 6-digit KRX ticker to its Yahoo Finance chart symbol.
 ///
-/// - KOSDAQ (`"247540"`, `"196170"`, `"035760"`) -> `"{ticker}.KQ"`
-/// - Legacy SKT (`"032350"`) -> `"017670.KS"`
-/// - Hyundai Rotem (`"064350"`, legacy `"051630"`) -> `"064350.KS"`
-/// - LS (`"006260"`, legacy `"051900"`) -> `"006260.KS"`
-/// - Other 6-digit KRX stocks/ETFs -> `"{ticker}.KS"`
+/// Every 6-digit code uses the `.KS` suffix. Legacy aliases stay:
+/// `"032350"` -> `"017670.KS"`, `"051630"` -> `"064350.KS"`.
+/// `"051900"` is LG생활건강 and stays `"051900.KS"`.
 pub fn yahoo_symbol_for_krx(ticker: &str) -> String {
     let t = ticker.trim();
     if t.ends_with(".KS") || t.ends_with(".KQ") {
@@ -115,8 +113,6 @@ pub fn yahoo_symbol_for_krx(ticker: &str) -> String {
     match t {
         "032350" => "017670.KS".to_string(),
         "064350" | "051630" => "064350.KS".to_string(),
-        "006260" | "051900" => "006260.KS".to_string(),
-        "247540" | "196170" | "035760" => format!("{t}.KQ"),
         _ => format!("{t}.KS"),
     }
 }
@@ -558,14 +554,15 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
-    fn yahoo_symbol_for_krx_maps_kosdaq_legacy_skt_and_kospi() {
-        assert_eq!(yahoo_symbol_for_krx("247540"), "247540.KQ");
-        assert_eq!(yahoo_symbol_for_krx("196170"), "196170.KQ");
-        assert_eq!(yahoo_symbol_for_krx("035760"), "035760.KQ");
+    fn yahoo_symbol_for_krx_maps_legacy_skt_and_kospi() {
+        assert_eq!(yahoo_symbol_for_krx("006400"), "006400.KS");
+        assert_eq!(yahoo_symbol_for_krx("068270"), "068270.KS");
+        assert_eq!(yahoo_symbol_for_krx("259960"), "259960.KS");
         assert_eq!(yahoo_symbol_for_krx("032350"), "017670.KS");
         assert_eq!(yahoo_symbol_for_krx("017670"), "017670.KS");
         assert_eq!(yahoo_symbol_for_krx("005930"), "005930.KS");
-        assert_eq!(yahoo_symbol_for_krx("069500"), "069500.KS");
+        assert_eq!(yahoo_symbol_for_krx("028260"), "028260.KS");
+        assert_eq!(yahoo_symbol_for_krx("051900"), "051900.KS");
     }
 
     #[test]
@@ -573,7 +570,7 @@ mod tests {
         assert_eq!(yahoo_symbol_for_krx("064350"), "064350.KS");
         assert_eq!(yahoo_symbol_for_krx("051630"), "064350.KS");
         assert_eq!(yahoo_symbol_for_krx("006260"), "006260.KS");
-        assert_eq!(yahoo_symbol_for_krx("051900"), "006260.KS");
+        assert_eq!(yahoo_symbol_for_krx("051900"), "051900.KS");
     }
 
     fn build_chart_json(
@@ -692,7 +689,7 @@ mod tests {
                             "200 OK",
                             build_chart_json(72_500.0, 72_000.0, 1_764_300_010, &bars),
                         )
-                    } else if path.contains("247540.KQ") {
+                    } else if path.contains("000660.KS") {
                         let bars = vec![(82_000.0, 78_000.0, 80_000.0, 500_000); 3];
                         (
                             "200 OK",
@@ -717,15 +714,15 @@ mod tests {
         let client = PublicQuoteClient::with_base_url(format!("http://{addr}"));
         let tickers = vec![
             "005930".to_string(),
-            "247540".to_string(),
+            "000660".to_string(),
             "999999".to_string(),
         ];
         let quotes = client.fetch_quotes(&tickers).await;
         assert_eq!(quotes.len(), 2, "{quotes:?}");
         assert_eq!(quotes["005930"].yahoo_symbol, "005930.KS");
         assert!((quotes["005930"].last_price - 72_500.0).abs() < 1e-9);
-        assert_eq!(quotes["247540"].yahoo_symbol, "247540.KQ");
-        assert!((quotes["247540"].last_price - 80_000.0).abs() < 1e-9);
+        assert_eq!(quotes["000660"].yahoo_symbol, "000660.KS");
+        assert!((quotes["000660"].last_price - 80_000.0).abs() < 1e-9);
         assert!(!quotes.contains_key("999999"));
         let seen_methods = methods.lock().unwrap();
         assert_eq!(seen_methods.len(), 3);
@@ -835,7 +832,7 @@ mod tests {
             &bars,
             Some((0..21).collect()),
         );
-        let snap = parse_yahoo_chart_quote("069500", "069500.KS", &body).unwrap();
+        let snap = parse_yahoo_chart_quote("005380", "005380.KS", &body).unwrap();
         assert_eq!(snap.volume, 9_000);
         assert!((snap.avg_volume_20d - 1_000.0).abs() < 1e-9);
         assert!((snap.volume_ratio_20d - 9.0).abs() < 1e-9);
@@ -860,7 +857,7 @@ mod tests {
             &bars,
             Some((0..70).map(|i| i as i64).collect()),
         );
-        let snap = parse_yahoo_chart_quote("091160", "091160.KS", &body).unwrap();
+        let snap = parse_yahoo_chart_quote("000660", "000660.KS", &body).unwrap();
         assert_eq!(snap.close_history.len(), 70);
         assert!((snap.prev_close - 168.0).abs() < 1e-9);
         let sma20: f64 = (150..170).map(|i| i as f64).sum::<f64>() / 20.0;

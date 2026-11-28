@@ -34,7 +34,7 @@ use crate::timeline::KST_OFFSET_SEC;
 
 /// Fixed read-only advisory notice on every JARVIS command briefing.
 pub const JARVIS_READ_ONLY_NOTICE_KO: &str =
-    "100% 읽기 전용 참모 브리핑 — 실제 매매 주문은 토스증권 앱/WTS에서 직접 실행하세요.";
+    "시장 브리핑 · 최종 주문은 토스 수동 주문창에서 직접 확인 후 전송됩니다.";
 
 /// Maximum number of breaking flashes retained per evaluation.
 pub const MAX_BREAKING_FLASHES: usize = 20;
@@ -568,7 +568,7 @@ fn select_bullish_candidates(
             .then_with(|| a.selection.ticker.cmp(&b.selection.ticker))
     });
 
-    ranked.into_iter().take(3).map(|s| s.selection).collect()
+    ranked.into_iter().take(2).map(|s| s.selection).collect()
 }
 
 fn bull_overlap_non_empty(cells: &[String]) -> bool {
@@ -772,7 +772,7 @@ fn select_bearish_candidates(
             .then_with(|| a.selection.ticker.cmp(&b.selection.ticker))
     });
 
-    ranked.into_iter().take(3).map(|s| s.selection).collect()
+    ranked.into_iter().take(2).map(|s| s.selection).collect()
 }
 
 fn build_sell_directive(
@@ -1236,6 +1236,9 @@ fn resolve_direct_mentions(row: &RawItemSignalRow, universe: &[TickerMapEntry]) 
                 .map(|start| (start, start + needle.len()))
         };
         if let Some((start, end)) = matched_span {
+            if !needle.is_ascii() && masked[end..].starts_with('우') {
+                continue;
+            }
             out.insert(ticker.to_string());
             let spaces = " ".repeat(end - start);
             masked.replace_range(start..end, &spaces);
@@ -1964,7 +1967,7 @@ mod tests {
         assert!(def
             .buy_candidates
             .iter()
-            .any(|c| matches!(c.ticker.as_str(), "012450" | "064350" | "449450")));
+            .any(|c| matches!(c.ticker.as_str(), "012450" | "064350" | "047810")));
         assert!(def
             .sell_avoid_candidates
             .iter()
@@ -1987,7 +1990,7 @@ mod tests {
         assert!(semi
             .buy_candidates
             .iter()
-            .any(|c| matches!(c.ticker.as_str(), "005930" | "000660" | "091160")));
+            .any(|c| matches!(c.ticker.as_str(), "005930" | "000660" | "011070")));
     }
 
     #[test]
@@ -2126,15 +2129,15 @@ mod tests {
         let (briefing, flashes) = evaluate_breaking_and_jarvis(&input);
         assert_eq!(flashes.len(), MAX_BREAKING_FLASHES);
         assert_eq!(briefing.active_flash_count, MAX_BREAKING_FLASHES);
-        // Longest-match spans ensure "삼성전자우" (005935) is matched cleanly without double-matching "삼성전자".
+        // A preferred-share suffix must not mark the common share as a direct mention.
         assert!(flashes[0]
             .buy_candidates
             .iter()
-            .any(|c| c.ticker == "005935" && c.is_direct_mention));
-        assert!(!flashes[0]
+            .all(|c| !(c.ticker == "005930" && c.is_direct_mention)));
+        assert!(flashes[0]
             .buy_candidates
             .iter()
-            .any(|c| c.ticker == "005930" && c.is_direct_mention));
+            .all(|c| c.ticker != "005935"));
     }
 
     #[test]
@@ -2150,7 +2153,7 @@ mod tests {
         prices.insert("005930".to_string(), 75_000.0);
         prices.insert("000660".to_string(), 190_000.0);
         prices.insert("003670".to_string(), 150_000.0);
-        prices.insert("247540".to_string(), 140_000.0);
+        prices.insert("006400".to_string(), 140_000.0);
         let atrs = HashMap::new();
         let holdings = vec![];
         let raw_map = HashMap::new();
@@ -2257,6 +2260,9 @@ mod tests {
             .find(|f| f.flash_id == "bull-battery-c06-04")
             .expect("battery flash present");
         assert!(battery.buy_candidates.iter().all(|c| c.ticker != "003670"));
-        assert!(battery.buy_candidates.iter().any(|c| c.ticker == "247540"));
+        assert!(battery.buy_candidates.iter().any(|c| matches!(
+            c.ticker.as_str(),
+            "006400" | "373220" | "051910" | "096770" | "009830"
+        )));
     }
 }

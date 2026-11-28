@@ -26,6 +26,10 @@ const LOCKED_FROM: u32 = 15 * 3600 + 10 * 60;
 const EOD_FLAT_FROM: u32 = 15 * 3600 + 20 * 60;
 /// KST boundary seconds-of-day: 15:35:00 (forward scoring).
 const SCORED_FROM: u32 = 15 * 3600 + 35 * 60;
+/// Regular cash session open, 09:00:00 KST.
+const REGULAR_OPEN_FROM: u32 = 9 * 3600;
+/// Regular cash session close, 15:30:00 KST (exclusive).
+const REGULAR_CLOSE_AT: u32 = 15 * 3600 + 30 * 60;
 /// Clearance-alert window start, 15:15:00 KST (design: 15:18 burst midpoint).
 const EOD_ALERT_WINDOW_FROM: u32 = 15 * 3600 + 15 * 60;
 
@@ -115,6 +119,17 @@ pub fn kst_phase_at(utc: DateTime<Utc>) -> KstMarketPhase {
 /// Returns `true` when the KST wall-clock date is a Monday..=Friday trading weekday.
 pub fn is_krx_trading_day_kst(utc: DateTime<Utc>) -> bool {
     KstClock::from_utc(utc).days_from_monday < 5
+}
+
+/// `true` on a KST weekday while `09:00:00 <= clock < 15:30:00`.
+///
+/// This is the regular cash session. It does not gate recommendations.
+pub fn regular_session_open_at(utc: DateTime<Utc>) -> bool {
+    if !is_krx_trading_day_kst(utc) {
+        return false;
+    }
+    let secs = KstClock::from_utc(utc).secs_of_day;
+    (REGULAR_OPEN_FROM..REGULAR_CLOSE_AT).contains(&secs)
 }
 
 /// Input accepted by [`is_pick_generation_allowed`] (`DateTime<Utc>` or [`KstMarketPhase`]).
@@ -259,6 +274,10 @@ mod tests {
         assert!(!is_krx_trading_day_kst(sat));
         assert!(!is_krx_trading_day_kst(sun));
         assert!(is_krx_trading_day_kst(mon));
+        assert!(!regular_session_open_at(kst(8, 59, 59)));
+        assert!(regular_session_open_at(kst(9, 0, 0)));
+        assert!(regular_session_open_at(kst(15, 29, 59)));
+        assert!(!regular_session_open_at(kst(15, 30, 0)));
 
         assert!(is_pick_generation_allowed(fri));
         assert!(!is_pick_generation_allowed(sat));

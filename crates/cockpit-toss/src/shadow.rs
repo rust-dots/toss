@@ -2,7 +2,7 @@
 //!
 //! [`ShadowFeed`] synthesizes realistic KR-market price/orderbook/trade/
 //! candle/flow snapshots for the 41 tickers of `config/ticker_cell_map.json`
-//! (31 equities + 10 sector ETFs) under the resource id
+//! (41 KOSPI common stocks) under the resource id
 //! `local://shadow-feed/c10`, with scenario modulation for deterministic
 //! C10 signal testing.
 //!
@@ -66,27 +66,27 @@ const REGIME_SHIFT_STRONG: &[&str] = &[
     "000660", // SK하이닉스
     "042700", // 한미반도체
     "000990", // DB하이텍
-    "091160", // KODEX 반도체
-    "471760", // TIGER AI반도체핵심공정
+    "011070", // LG이노텍
+    "018260", // 삼성에스디에스
     "012450", // 한화에어로스페이스
     "064350", // 현대로템
-    "449450", // PLUS K방산
+    "047810", // 한국항공우주
     "105560", // KB금융
     "138040", // 메리츠금융지주
-    "466940", // TIGER 은행고배당플러스TOP10
+    "055550", // 신한지주
 ];
 
 /// Weakening names in [`ShadowScenario::HourlyRegimeShift`]: secondary
 /// battery / shipping subset that loses the bid toward `DEFEND_WATCH` /
 /// `ROTATE_CANDIDATE`.
 const REGIME_SHIFT_WEAK: &[&str] = &[
-    "247540", // 에코프로비엠
+    "006400", // 삼성SDI
     "373220", // LG에너지솔루션
-    "305540", // TIGER 2차전지테마
-    "305720", // KODEX 2차전지산업
+    "051910", // LG화학
+    "096770", // SK이노베이션
     "009540", // HD한국조선해양
     "329180", // HD현대중공업
-    "466920", // SOL 조선TOP3플러스
+    "042660", // 한화오션
 ];
 
 /// Returns `true` when `symbol` is a regime-shift strong (rally) name.
@@ -110,7 +110,7 @@ fn is_macro_shock_large_cap(symbol: &str) -> bool {
             | "105560" // KB금융
             | "005490" // POSCO홀딩스
             | "035420" // NAVER
-            | "069500" // KODEX 200
+            | "028260" // 삼성물산
     )
 }
 
@@ -191,8 +191,8 @@ const TICKERS: &[TickerSpec] = &[
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "247540",
-        name: "에코프로비엠",
+        symbol: "006400",
+        name: "삼성SDI",
         base_price: 80_000,
         base_volume: 1_200_000,
         semiconductor: false,
@@ -205,8 +205,8 @@ const TICKERS: &[TickerSpec] = &[
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "196170",
-        name: "알테오젠",
+        symbol: "068270",
+        name: "셀트리온",
         base_price: 300_000,
         base_volume: 300_000,
         semiconductor: false,
@@ -282,8 +282,8 @@ const TICKERS: &[TickerSpec] = &[
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "005935",
-        name: "삼성전자우",
+        symbol: "009150",
+        name: "삼성전기",
         base_price: 60_000,
         base_volume: 500_000,
         semiconductor: false,
@@ -338,78 +338,78 @@ const TICKERS: &[TickerSpec] = &[
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "035760",
-        name: "CJ ENM",
+        symbol: "259960",
+        name: "크래프톤",
         base_price: 70_000,
         base_volume: 300_000,
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "091160",
-        name: "KODEX 반도체",
+        symbol: "011070",
+        name: "LG이노텍",
         base_price: 40_000,
         base_volume: 3_000_000,
         semiconductor: true,
     },
     TickerSpec {
-        symbol: "471760",
-        name: "TIGER AI반도체핵심공정",
+        symbol: "018260",
+        name: "삼성에스디에스",
         base_price: 20_000,
         base_volume: 2_000_000,
         semiconductor: true,
     },
     TickerSpec {
-        symbol: "487240",
-        name: "KODEX AI전력핵심설비",
+        symbol: "015760",
+        name: "한국전력",
         base_price: 15_000,
         base_volume: 2_000_000,
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "449450",
-        name: "PLUS K방산",
+        symbol: "047810",
+        name: "한국항공우주",
         base_price: 10_000,
         base_volume: 2_500_000,
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "466920",
-        name: "SOL 조선TOP3플러스",
+        symbol: "042660",
+        name: "한화오션",
         base_price: 12_000,
         base_volume: 2_000_000,
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "305540",
-        name: "TIGER 2차전지테마",
+        symbol: "051910",
+        name: "LG화학",
         base_price: 10_000,
         base_volume: 2_500_000,
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "244580",
-        name: "KODEX 바이오",
+        symbol: "051900",
+        name: "LG생활건강",
         base_price: 10_000,
         base_volume: 2_000_000,
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "466940",
-        name: "TIGER 은행고배당플러스TOP10",
+        symbol: "055550",
+        name: "신한지주",
         base_price: 11_000,
         base_volume: 1_800_000,
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "069500",
-        name: "KODEX 200",
+        symbol: "028260",
+        name: "삼성물산",
         base_price: 38_000,
         base_volume: 4_000_000,
         semiconductor: false,
     },
     TickerSpec {
-        symbol: "305720",
-        name: "KODEX 2차전지산업",
+        symbol: "096770",
+        name: "SK이노베이션",
         base_price: 20_000,
         base_volume: 2_500_000,
         semiconductor: false,
@@ -730,7 +730,7 @@ impl ShadowFeed {
                 st.institution_net_buy,
                 st.program_net_buy,
             ),
-            ShadowScenario::SemiconductorSurge if spec.semiconductor || symbol == "069500" => (
+            ShadowScenario::SemiconductorSurge if spec.semiconductor => (
                 st.foreigner_net_buy + 300_000,
                 st.institution_net_buy + 120_000,
                 st.program_net_buy + 80_000,
@@ -1028,12 +1028,14 @@ mod tests {
             .iter()
             .map(|meta| meta.ticker.clone())
             .collect();
-        assert_eq!(feed_symbols, catalog_symbols);
+        assert!(feed_symbols.is_subset(&catalog_symbols));
+        assert_eq!(feed_symbols.len(), 41);
+        assert_eq!(catalog_symbols.len(), 69);
         assert!(feed_symbols.contains("064350"));
         assert!(feed_symbols.contains("006260"));
         assert!(feed_symbols.contains("017670"));
+        assert!(feed_symbols.contains("051900"));
         assert!(!feed_symbols.contains("051630"));
-        assert!(!feed_symbols.contains("051900"));
         assert!(!feed_symbols.contains("032350"));
     }
 
@@ -1100,7 +1102,7 @@ mod tests {
         assert!(samsung.volume_ratio() >= 1.0, "strong names keep volume");
 
         // Weak names: price fade with ask-heavy books and volume flight.
-        let hynix_battery = strong.iter().find(|s| s.symbol == "305540").unwrap();
+        let hynix_battery = strong.iter().find(|s| s.symbol == "051910").unwrap();
         let weak_loss =
             (hynix_battery.last_price as f64 / hynix_battery.prev_close as f64 - 1.0) * 100.0;
         assert!(
@@ -1149,8 +1151,8 @@ mod tests {
 
         // Large caps sit in the -3.5%..-4.5% window.
         let samsung = snaps.iter().find(|s| s.symbol == "005930").unwrap();
-        let kospi = snaps.iter().find(|s| s.symbol == "069500").unwrap();
-        for (name, snap) in [("삼성전자", samsung), ("KODEX 200", kospi)] {
+        let kospi = snaps.iter().find(|s| s.symbol == "028260").unwrap();
+        for (name, snap) in [("삼성전자", samsung), ("삼성물산", kospi)] {
             let loss = (snap.last_price as f64 / snap.prev_close as f64 - 1.0) * 100.0;
             assert!(
                 (-4.6..=-3.5).contains(&loss),

@@ -1,5 +1,5 @@
-//! Static cell/ticker catalog: the 100-cell grid registry and the 41-ticker
-//! universe (31 equities + 10 zero-commission ETFs).
+//! Static cell/ticker catalog: the 100-cell grid and the KOSPI common
+//! blue-chip universe (`config/kospi_blue_chips.json`).
 //!
 //! Sources: `config/cell_catalog.json` and `config/ticker_cell_map.json`
 //! (Phase 0 registry, design doc v2.0 §1.3/§2/§3/§4/§5). The JSON files are
@@ -18,6 +18,11 @@ use serde::{Deserialize, Serialize};
 const CELL_CATALOG_JSON: &str = include_str!("../../../config/cell_catalog.json");
 /// Embedded `config/ticker_cell_map.json` (compile-time include).
 const TICKER_CELL_MAP_JSON: &str = include_str!("../../../config/ticker_cell_map.json");
+/// Embedded KOSPI common-stock allowlist.
+const KOSPI_BLUE_CHIPS_JSON: &str = include_str!("../../../config/kospi_blue_chips.json");
+
+/// Hard cap on recommendation lists (`GET /api/picks`, sector lead picks, flow).
+pub const MAX_RECOMMENDATIONS: usize = 2;
 
 /// Errors from catalog loading/parsing.
 #[derive(Debug, thiserror::Error)]
@@ -88,14 +93,14 @@ impl CellMeta {
     }
 }
 
-/// Metadata for one ticker in the 41-item universe.
+/// Metadata for one KOSPI common blue chip.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickerMeta {
     /// 6-digit KRX code (e.g. `005930`).
     pub ticker: String,
-    /// Korean company/ETF name.
+    /// Korean company name.
     pub name_ko: String,
-    /// `"EQUITY"` or `"ETF"`.
+    /// Always `"EQUITY"`. ETF rows are not loaded.
     pub kind: String,
     /// Primary sector window (`C01`..`C10`).
     pub sector_window: String,
@@ -109,7 +114,7 @@ pub struct TickerMeta {
     pub dart_corp_code_hint: Option<String>,
 }
 
-/// The static catalog: 100 cells + 41 tickers.
+/// The static catalog: 100 cells + the KOSPI common blue-chip book.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Catalog {
     cells: Vec<CellMeta>,
@@ -204,20 +209,15 @@ impl Catalog {
             .collect();
         cells.sort_by(|a, b| a.cell_id.cmp(&b.cell_id));
 
+        // `etfs_zero_commission_seed` is ignored. The book is common stock only.
+        let _ = ticker_file.etfs_zero_commission_seed;
         let mut tickers: Vec<TickerMeta> = ticker_file
             .equities
             .into_iter()
-            .map(|t| (t, "EQUITY"))
-            .chain(
-                ticker_file
-                    .etfs_zero_commission_seed
-                    .into_iter()
-                    .map(|t| (t, "ETF")),
-            )
-            .map(|(t, kind)| TickerMeta {
+            .map(|t| TickerMeta {
                 ticker: t.ticker,
                 name_ko: t.name_ko,
-                kind: kind.to_string(),
+                kind: "EQUITY".to_string(),
                 sector_window: t.sector_window,
                 bullish_cells: t.bullish_cells,
                 risk_cells: t.risk_cells,
@@ -251,14 +251,14 @@ impl Catalog {
     ///
     /// Accepts the canonical 6-digit code and the common feed spellings
     /// `KRX-005930`, `A005930`, `005930.KS`, `005930.KQ`. Legacy aliases
-    /// resolve to the canonical listing: SK Telecom `032350` to `017670`,
-    /// Hyundai Rotem `051630` to `064350`, and LS `051900` to `006260`.
+    /// resolve to the canonical listing: SK Telecom `032350` to `017670`
+    /// and Hyundai Rotem `051630` to `064350`. `051900` is LG생활건강.
     pub fn lookup_ticker(&self, ticker: &str) -> Option<&TickerMeta> {
         let key = normalize_ticker_code(ticker);
         self.tickers.iter().find(|t| t.ticker == key)
     }
 
-    /// All 41 tickers (31 equities + 10 ETFs), ordered by ticker code.
+    /// KOSPI common blue chips, ordered by ticker code.
     pub fn all_tickers(&self) -> &[TickerMeta] {
         &self.tickers
     }
@@ -330,7 +330,6 @@ pub fn normalize_ticker_code(raw: &str) -> String {
     match s {
         "032350" => "017670".to_string(),
         "051630" => "064350".to_string(),
-        "051900" => "006260".to_string(),
         other => other.to_string(),
     }
 }
@@ -436,6 +435,146 @@ fn ascii_word_bounded(lower_text: &str, word: &str) -> bool {
     false
 }
 
+/// Why a name is outside the KOSPI common blue-chip book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlueChipReject {
+    /// 6-digit code is not in `config/kospi_blue_chips.json`.
+    NotInCatalog,
+    /// Market is not `KOSPI`.
+    MarketNotKospi,
+    /// `ETF` / `EF`.
+    Etf,
+    /// `ETN`.
+    Etn,
+    /// Overseas listed fund.
+    ForeignEtf,
+    /// Leverage factor other than 1.
+    LeveragedOrInverse,
+    /// Preferred share.
+    Preferred,
+    /// SPAC listing.
+    Spac,
+    /// Trading halt.
+    Suspended,
+    /// Mine shield blocks a new buy.
+    MineBlocked,
+}
+
+/// Inputs for [`is_kospi_blue_chip_eligible`].
+pub struct StockEligibilityInput<'a> {
+    /// 6-digit code or a feed spelling accepted by [`normalize_ticker_code`].
+    pub ticker: &'a str,
+    /// Display name. Empty skips the brand scan.
+    pub name_ko: &'a str,
+    /// Toss market (`KOSPI`, `KOSDAQ`, `NYSE`, ...).
+    pub market: &'a str,
+    /// `STOCK` / `EQ` / `ETF` / `ETN` / `FOREIGN_ETF`.
+    pub security_type: &'a str,
+    /// `None` or `1.0` is a common stock. `2.0` / `-1.0` / `-2.0` are rejected.
+    pub leverage_factor: Option<f64>,
+    /// `Some(false)` is a preferred share.
+    pub is_common_share: Option<bool>,
+    /// SPAC flag.
+    pub is_spac: bool,
+    /// Trading halt.
+    pub is_suspended: bool,
+    /// Buy-ranking mine block. Sell of a holding passes `false`.
+    pub mine_blocked: bool,
+}
+
+/// Allowlisted 6-digit codes from the embedded blue-chip file.
+fn blue_chip_codes() -> &'static std::collections::HashSet<String> {
+    use std::sync::OnceLock;
+    static SET: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
+    SET.get_or_init(|| {
+        let value: serde_json::Value =
+            serde_json::from_str(KOSPI_BLUE_CHIPS_JSON).expect("blue chip catalog JSON");
+        value["names"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                row.get("ticker")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            })
+            .collect()
+    })
+}
+
+fn name_is_preferred(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.ends_with("우B") || trimmed.ends_with("우C") || trimmed.ends_with('우')
+}
+
+fn name_has_banned_brand(name: &str) -> bool {
+    const BRANDS: &[&str] = &[
+        "KODEX",
+        "TIGER",
+        "KBSTAR",
+        "ARIRANG",
+        "ACE",
+        "SOL",
+        "PLUS",
+        "KOSEF",
+        "HANARO",
+        "TIMEFOLIO",
+        "레버리지",
+        "인버스",
+        "스팩",
+        "ETN",
+    ];
+    let upper = name.to_uppercase();
+    BRANDS
+        .iter()
+        .any(|brand| upper.contains(&brand.to_uppercase()))
+}
+
+/// Returns `Ok(())` when `stock` may be recommended or bought.
+///
+/// A sell of an existing holding skips rule 8 by passing `mine_blocked: false`
+/// and is decided by the caller when this returns `Err` for a non-mine reason.
+pub fn is_kospi_blue_chip_eligible(stock: &StockEligibilityInput) -> Result<(), BlueChipReject> {
+    if stock.is_suspended {
+        return Err(BlueChipReject::Suspended);
+    }
+    if stock.is_spac {
+        return Err(BlueChipReject::Spac);
+    }
+    let code = normalize_ticker_code(stock.ticker);
+    if !blue_chip_codes().contains(&code) {
+        return Err(BlueChipReject::NotInCatalog);
+    }
+    if !stock.market.trim().eq_ignore_ascii_case("KOSPI") {
+        return Err(BlueChipReject::MarketNotKospi);
+    }
+    match stock.security_type.trim().to_ascii_uppercase().as_str() {
+        "STOCK" | "EQ" => {}
+        "ETF" | "EF" => return Err(BlueChipReject::Etf),
+        "ETN" => return Err(BlueChipReject::Etn),
+        "FOREIGN_ETF" => return Err(BlueChipReject::ForeignEtf),
+        _ => return Err(BlueChipReject::Etf),
+    }
+    if let Some(factor) = stock.leverage_factor {
+        if !factor.is_finite() || (factor - 1.0).abs() > 1e-9 {
+            return Err(BlueChipReject::LeveragedOrInverse);
+        }
+    }
+    if stock.is_common_share == Some(false) || name_is_preferred(stock.name_ko) {
+        return Err(BlueChipReject::Preferred);
+    }
+    if name_has_banned_brand(stock.name_ko) {
+        return Err(BlueChipReject::Etf);
+    }
+    if stock.mine_blocked {
+        return Err(BlueChipReject::MineBlocked);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,18 +584,14 @@ mod tests {
     }
 
     #[test]
-    fn embedded_catalog_has_100_cells_and_41_tickers() {
+    fn embedded_catalog_has_100_cells_and_blue_chips() {
         let cat = catalog();
         assert_eq!(cat.all_cells().len(), 100);
-        assert_eq!(cat.all_tickers().len(), 41);
-        let equities = cat
-            .all_tickers()
-            .iter()
-            .filter(|t| t.kind == "EQUITY")
-            .count();
-        let etfs = cat.all_tickers().iter().filter(|t| t.kind == "ETF").count();
-        assert_eq!(equities, 31);
-        assert_eq!(etfs, 10);
+        assert_eq!(cat.all_tickers().len(), 69);
+        assert!(cat.all_tickers().iter().all(|t| t.kind == "EQUITY"));
+        assert!(cat.lookup_ticker("091160").is_none());
+        assert!(cat.lookup_ticker("247540").is_none());
+        assert!(cat.lookup_ticker("005935").is_none());
     }
 
     #[test]
@@ -476,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn ticker_lookup_equity_and_etf() {
+    fn ticker_lookup_equity_and_new_blue_chip() {
         let cat = catalog();
         let samsung = cat.lookup_ticker("005930").expect("samsung");
         assert_eq!(samsung.name_ko, "삼성전자");
@@ -485,9 +620,11 @@ mod tests {
         assert_eq!(samsung.dart_corp_code_hint.as_deref(), Some("00126380"));
         assert!(samsung.risk_cells.contains(&"C09-08".to_string()));
 
-        let etf = cat.lookup_ticker("091160").expect("kodex gold");
-        assert_eq!(etf.kind, "ETF");
-        assert_eq!(etf.dart_corp_code_hint, None);
+        let kepco = cat.lookup_ticker("015760").expect("kepco");
+        assert_eq!(kepco.name_ko, "한국전력");
+        assert_eq!(kepco.kind, "EQUITY");
+        assert_eq!(kepco.sector_window, "C01");
+        assert!(kepco.risk_cells.iter().any(|c| c == "C09-06"));
         assert!(cat.lookup_ticker("999999").is_none());
     }
 
@@ -563,20 +700,20 @@ mod tests {
         assert_eq!(cat.lookup_ticker("KRX-051630").unwrap().ticker, "064350");
         assert_eq!(cat.lookup_ticker("051630.KS").unwrap().ticker, "064350");
 
-        let ls = cat.lookup_ticker("051900").expect("legacy ls");
-        assert_eq!(ls.ticker, "006260");
-        assert_eq!(ls.name_ko, "LS");
+        let lg_hh = cat.lookup_ticker("051900").expect("lg household");
+        assert_eq!(lg_hh.ticker, "051900");
+        assert_eq!(lg_hh.name_ko, "LG생활건강");
         assert_eq!(cat.lookup_ticker("006260").unwrap().ticker, "006260");
-        assert_eq!(cat.lookup_ticker("A051900").unwrap().ticker, "006260");
-        assert_eq!(cat.lookup_ticker("051900.KQ").unwrap().ticker, "006260");
+        assert_eq!(cat.lookup_ticker("006260").unwrap().name_ko, "LS");
+        assert_eq!(cat.lookup_ticker("A051900").unwrap().ticker, "051900");
 
         assert_eq!(normalize_ticker_code("032350"), "017670");
         assert_eq!(normalize_ticker_code("051630"), "064350");
-        assert_eq!(normalize_ticker_code("051900"), "006260");
+        assert_eq!(normalize_ticker_code("051900"), "051900");
         assert!(cat
             .all_tickers()
             .iter()
-            .all(|t| { t.ticker != "032350" && t.ticker != "051630" && t.ticker != "051900" }));
+            .all(|t| { t.ticker != "032350" && t.ticker != "051630" }));
     }
 
     #[test]
@@ -587,7 +724,7 @@ mod tests {
             .iter()
             .filter(|t| t.kind == "EQUITY")
             .collect();
-        assert_eq!(equities.len(), 31);
+        assert_eq!(equities.len(), 69);
         for ticker in equities {
             assert!(
                 ticker.risk_cells.iter().any(|c| c == "C09-06"),
@@ -634,5 +771,55 @@ mod tests {
         );
         let cdmo = cat.match_cells_for_text(&[], "삼성바이오로직스 CDMO 수주");
         assert!(cdmo.iter().any(|id| id == "C07-05"), "{cdmo:?}");
+    }
+
+    fn stock<'a>(
+        ticker: &'a str,
+        name: &'a str,
+        market: &'a str,
+        security: &'a str,
+    ) -> StockEligibilityInput<'a> {
+        StockEligibilityInput {
+            ticker,
+            name_ko: name,
+            market,
+            security_type: security,
+            leverage_factor: None,
+            is_common_share: Some(true),
+            is_spac: false,
+            is_suspended: false,
+            mine_blocked: false,
+        }
+    }
+
+    #[test]
+    fn blue_chip_guard_rejects_etf_preferred_and_non_kospi() {
+        assert!(
+            is_kospi_blue_chip_eligible(&stock("005930", "삼성전자", "KOSPI", "STOCK")).is_ok()
+        );
+        assert_eq!(
+            is_kospi_blue_chip_eligible(&stock("091160", "KODEX 반도체", "KOSPI", "ETF")),
+            Err(BlueChipReject::NotInCatalog)
+        );
+        assert_eq!(
+            is_kospi_blue_chip_eligible(&stock("247540", "에코프로비엠", "KOSDAQ", "STOCK")),
+            Err(BlueChipReject::NotInCatalog)
+        );
+        let mut preferred = stock("005930", "삼성전자우", "KOSPI", "STOCK");
+        preferred.is_common_share = Some(false);
+        assert_eq!(
+            is_kospi_blue_chip_eligible(&preferred),
+            Err(BlueChipReject::Preferred)
+        );
+        assert_eq!(
+            is_kospi_blue_chip_eligible(&stock("005930", "삼성전자", "KOSDAQ", "STOCK")),
+            Err(BlueChipReject::MarketNotKospi)
+        );
+        let mut mine = stock("005930", "삼성전자", "KOSPI", "STOCK");
+        mine.mine_blocked = true;
+        assert_eq!(
+            is_kospi_blue_chip_eligible(&mine),
+            Err(BlueChipReject::MineBlocked)
+        );
     }
 }

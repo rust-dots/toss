@@ -10,9 +10,13 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use cockpit_core::catalog::normalize_ticker_code;
-use cockpit_core::{Catalog, CellId, Heatmap, RawItemSignalRow, WatchlistHolding};
+use cockpit_core::{
+    is_kospi_blue_chip_eligible, Catalog, CellId, Heatmap, RawItemSignalRow, StockEligibilityInput,
+    WatchlistHolding, MAX_RECOMMENDATIONS,
+};
 use serde::{Deserialize, Serialize};
 
+use crate::flow::BlueChipPick;
 use crate::jev::GateMode;
 use crate::playbook::{HoldingPlaybook, PlaybookAction};
 use crate::recommender::{
@@ -493,6 +497,8 @@ pub struct SectorProspectSummary {
     pub constituent_count: usize,
     /// Korean one-line sector thesis.
     pub thesis_ko: String,
+    /// At most two eligible names for this sector.
+    pub lead_picks: Vec<BlueChipPick>,
 }
 
 /// Held-stock defensive sell/trim/rotate alert surfaced in the center desk.
@@ -541,7 +547,7 @@ pub struct PromisingSectorDeskReport {
     pub sectors: Vec<SectorProspectSummary>,
     /// Constituents of `active_sector_id` sorted by `HighlightTier` & `value_volume_score`.
     pub active_sector_stocks: Vec<SectorStockDeskItem>,
-    /// Global `PRIME_VALUE_VOLUME` highlights across active sectors (up to 6).
+    /// Global `PRIME_VALUE_VOLUME` highlights across active sectors (up to 2).
     pub prime_value_volume_picks: Vec<SectorStockDeskItem>,
     /// Urgent held-stock sell/trim/rotate alerts for the Sell Desk.
     pub sell_desk_alerts: Vec<DeskSellAlertItem>,
@@ -1387,6 +1393,53 @@ pub fn evaluate_promising_sector_desk(input: &SectorDeskInput<'_>) -> PromisingS
             &alerting_risk_cells,
             bias_1h,
         );
+        let evidence_mode = if input.gate_mode == GateMode::Live {
+            "VERIFIED_LIVE"
+        } else {
+            "SHADOW"
+        };
+        let mut ranked_leads: Vec<&SectorStockDeskItem> = items
+            .iter()
+            .filter(|item| {
+                item.highlight_tier == HighlightTier::PrimeValueVolume || item.is_primary_member
+            })
+            .filter(|item| desk_item_eligible(item))
+            .collect();
+        ranked_leads.sort_by(|a, b| {
+            b.value_volume_score
+                .partial_cmp(&a.value_volume_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.ticker.cmp(&b.ticker))
+        });
+        let lead_picks = ranked_leads
+            .into_iter()
+            .take(MAX_RECOMMENDATIONS)
+            .enumerate()
+            .map(|(idx, item)| BlueChipPick {
+                rank_no: (idx + 1) as u8,
+                ticker: item.ticker.clone(),
+                name_ko: item.name_ko.clone(),
+                primary_window: item.primary_sector_window.clone(),
+                score: item.value_volume_score,
+                trace_cells: Vec::new(),
+                entry_price_guide: item
+                    .downside_shield
+                    .as_ref()
+                    .map(|plan| plan.safe_entry_price_krw as f64)
+                    .unwrap_or(item.last_price),
+                take_profit_guide: item
+                    .downside_shield
+                    .as_ref()
+                    .map(|plan| plan.target_price_krw as f64)
+                    .unwrap_or(item.last_price),
+                stop_loss_guide: item
+                    .downside_shield
+                    .as_ref()
+                    .map(|plan| plan.stop_loss_price_krw as f64)
+                    .unwrap_or(0.0),
+                evidence_mode: evidence_mode.to_string(),
+            })
+            .collect();
 
         let summary = SectorProspectSummary {
             sector_id: sector_id.to_string(),
@@ -1410,6 +1463,7 @@ pub fn evaluate_promising_sector_desk(input: &SectorDeskInput<'_>) -> PromisingS
             catalyst_linked_count: catalyst_count,
             constituent_count: items.len(),
             thesis_ko,
+            lead_picks,
         };
 
         per_sector_items.insert(sector_id.to_string(), items);
@@ -1508,7 +1562,8 @@ pub fn evaluate_promising_sector_desk(input: &SectorDeskInput<'_>) -> PromisingS
             .then_with(|| b.is_primary_member.cmp(&a.is_primary_member))
             .then_with(|| a.ticker.cmp(&b.ticker))
     });
-    prime_value_volume_picks.truncate(6);
+    prime_value_volume_picks.retain(desk_item_eligible);
+    prime_value_volume_picks.truncate(MAX_RECOMMENDATIONS);
 
     let sell_desk_alerts = build_sell_desk_alerts(input.playbooks);
 
@@ -2102,6 +2157,22 @@ fn collect_held_tickers(holdings: &[WatchlistHolding]) -> HashSet<String> {
         .collect()
 }
 
+fn desk_item_eligible(item: &SectorStockDeskItem) -> bool {
+    let security = if item.is_etf { "ETF" } else { "STOCK" };
+    is_kospi_blue_chip_eligible(&StockEligibilityInput {
+        ticker: &item.ticker,
+        name_ko: &item.name_ko,
+        market: "KOSPI",
+        security_type: security,
+        leverage_factor: None,
+        is_common_share: Some(true),
+        is_spac: false,
+        is_suspended: false,
+        mine_blocked: false,
+    })
+    .is_ok()
+}
+
 fn cell_is_active_bullish(heatmap: &Heatmap, cell: &str) -> bool {
     let Ok(id) = cell.parse::<CellId>() else {
         return false;
@@ -2230,6 +2301,9 @@ fn resolve_direct_mentions(row: &RawItemSignalRow, universe: &[TickerMapEntry]) 
                 .map(|start| (start, start + needle.len()))
         };
         if let Some((start, end)) = matched_span {
+            if !needle.is_ascii() && masked[end..].starts_with('우') {
+                continue;
+            }
             out.insert(normalize_ticker_code(ticker));
             let spaces = " ".repeat(end - start);
             masked.replace_range(start..end, &spaces);
@@ -2378,9 +2452,9 @@ mod tests {
     }
 
     #[test]
-    fn downside_shield_enforces_3pct_cap_and_1_8_rr_across_all_41_catalog_symbols() {
+    fn downside_shield_enforces_3pct_cap_and_1_8_rr_across_all_catalog_symbols() {
         let entries = catalog_entries();
-        assert_eq!(entries.len(), 41);
+        assert_eq!(entries.len(), 69);
 
         let price_tiers = [
             500.0,
@@ -2784,7 +2858,7 @@ mod tests {
             .iter()
             .all(|s| s.membership == SectorMembership::CatalystLinked));
 
-        // Switching center desk to C01 (1 Primary ETF) includes both 069500 Primary and CatalystLinked equities!
+        // Switching center desk to C01 includes the KOSPI primary name and catalyst-linked names.
         let report_c01 = evaluate_promising_sector_desk(&SectorDeskInput {
             heatmap: &hm,
             tickers: &entries,
@@ -2805,7 +2879,7 @@ mod tests {
         assert!(report_c01
             .active_sector_stocks
             .iter()
-            .any(|s| s.ticker == "069500" && s.membership == SectorMembership::Primary));
+            .any(|s| s.ticker == "015760" && s.membership == SectorMembership::Primary));
         assert!(report_c01
             .active_sector_stocks
             .iter()
@@ -2832,9 +2906,9 @@ mod tests {
         assert!(is_ticker_mine_blocked_for_buy(
             "003670", &signals, &hm, &entries
         ));
-        // Peer C06 equity (247540 에코프로비엠) & C03 equity (005930 삼성전자) remain CLEAR!
+        // Peer C06 equity (006400 삼성SDI) and C03 equity (005930 삼성전자) remain clear.
         assert!(!is_ticker_mine_blocked_for_buy(
-            "247540", &signals, &hm, &entries
+            "006400", &signals, &hm, &entries
         ));
         assert!(!is_ticker_mine_blocked_for_buy(
             "005930", &signals, &hm, &entries
@@ -2857,7 +2931,7 @@ mod tests {
             },
         );
         quotes.insert(
-            "247540".to_string(),
+            "006400".to_string(),
             SectorQuoteSnapshot {
                 last_price: 140_000.0,
                 prev_close: Some(136_000.0),
@@ -2899,7 +2973,7 @@ mod tests {
         let ecopro = report
             .active_sector_stocks
             .iter()
-            .find(|s| s.ticker == "247540")
+            .find(|s| s.ticker == "006400")
             .unwrap();
 
         assert_eq!(posco.highlight_tier, HighlightTier::MineBlocked);
@@ -2928,31 +3002,28 @@ mod tests {
         let mut hm = Heatmap::new();
         upd(&mut hm, "C09-07", 5, 3, 2, -0.90);
 
-        // Empty signals: heatmap-only C09-07 alert protects watching equities, spares ETFs (no C09-07 in risk_cells).
+        // Heatmap-only C09-07 blocks every catalog equity that watches the mine cells.
         assert!(is_ticker_mine_blocked_for_buy("005930", &[], &hm, &entries));
-        assert!(!is_ticker_mine_blocked_for_buy(
-            "091160",
-            &[],
-            &hm,
-            &entries
-        ));
+        assert!(Catalog::default_embedded()
+            .lookup_ticker("091160")
+            .is_none());
 
-        // Longest-first company name matching: "삼성전자우" (005935) must not poison "삼성전자" (005930).
+        // "삼성전자우" must not poison the common share once a tagged signal exists.
         let pref_signal = vec![make_mine_signal(
-            "mine-005935",
+            "mine-pref",
             "삼성전자우 우선주 상장폐지·관리종목 지정 우려 공시",
             &["C09-07"],
             &[],
             -0.90,
         )];
-        assert!(is_ticker_mine_blocked_for_buy(
-            "005935",
+        assert!(!is_ticker_mine_blocked_for_buy(
+            "005930",
             &pref_signal,
             &hm,
             &entries
         ));
         assert!(!is_ticker_mine_blocked_for_buy(
-            "005930",
+            "005935",
             &pref_signal,
             &hm,
             &entries

@@ -8,7 +8,7 @@
 //! | [`JevAction::Sell`] | "청산 검토 경보" (registered holdings only) |
 //! | [`JevAction::Hold`] | 신호 유지, 신규 진입 재고 |
 //! | [`JevAction::Neutral`] | 근거 부족 (no central display) |
-//! | [`JevAction::Rotate`] | 갈아타기 고려 추천 (0% ETF or 1조+ leader) |
+//! | [`JevAction::Rotate`] | 갈아타기 고려 추천 (another eligible KOSPI leader) |
 //! | [`JevAction::RiskOff`] | 전면 현금화 검토 경보 |
 //!
 //! Guards (§5.3 `guard`): mine cells clear, DART fresh, gate passed, within
@@ -68,7 +68,7 @@ pub enum JevAction {
     Hold,
     /// 근거 부족 — 중앙 창 무표출.
     Neutral,
-    /// 갈아타기 고려 추천 (거래세 0% ETF or 시총 1조+ 대장주).
+    /// 갈아타기 고려 추천 (다른 업종의 KOSPI 대장주).
     Rotate,
     /// 전면 현금화 검토 경보.
     RiskOff,

@@ -695,7 +695,7 @@ mod tests {
             regime,
             None,
             Vec::new(),
-            Some(("091160", "한전기술", 0.7)),
+            Some(("000660", "SK하이닉스", 0.7)),
         )
     }
 

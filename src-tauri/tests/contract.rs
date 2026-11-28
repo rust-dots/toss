@@ -45,7 +45,7 @@ fn tauri_conf_matches_contract() {
     );
     assert_eq!(
         conf["app"]["windows"][0]["title"],
-        "Radial Intelligence Cockpit (100% Read-Only)"
+        "Radial Intelligence Cockpit — 토스 수동 집행 지원 상황실"
     );
     assert_eq!(conf["app"]["windows"][0]["width"], 1480);
     assert_eq!(conf["app"]["windows"][0]["height"], 920);
@@ -405,7 +405,7 @@ fn dated_picks_and_scorecard_use_persisted_rows() {
     assert_eq!(today["pick_date"], kst_today_compact());
     let historical = desktop.call("get_recommended_picks", json!({"date": "20251126"}));
     assert_eq!(historical["pick_date"], "20251126");
-    assert_eq!(historical["picks"].as_array().unwrap().len(), 3);
+    assert_eq!(historical["picks"].as_array().unwrap().len(), 2);
     assert_eq!(
         historical["picks"][0]["trace_cells"],
         json!(["C01-01", "C02-02"])
@@ -712,6 +712,23 @@ fn wave8_sector_desk_and_manual_toss_ipc_contracts() {
         .is_empty()
     {
         assert_eq!(readiness["enabled"], false);
+        let summary = desktop.call("get_account_summary", json!({}));
+        assert_eq!(summary["ok"], true);
+        assert_eq!(summary["connected"], false);
+        assert!(summary["positions"].as_array().unwrap().is_empty());
+        assert!(summary.get("client_id").is_none());
+        assert!(summary.get("client_secret").is_none());
+        assert_eq!(
+            desktop.invoke(
+                "save_toss_credentials",
+                json!({
+                    "client_id": "",
+                    "client_secret": "unused",
+                    "account_seq": 1
+                })
+            ),
+            Err(json!("invalid_credentials"))
+        );
     }
 
     assert_eq!(

@@ -786,7 +786,7 @@ async fn poll_toss_live_round(
             }
         }
     }
-    for fallback in ["005930", "000660", "069500"] {
+    for fallback in ["005930", "000660", "015760"] {
         if target_tickers.len() >= 5 {
             break;
         }
@@ -898,12 +898,11 @@ async fn poll_toss_live_round(
 /// - When `TOSS_CLIENT_ID` + `TOSS_CLIENT_SECRET` are set, runs live read-only
 ///   Toss REST + `C10CellEvaluator::evaluate_live` (`LIVE_TOSS`), falling back to
 ///   `PublicQuoteClient` (`PUBLIC_KRX`) on errors.
-/// - When keys are unset (`WAITING_KEY`), immediately fetches all 41 KRX public
+/// - When keys are unset (`WAITING_KEY`), immediately fetches KOSPI public
 ///   quotes & 14d ATR% (`PUBLIC_KRX`), refreshes every 60s, and runs only the
 ///   `"normal"` C10 shadow tick every 15s (never re-injecting shock scenarios).
 pub fn spawn_toss_loop(state: AppState) {
     tokio::spawn(async move {
-        let toss_client = state.service.toss_rest.clone();
         let quote_client = PublicQuoteClient::new();
         let all_tickers: Vec<String> = state
             .service
@@ -912,18 +911,7 @@ pub fn spawn_toss_loop(state: AppState) {
             .map(|t| t.ticker.clone())
             .collect();
 
-        // Immediate initial quote fetch + C10 pass on boot.
-        if let Some(ref client) = toss_client {
-            if !poll_toss_live_round(&state.service, client, &quote_client, &all_tickers, true)
-                .await
-            {
-                refresh_public_krx_quotes(&state.service, &quote_client, &all_tickers).await;
-                let _ = state.service.run_shadow_tick(&["normal"]);
-            }
-        } else {
-            refresh_public_krx_quotes(&state.service, &quote_client, &all_tickers).await;
-            let _ = state.service.run_shadow_tick(&["normal"]);
-        }
+        run_toss_round(&state, &quote_client, &all_tickers, true).await;
 
         let mut ticker = tokio::time::interval(Duration::from_secs(15));
         ticker.tick().await;
@@ -932,30 +920,41 @@ pub fn spawn_toss_loop(state: AppState) {
             ticker.tick().await;
             tick_count = tick_count.wrapping_add(1);
             let refresh_60s = tick_count % 4 == 0;
-            if let Some(ref client) = toss_client {
-                if !poll_toss_live_round(
-                    &state.service,
-                    client,
-                    &quote_client,
-                    &all_tickers,
-                    refresh_60s,
-                )
-                .await
-                {
-                    if refresh_60s {
-                        refresh_public_krx_quotes(&state.service, &quote_client, &all_tickers)
-                            .await;
-                    }
-                    let _ = state.service.run_shadow_tick(&["normal"]);
-                }
-            } else {
-                if refresh_60s {
-                    refresh_public_krx_quotes(&state.service, &quote_client, &all_tickers).await;
-                }
-                let _ = state.service.run_shadow_tick(&["normal"]);
-            }
+            run_toss_round(&state, &quote_client, &all_tickers, refresh_60s).await;
         }
     });
+}
+
+/// One quote round. Re-reads the Toss client so a credential swap is visible.
+async fn run_toss_round(
+    state: &AppState,
+    quote_client: &PublicQuoteClient,
+    all_tickers: &[String],
+    refresh_public: bool,
+) {
+    let _round = state.service.toss_round_gate.lock().await;
+    if let Some(client) = state.service.current_toss_rest() {
+        if !poll_toss_live_round(
+            &state.service,
+            &client,
+            quote_client,
+            all_tickers,
+            refresh_public,
+        )
+        .await
+        {
+            if refresh_public {
+                refresh_public_krx_quotes(&state.service, quote_client, all_tickers).await;
+            }
+            let _ = state.service.run_shadow_tick(&["normal"]);
+        }
+    } else if refresh_public {
+        refresh_public_krx_quotes(&state.service, quote_client, all_tickers).await;
+        let _ = state.service.run_shadow_tick(&["normal"]);
+    } else {
+        let _ = state.service.run_shadow_tick(&["normal"]);
+    }
+    let _ = state.service.refresh_account_cache().await;
 }
 
 /// OpenBot folder hot-reload watcher + KST 15:10/15:20/15:35 lifecycle loop.

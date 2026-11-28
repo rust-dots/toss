@@ -128,13 +128,31 @@ struct ListedCompany {
     names: &'static [&'static str],
 }
 
-/// 31 equities, 1:1 with `config/ticker_cell_map.json`.
+/// KOSPI common stocks from config/kospi_blue_chips.json.
 ///
-/// English aliases are full legal names. Bare `Samsung` / `Hyundai` are
-/// omitted so a Samsung Biologics or Hyundai Rotem headline does not
-/// attach `005930` / `005380`. Longer aliases win when they overlap
-/// (`삼성전자우` vs `삼성전자`, `LS ELECTRIC` vs `LS`).
+/// English aliases are full legal names. Bare Samsung / Hyundai are omitted.
+/// A Hangul match followed by 우 is skipped so 삼성전자우 does not emit 005930.
 const KRX_COMPANIES: &[ListedCompany] = &[
+    ListedCompany {
+        code: "015760",
+        names: &["한국전력"],
+    },
+    ListedCompany {
+        code: "028260",
+        names: &["삼성물산"],
+    },
+    ListedCompany {
+        code: "012450",
+        names: &["한화에어로스페이스", "Hanwha Aerospace"],
+    },
+    ListedCompany {
+        code: "064350",
+        names: &["현대로템", "Hyundai Rotem"],
+    },
+    ListedCompany {
+        code: "047810",
+        names: &["한국항공우주"],
+    },
     ListedCompany {
         code: "005930",
         names: &["삼성전자", "Samsung Electronics"],
@@ -148,60 +166,16 @@ const KRX_COMPANIES: &[ListedCompany] = &[
         names: &["한미반도체", "Hanmi Semiconductor"],
     },
     ListedCompany {
-        code: "267260",
-        names: &["HD현대일렉트릭", "HD Hyundai Electric"],
+        code: "000990",
+        names: &["DB하이텍", "DB HiTek"],
     },
     ListedCompany {
-        code: "034020",
-        names: &["두산에너빌리티", "Doosan Enerbility"],
+        code: "009150",
+        names: &["삼성전기"],
     },
     ListedCompany {
-        code: "009540",
-        names: &["HD한국조선해양", "HD Korea Shipbuilding"],
-    },
-    ListedCompany {
-        code: "005380",
-        names: &["현대자동차", "현대차", "Hyundai Motor"],
-    },
-    ListedCompany {
-        code: "012450",
-        names: &["한화에어로스페이스", "Hanwha Aerospace"],
-    },
-    ListedCompany {
-        code: "064350",
-        names: &["현대로템", "Hyundai Rotem"],
-    },
-    ListedCompany {
-        code: "247540",
-        names: &["에코프로비엠", "EcoPro BM"],
-    },
-    ListedCompany {
-        code: "373220",
-        names: &["LG에너지솔루션", "LG Energy Solution"],
-    },
-    ListedCompany {
-        code: "196170",
-        names: &["알테오젠", "Alteogen"],
-    },
-    ListedCompany {
-        code: "207940",
-        names: &["삼성바이오로직스", "Samsung Biologics"],
-    },
-    ListedCompany {
-        code: "090430",
-        names: &["아모레퍼시픽", "Amorepacific"],
-    },
-    ListedCompany {
-        code: "003230",
-        names: &["삼양식품", "Samyang Foods"],
-    },
-    ListedCompany {
-        code: "105560",
-        names: &["KB금융", "KB Financial"],
-    },
-    ListedCompany {
-        code: "138040",
-        names: &["메리츠금융지주", "메리츠금융", "Meritz Financial"],
+        code: "011070",
+        names: &["LG이노텍"],
     },
     ListedCompany {
         code: "035420",
@@ -212,28 +186,24 @@ const KRX_COMPANIES: &[ListedCompany] = &[
         names: &["카카오", "Kakao"],
     },
     ListedCompany {
-        code: "005490",
-        names: &["POSCO홀딩스", "POSCO Holdings"],
+        code: "018260",
+        names: &["삼성에스디에스"],
     },
     ListedCompany {
-        code: "003670",
-        names: &["포스코퓨처엠", "POSCO Future M"],
+        code: "267260",
+        names: &["HD현대일렉트릭", "HD Hyundai Electric"],
     },
     ListedCompany {
-        code: "010120",
-        names: &["LS ELECTRIC", "LS Electric", "LS전기"],
-    },
-    ListedCompany {
-        code: "005935",
-        names: &["삼성전자우", "Samsung Electronics Preferred"],
-    },
-    ListedCompany {
-        code: "000990",
-        names: &["DB하이텍", "DB HiTek"],
+        code: "034020",
+        names: &["두산에너빌리티", "Doosan Enerbility"],
     },
     ListedCompany {
         code: "298040",
         names: &["효성중공업", "Hyosung Heavy Industries"],
+    },
+    ListedCompany {
+        code: "010120",
+        names: &["LS ELECTRIC", "LS Electric", "LS전기"],
     },
     ListedCompany {
         code: "006260",
@@ -244,64 +214,200 @@ const KRX_COMPANIES: &[ListedCompany] = &[
         names: &["대한전선"],
     },
     ListedCompany {
-        code: "009830",
-        names: &["한화솔루션", "Hanwha Solutions"],
+        code: "005490",
+        names: &["POSCO홀딩스", "POSCO Holdings"],
     },
     ListedCompany {
-        code: "017670",
-        names: &["SK텔레콤", "에스케이텔레콤", "SK Telecom"],
+        code: "004020",
+        names: &["현대제철"],
+    },
+    ListedCompany {
+        code: "010130",
+        names: &["고려아연"],
+    },
+    ListedCompany {
+        code: "010950",
+        names: &["S-Oil"],
+    },
+    ListedCompany {
+        code: "009540",
+        names: &["HD한국조선해양", "HD Korea Shipbuilding"],
     },
     ListedCompany {
         code: "329180",
         names: &["HD현대중공업", "HD Hyundai Heavy Industries"],
     },
     ListedCompany {
-        code: "035760",
-        names: &["CJ ENM"],
-    },
-];
-
-/// 10 zero-commission ETFs, 1:1 with `config/ticker_cell_map.json`.
-const KRX_ETFS: &[ListedCompany] = &[
-    ListedCompany {
-        code: "091160",
-        names: &["KODEX 반도체"],
+        code: "042660",
+        names: &["한화오션"],
     },
     ListedCompany {
-        code: "471760",
-        names: &["TIGER AI반도체핵심공정"],
+        code: "010140",
+        names: &["삼성중공업"],
     },
     ListedCompany {
-        code: "487240",
-        names: &["KODEX AI전력핵심설비"],
+        code: "011200",
+        names: &["HMM"],
     },
     ListedCompany {
-        code: "449450",
-        names: &["PLUS K방산"],
+        code: "005380",
+        names: &["현대자동차", "현대차", "Hyundai Motor"],
     },
     ListedCompany {
-        code: "466920",
-        names: &["SOL 조선TOP3플러스"],
+        code: "000270",
+        names: &["기아"],
     },
     ListedCompany {
-        code: "305540",
-        names: &["TIGER 2차전지테마"],
+        code: "012330",
+        names: &["현대모비스"],
     },
     ListedCompany {
-        code: "244580",
-        names: &["KODEX 바이오"],
+        code: "161390",
+        names: &["한국타이어앤테크놀로지"],
     },
     ListedCompany {
-        code: "466940",
-        names: &["TIGER 은행고배당플러스TOP10"],
+        code: "241560",
+        names: &["두산밥캣"],
     },
     ListedCompany {
-        code: "069500",
-        names: &["KODEX 200"],
+        code: "003490",
+        names: &["대한항공"],
     },
     ListedCompany {
-        code: "305720",
-        names: &["KODEX 2차전지산업"],
+        code: "047050",
+        names: &["포스코인터내셔널"],
+    },
+    ListedCompany {
+        code: "373220",
+        names: &["LG에너지솔루션", "LG Energy Solution"],
+    },
+    ListedCompany {
+        code: "006400",
+        names: &["삼성SDI"],
+    },
+    ListedCompany {
+        code: "051910",
+        names: &["LG화학"],
+    },
+    ListedCompany {
+        code: "003670",
+        names: &["포스코퓨처엠", "POSCO Future M"],
+    },
+    ListedCompany {
+        code: "096770",
+        names: &["SK이노베이션"],
+    },
+    ListedCompany {
+        code: "009830",
+        names: &["한화솔루션", "Hanwha Solutions"],
+    },
+    ListedCompany {
+        code: "207940",
+        names: &["삼성바이오로직스", "Samsung Biologics"],
+    },
+    ListedCompany {
+        code: "068270",
+        names: &["셀트리온"],
+    },
+    ListedCompany {
+        code: "090430",
+        names: &["아모레퍼시픽", "Amorepacific"],
+    },
+    ListedCompany {
+        code: "051900",
+        names: &["LG생활건강"],
+    },
+    ListedCompany {
+        code: "003230",
+        names: &["삼양식품", "Samyang Foods"],
+    },
+    ListedCompany {
+        code: "097950",
+        names: &["CJ제일제당"],
+    },
+    ListedCompany {
+        code: "271560",
+        names: &["오리온"],
+    },
+    ListedCompany {
+        code: "259960",
+        names: &["크래프톤"],
+    },
+    ListedCompany {
+        code: "352820",
+        names: &["하이브"],
+    },
+    ListedCompany {
+        code: "036570",
+        names: &["엔씨소프트"],
+    },
+    ListedCompany {
+        code: "251270",
+        names: &["넷마블"],
+    },
+    ListedCompany {
+        code: "105560",
+        names: &["KB금융", "KB Financial"],
+    },
+    ListedCompany {
+        code: "055550",
+        names: &["신한지주"],
+    },
+    ListedCompany {
+        code: "086790",
+        names: &["하나금융지주"],
+    },
+    ListedCompany {
+        code: "316140",
+        names: &["우리금융지주"],
+    },
+    ListedCompany {
+        code: "138040",
+        names: &["메리츠금융지주", "메리츠금융", "Meritz Financial"],
+    },
+    ListedCompany {
+        code: "032830",
+        names: &["삼성생명"],
+    },
+    ListedCompany {
+        code: "005940",
+        names: &["NH투자증권"],
+    },
+    ListedCompany {
+        code: "006800",
+        names: &["미래에셋증권"],
+    },
+    ListedCompany {
+        code: "071050",
+        names: &["한국금융지주"],
+    },
+    ListedCompany {
+        code: "017670",
+        names: &["SK텔레콤", "에스케이텔레콤", "SK Telecom"],
+    },
+    ListedCompany {
+        code: "030200",
+        names: &["KT"],
+    },
+    ListedCompany {
+        code: "032640",
+        names: &["LG유플러스"],
+    },
+    ListedCompany {
+        code: "003550",
+        names: &["LG"],
+    },
+    ListedCompany {
+        code: "034730",
+        names: &["SK"],
+    },
+    ListedCompany {
+        code: "000720",
+        names: &["현대건설"],
+    },
+    ListedCompany {
+        code: "028050",
+        names: &["삼성E&A"],
     },
 ];
 
@@ -359,13 +465,13 @@ pub fn estimate_polarity(text: &str) -> f64 {
 
 /// Extracts tracked ticker codes / global ticker symbols from free text.
 ///
-/// Returns KRX 6-digit codes (e.g. `005930`) for the 41 tracked
-/// listings — matched by code (digit-bounded) or company name — and US
+/// Returns KRX 6-digit codes (e.g. `005930`) for the tracked KOSPI
+/// common listings — matched by code (digit-bounded) or company name — and US
 /// ticker aliases (`NVDA`, `TSM`, `TSLA`) when the global names appear.
 pub fn extract_ticker_hints(text: &str) -> Vec<String> {
     let lower = text.to_lowercase();
     let mut spans: Vec<NameSpan> = Vec::new();
-    for company in KRX_COMPANIES.iter().chain(KRX_ETFS.iter()) {
+    for company in KRX_COMPANIES {
         for name in company.names {
             if name.is_ascii() {
                 let needle = name.to_lowercase();
@@ -387,6 +493,10 @@ pub fn extract_ticker_hints(text: &str) -> Vec<String> {
                 while let Some(pos) = text[start..].find(name) {
                     let abs = start + pos;
                     let end = abs + name.len();
+                    if text[end..].starts_with('우') {
+                        start = end;
+                        continue;
+                    }
                     spans.push(NameSpan {
                         start: abs,
                         end,
@@ -399,7 +509,7 @@ pub fn extract_ticker_hints(text: &str) -> Vec<String> {
     }
     let named = accepted_codes(spans);
     let mut out: Vec<String> = Vec::new();
-    for company in KRX_COMPANIES.iter().chain(KRX_ETFS.iter()) {
+    for company in KRX_COMPANIES {
         if named.contains(company.code) || contains_code(text, company.code) {
             out.push(company.code.to_string());
         }
@@ -618,7 +728,7 @@ mod tests {
         assert_eq!(extract_ticker_hints("SK하이닉스 HBM 증설"), vec!["000660"]);
         assert_eq!(
             extract_ticker_hints("현대차와 NAVER의 수출 증가"),
-            vec!["005380", "035420"]
+            vec!["035420", "005380"]
         );
         assert_eq!(
             extract_ticker_hints("한화에어로스페이스 수주"),
@@ -635,12 +745,13 @@ mod tests {
     }
 
     #[test]
-    fn extracts_etf_codes() {
-        assert_eq!(extract_ticker_hints("091160 순자산"), vec!["091160"]);
-        assert_eq!(
-            extract_ticker_hints("471760, 069500 비교"),
-            vec!["471760", "069500"]
-        );
+    fn rejects_purged_etf_kosdaq_and_preferred() {
+        assert!(extract_ticker_hints("091160 순자산").is_empty());
+        assert!(extract_ticker_hints("471760, 069500 비교").is_empty());
+        assert!(extract_ticker_hints("Alteogen biosimilar").is_empty());
+        assert!(extract_ticker_hints("삼성전자우 배당").is_empty());
+        assert_eq!(extract_ticker_hints("삼성전자 실적 발표"), vec!["005930"]);
+        assert_eq!(extract_ticker_hints("한국전력 요금"), vec!["015760"]);
     }
 
     #[test]
@@ -655,7 +766,6 @@ mod tests {
             extract_ticker_hints("Samsung Electronics and SK Hynix fabs"),
             vec!["005930", "000660"]
         );
-        assert_eq!(extract_ticker_hints("Alteogen biosimilar"), vec!["196170"]);
         assert!(extract_ticker_hints("Samsung guidance only").is_empty());
         assert!(extract_ticker_hints("Hyundai Construction wins a deal").is_empty());
         assert_eq!(
@@ -664,7 +774,6 @@ mod tests {
         );
         assert_eq!(extract_ticker_hints("Hyundai Rotem order"), vec!["064350"]);
         assert_eq!(extract_ticker_hints("현대로템 수주"), vec!["064350"]);
-        assert_eq!(extract_ticker_hints("삼성전자우 배당"), vec!["005935"]);
         assert_eq!(extract_ticker_hints("NAVER와 네이버 실적"), vec!["035420"]);
         assert_eq!(extract_ticker_hints("에스케이텔레콤 배당"), vec!["017670"]);
         assert_eq!(extract_ticker_hints("LS ELECTRIC 수주"), vec!["010120"]);

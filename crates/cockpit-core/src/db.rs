@@ -1558,6 +1558,22 @@ impl Db {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Lists the newest evidence rows, newest ingest first.
+    pub fn list_recent_raw_item_signals(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<RawItemSignalRow>, DbError> {
+        let sql = format!(
+            "SELECT {RAW_ITEM_SIGNAL_COLS} FROM raw_item_signals
+              ORDER BY ingested_at DESC
+              LIMIT {}",
+            limit as i64
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], map_raw_item_signal)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Counts all quality-scored evidence rows.
     pub fn count_raw_item_signals(&self) -> Result<i64, DbError> {
         Ok(self

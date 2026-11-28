@@ -369,7 +369,7 @@ mod tests {
         let mut feed = ShadowFeed::with_scenario("hourly_regime_shift").unwrap();
         let snaps = feed.next_tick();
         let strong = snaps.iter().find(|s| s.symbol == "005930").unwrap();
-        let weak = snaps.iter().find(|s| s.symbol == "305540").unwrap();
+        let weak = snaps.iter().find(|s| s.symbol == "051910").unwrap();
         let strong_sig = ev.evaluate_shadow(strong);
         let weak_sig = ev.evaluate_shadow(weak);
         assert!(

@@ -14,7 +14,7 @@
   "app": {
     "windows": [
       {
-        "title": "Radial Intelligence Cockpit (100% Read-Only)",
+        "title": "Radial Intelligence Cockpit — 토스 수동 집행 지원 상황실",
         "width": 1480,
         "height": 920
       }

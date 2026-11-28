@@ -507,19 +507,87 @@ pub struct TossHoldingsItem {
 }
 
 /// Holdings overview (`GET /api/v1/holdings`).
+///
+/// Money fields accept the mock flat strings and the v1.2.31 nested objects.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TossHoldingsOverview {
     /// Total purchase amount.
-    pub total_purchase_amount: Option<String>,
+    pub total_purchase_amount: Option<serde_json::Value>,
     /// Total market value.
-    pub market_value: Option<String>,
+    pub market_value: Option<serde_json::Value>,
     /// Total unrealized profit/loss.
-    pub profit_loss: Option<String>,
+    pub profit_loss: Option<serde_json::Value>,
     /// Daily profit/loss.
-    pub daily_profit_loss: Option<String>,
+    pub daily_profit_loss: Option<serde_json::Value>,
     /// Holding rows.
     pub items: Vec<TossHoldingsItem>,
+}
+
+impl TossHoldingsOverview {
+    /// KRW market value from a string, number, `{krw}`, or `{amount:{krw}}`.
+    pub fn market_value_krw(&self) -> Option<i64> {
+        extract_krw_amount(self.market_value.as_ref())
+    }
+
+    /// KRW profit/loss amount.
+    pub fn profit_loss_krw(&self) -> Option<i64> {
+        extract_krw_amount(self.profit_loss.as_ref())
+    }
+
+    /// Return rate in percent, one decimal. Official `rate` is a ratio.
+    pub fn return_rate_pct(&self) -> Option<f64> {
+        let rate = self
+            .profit_loss
+            .as_ref()
+            .and_then(|value| value.get("rate"))
+            .and_then(serde_json::Value::as_f64)?;
+        Some((rate * 1000.0).round() / 10.0)
+    }
+}
+
+impl TossHoldingsItem {
+    /// KRW market value of one holding.
+    pub fn market_value_krw(&self) -> Option<i64> {
+        extract_krw_amount(self.market_value.as_ref())
+    }
+
+    /// KRW profit/loss of one holding.
+    pub fn profit_loss_krw(&self) -> Option<i64> {
+        extract_krw_amount(self.profit_loss.as_ref())
+    }
+}
+
+fn extract_krw_amount(value: Option<&serde_json::Value>) -> Option<i64> {
+    let value = value?;
+    match value {
+        serde_json::Value::String(text) => parse_krw_text(text),
+        serde_json::Value::Number(number) => number
+            .as_i64()
+            .or_else(|| number.as_f64().map(|n| n.round() as i64)),
+        serde_json::Value::Object(_) => value
+            .get("krw")
+            .and_then(serde_json::Value::as_i64)
+            .or_else(|| {
+                value
+                    .get("krw")
+                    .and_then(|v| v.as_str())
+                    .and_then(parse_krw_text)
+            })
+            .or_else(|| extract_krw_amount(value.get("amount"))),
+        _ => None,
+    }
+}
+
+fn parse_krw_text(text: &str) -> Option<i64> {
+    let trimmed = text.trim().replace(',', "");
+    if trimmed.is_empty() {
+        return None;
+    }
+    trimmed
+        .parse::<i64>()
+        .ok()
+        .or_else(|| trimmed.parse::<f64>().ok().map(|n| n.round() as i64))
 }
 
 // ---------------------------------------------------------------------------
