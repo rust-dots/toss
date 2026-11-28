@@ -13,6 +13,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use cockpit_collector::fetcher::RawItemBuilder;
 use cockpit_collector::health::{env_satisfied, is_krx_kind_today, is_official_opendart};
 use cockpit_collector::{CollectorScheduler, ConnectorSpec};
+use cockpit_core::catalog::route_text_to_cells;
 use cockpit_core::dedup::normalize_domain;
 use cockpit_core::{
     evaluate_signal_quality, CellId, QualityGrade, RawItemSignalRow, SignalQualityInput,
@@ -530,28 +531,18 @@ fn ingest_parsed(
             continue;
         }
 
-        let mut cell_strs: Vec<String> = Vec::new();
-        let matched = catalog.match_cells_for_text(&spec.default_cells, &sig.title);
-        let matched_non_default = matched.iter().any(|c| !default_set.contains(c.as_str()));
-        for c in matched {
-            if !cell_strs.contains(&c) {
-                cell_strs.push(c);
-            }
-        }
-        for hint in &sig.ticker_hints {
-            if let Some(meta) = catalog.lookup_ticker(hint) {
-                let extra = if sig.polarity_hint < -0.15 {
-                    &meta.risk_cells
-                } else {
-                    &meta.bullish_cells
-                };
-                for c in extra {
-                    if !cell_strs.contains(c) {
-                        cell_strs.push(c.clone());
-                    }
-                }
-            }
-        }
+        let cell_strs = route_text_to_cells(
+            &catalog,
+            &spec.site_id,
+            &spec.category,
+            &spec.default_cells,
+            &sig.title,
+            &sig.ticker_hints,
+            sig.polarity_hint,
+        );
+        let matched_non_default = cell_strs
+            .iter()
+            .any(|cell| !default_set.contains(cell.as_str()));
 
         let valid_cells: Vec<(String, CellId)> = cell_strs
             .into_iter()

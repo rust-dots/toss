@@ -17,7 +17,9 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use cockpit_core::db::DirtyCellRow;
+use cockpit_core::CellCollectionTruth;
 use cockpit_engine::breaking::{
     BreakingFlashVerdict, JarvisCommandBriefing, TICK_BREAKING_FLASHES_LIMIT,
 };
@@ -43,6 +45,22 @@ pub struct AppState {
 #[derive(Debug, Deserialize, Default)]
 struct PicksQuery {
     date: Option<String>,
+}
+
+/// Optional query params for `GET /api/v1/account/summary`.
+#[derive(Debug, Deserialize, Default)]
+struct AccountSummaryQuery {
+    refresh: Option<String>,
+}
+
+fn account_summary_force(refresh: Option<&str>) -> bool {
+    matches!(
+        refresh
+            .map(str::trim)
+            .map(|value| value.to_ascii_lowercase())
+            .as_deref(),
+        Some("1") | Some("true")
+    )
 }
 
 /// Optional query params for `GET /api/sector-desk`.
@@ -120,6 +138,24 @@ pub struct DirtyCellDto {
     pub is_mine: i64,
     /// Pin weight.
     pub w_pin: f64,
+    /// `VERIFIED_LIVE` or `ERROR`.
+    pub collection_status: cockpit_core::CollectionStatus,
+    /// Compact Korean label.
+    pub collection_error: Option<String>,
+    /// Machine reason code.
+    pub error_reason_code: Option<String>,
+    /// Sources that verified the cell.
+    pub verified_sources: Vec<String>,
+    /// RFC3339 stamp of the newest verifying source.
+    pub last_verified_at: Option<String>,
+    /// Alias of `error_reason_code`.
+    pub collection_reason_code: Option<String>,
+    /// Alias of `collection_error`.
+    pub collection_reason_ko: Option<String>,
+    /// Whole seconds since `last_verified_at`.
+    pub freshness_sec: Option<i64>,
+    /// First verified source, if any.
+    pub connector_id: Option<String>,
 }
 
 /// Creates the WS broadcaster + background 4Hz dirty-cell diff loop.
@@ -133,6 +169,8 @@ pub fn spawn_broadcaster(state: AppState) {
         loop {
             interval.tick().await;
             let _ = service.sync_pick_lifecycle();
+            let truths = service.cell_truths_snapshot();
+            let now = service.now_utc();
             let dtos: Vec<DirtyCellDto> = {
                 let db = service.db.lock().unwrap();
                 let dirty = match db.take_dirty_cells() {
@@ -153,7 +191,12 @@ pub fn spawn_broadcaster(state: AppState) {
                         .collect();
                 dirty
                     .iter()
-                    .map(|row| dirty_cell_dto(full_by_id.get(&row.cell_id), row))
+                    .map(|row| {
+                        let truth = truths.get(&row.cell_id).cloned().unwrap_or_else(|| {
+                            CellCollectionTruth::error(&row.cell_id, "NO_VERIFIED_RECORDS")
+                        });
+                        dirty_cell_dto(full_by_id.get(&row.cell_id), row, &truth, now)
+                    })
                     .collect()
             };
             let (age, fresh) = service.dart_state();
@@ -199,34 +242,75 @@ pub fn spawn_broadcaster(state: AppState) {
     });
 }
 
+fn freshness_sec(truth: &CellCollectionTruth, now: DateTime<Utc>) -> Option<i64> {
+    let stamp = truth.last_verified_at.as_deref()?;
+    let at = DateTime::parse_from_rfc3339(stamp)
+        .ok()?
+        .with_timezone(&Utc);
+    Some(now.signed_duration_since(at).num_seconds().max(0))
+}
+
 /// Maps a DB dirty row + live `FullCellStateRow` to its WS DTO.
 fn dirty_cell_dto(
     full: Option<&cockpit_core::FullCellStateRow>,
     row: &DirtyCellRow,
+    truth: &CellCollectionTruth,
+    now: DateTime<Utc>,
 ) -> DirtyCellDto {
-    if let Some(full) = full {
-        return DirtyCellDto {
-            cell_id: full.cell_id.clone(),
-            attention_score: full.attention_score,
-            polarity: full.polarity,
-            color: full.color.clone(),
-            independent_sources: full.independent_sources,
-            categories: full.categories,
-            velocity_5m: full.velocity_5m,
-            is_mine: full.is_mine,
-            w_pin: full.w_pin,
-        };
-    }
+    let (
+        cell_id,
+        attention_score,
+        polarity,
+        color,
+        independent_sources,
+        categories,
+        velocity_5m,
+        is_mine,
+        w_pin,
+    ) = if let Some(full) = full {
+        (
+            full.cell_id.clone(),
+            full.attention_score,
+            full.polarity,
+            full.color.clone(),
+            full.independent_sources,
+            full.categories,
+            full.velocity_5m,
+            full.is_mine,
+            full.w_pin,
+        )
+    } else {
+        (
+            row.cell_id.clone(),
+            0.0,
+            0.0,
+            "dark_glass".to_string(),
+            0,
+            0,
+            0,
+            0,
+            row.w_pin,
+        )
+    };
     DirtyCellDto {
-        cell_id: row.cell_id.clone(),
-        attention_score: 0.0,
-        polarity: 0.0,
-        color: "dark_glass".to_string(),
-        independent_sources: 0,
-        categories: 0,
-        velocity_5m: 0,
-        is_mine: 0,
-        w_pin: row.w_pin,
+        cell_id,
+        attention_score,
+        polarity,
+        color,
+        independent_sources,
+        categories,
+        velocity_5m,
+        is_mine,
+        w_pin,
+        collection_status: truth.collection_status,
+        collection_error: truth.collection_error.clone(),
+        error_reason_code: truth.error_reason_code.clone(),
+        verified_sources: truth.verified_sources.clone(),
+        last_verified_at: truth.last_verified_at.clone(),
+        collection_reason_code: truth.error_reason_code.clone(),
+        collection_reason_ko: truth.collection_error.clone(),
+        freshness_sec: freshness_sec(truth, now),
+        connector_id: truth.verified_sources.first().cloned(),
     }
 }
 
@@ -270,8 +354,14 @@ async fn global_flow(State(state): State<AppState>) -> Response {
 }
 
 /// `GET /api/v1/account/summary`.
-async fn account_summary(State(state): State<AppState>) -> Response {
-    let body = state.service.account_summary_json().await;
+async fn account_summary(
+    State(state): State<AppState>,
+    Query(query): Query<AccountSummaryQuery>,
+) -> Response {
+    let body = state
+        .service
+        .account_summary_json(account_summary_force(query.refresh.as_deref()))
+        .await;
     let mut response = Json(body).into_response();
     response
         .headers_mut()
@@ -633,4 +723,59 @@ pub async fn serve(state: AppState, addr: std::net::SocketAddr) -> Result<(), st
 #[doc(hidden)]
 pub fn spawn_broadcaster_for_tests(state: AppState) {
     spawn_broadcaster(state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dirty_cell_dto_carries_collection_truth() {
+        let row = DirtyCellRow {
+            cell_id: "C10-03".to_string(),
+            w_pin: 1.0,
+            focus_tickers: "[]".to_string(),
+            is_mine: 0,
+            updated_at: "2026-11-28T00:00:00Z".to_string(),
+        };
+        let error = CellCollectionTruth::error("C10-03", "TOSS_IP_NOT_ALLOWED");
+        let now = Utc::now();
+        let dto = dirty_cell_dto(None, &row, &error, now);
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["collection_status"], "ERROR");
+        assert_eq!(json["error_reason_code"], "TOSS_IP_NOT_ALLOWED");
+        assert_eq!(json["collection_reason_code"], "TOSS_IP_NOT_ALLOWED");
+        assert_eq!(json["collection_error"], "IP차단");
+        assert_eq!(json["collection_reason_ko"], "IP차단");
+        assert!(json["freshness_sec"].is_null());
+        assert!(json["connector_id"].is_null());
+        assert_eq!(json["verified_sources"].as_array().unwrap().len(), 0);
+
+        let stamp = now.to_rfc3339();
+        let live = CellCollectionTruth::verified("C10-01", vec!["public_krx".into()], stamp);
+        let live_row = DirtyCellRow {
+            cell_id: "C10-01".to_string(),
+            ..row
+        };
+        let dto = dirty_cell_dto(None, &live_row, &live, now);
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["collection_status"], "VERIFIED_LIVE");
+        assert_eq!(json["connector_id"], "public_krx");
+        assert_eq!(json["verified_sources"][0], "public_krx");
+        let freshness = json["freshness_sec"].as_i64().unwrap();
+        assert!((0..5).contains(&freshness), "{freshness}");
+        assert!(json["error_reason_code"].is_null());
+        assert!(json["collection_reason_code"].is_null());
+        assert!(json["collection_error"].is_null());
+        assert!(json["collection_reason_ko"].is_null());
+    }
+
+    #[test]
+    fn account_summary_force_accepts_only_one_and_true() {
+        assert!(account_summary_force(Some("1")));
+        assert!(account_summary_force(Some("true")));
+        assert!(account_summary_force(Some(" TRUE ")));
+        assert!(!account_summary_force(Some("0")));
+        assert!(!account_summary_force(None));
+    }
 }

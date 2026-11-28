@@ -1574,6 +1574,57 @@ impl Db {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Lists every evidence row. Boot sanitization is the caller.
+    pub fn list_all_raw_item_signals(&self) -> Result<Vec<RawItemSignalRow>, DbError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {RAW_ITEM_SIGNAL_COLS} FROM raw_item_signals ORDER BY ingested_at ASC"
+        ))?;
+        let rows = stmt.query_map([], map_raw_item_signal)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Rewrites `cell_ids_json` when the stored text differs. Returns rows changed.
+    pub fn update_raw_item_signal_cells(
+        &self,
+        item_hash: &str,
+        cell_ids_json: &str,
+    ) -> Result<usize, DbError> {
+        Ok(self.conn.execute(
+            "UPDATE raw_item_signals SET cell_ids_json = ?2
+              WHERE item_hash = ?1 AND cell_ids_json != ?2",
+            params![item_hash, cell_ids_json],
+        )?)
+    }
+
+    /// Sets the mine flag when it differs. Returns rows changed.
+    pub fn set_cell_is_mine(&self, cell_id: &str, is_mine: i64) -> Result<usize, DbError> {
+        Ok(self.conn.execute(
+            "UPDATE cell_state SET is_mine = ?2 WHERE cell_id = ?1 AND is_mine != ?2",
+            params![cell_id, is_mine],
+        )?)
+    }
+
+    /// Zeroes attention on a cell that no longer has a routed signal.
+    ///
+    /// A row that is already idle and already has `is_mine` is left untouched.
+    pub fn clear_unreferenced_cell_attention(
+        &self,
+        cell_id: &str,
+        is_mine: i64,
+    ) -> Result<usize, DbError> {
+        Ok(self.conn.execute(
+            "UPDATE cell_state
+                SET attention_score = 0, polarity = 0, color = 'dark_glass',
+                    independent_sources = 0, categories = 0, velocity_5m = 0,
+                    is_mine = ?2, dirty = 1, updated_at = ?3
+              WHERE cell_id = ?1
+                AND (attention_score != 0 OR polarity != 0 OR independent_sources != 0
+                     OR categories != 0 OR velocity_5m != 0 OR color != 'dark_glass'
+                     OR is_mine != ?2)",
+            params![cell_id, is_mine, Utc::now().to_rfc3339()],
+        )?)
+    }
+
     /// Counts all quality-scored evidence rows.
     pub fn count_raw_item_signals(&self) -> Result<i64, DbError> {
         Ok(self

@@ -765,8 +765,11 @@ fn get_sector_desk(service: ServiceState, sector: Option<String>) -> Result<Valu
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn get_account_summary(service: State<'_, Arc<CockpitService>>) -> Result<Value, String> {
-    Ok(service.account_summary_json().await)
+async fn get_account_summary(
+    service: State<'_, Arc<CockpitService>>,
+    refresh: Option<bool>,
+) -> Result<Value, String> {
+    Ok(service.account_summary_json(refresh.unwrap_or(false)).await)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -923,7 +926,7 @@ mod tests {
         );
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(
-            runtime::find_dev_root(Some(empty.path().into()), Some(empty.path())),
+            runtime::find_dev_root_from(Some(empty.path().into()), Some(empty.path()), None),
             None
         );
     }

@@ -15,7 +15,7 @@ use chrono::{DateTime, Datelike, FixedOffset, Utc};
 use cockpit_collector::health::env_satisfied;
 use cockpit_collector::spec::{Feasibility, Protocol, RouteTier};
 use cockpit_collector::{load_dotenv_if_present, SpecLoader};
-use cockpit_core::catalog::Catalog;
+use cockpit_core::catalog::{route_text_to_cells, Catalog};
 use cockpit_core::db::{CellPinRow, ConnectorHealthRow, FullCellStateRow, RawItem};
 use cockpit_core::dedup::SyndicationDedup;
 use cockpit_core::gate::{FreshnessGate, LexiconFilter};
@@ -66,6 +66,15 @@ use crate::cell_truth::{connector_is_healthy_fresh, evaluate_cell_truth, CellTru
 
 /// Poll tick of the dirty-cell diff broadcaster (4Hz).
 pub const BROADCAST_INTERVAL_MS: u64 = 250;
+
+const C10_CELL_IDS: [&str; 10] = [
+    "C10-01", "C10-02", "C10-03", "C10-04", "C10-05", "C10-06", "C10-07", "C10-08", "C10-09",
+    "C10-10",
+];
+
+fn is_unverified_headline_site(site_id: &str) -> bool {
+    matches!(site_id, "c02_google_news_geo_rss" | "c10_shadow_feed")
+}
 
 /// Mandatory disclaimer shown on the human-confirmed manual order window.
 pub const MANUAL_ORDER_WINDOW_NOTICE_KO: &str =
@@ -302,6 +311,9 @@ impl CockpitService {
             seeded_health.push(row);
         }
 
+        sanitize_misrouted_signals(&db, &catalog, &specs)
+            .map_err(|e| format!("signal route sanitize failed: {e}"))?;
+
         // 5) Restore persisted heatmap cell states & cell pins from DB.
         let existing_states = db.list_all_cell_states().unwrap_or_default();
         let mut existing_pins: Vec<CellPinRow> = Vec::new();
@@ -498,6 +510,12 @@ impl CockpitService {
             cache.rows = seeded_health;
         }
 
+        {
+            let body =
+                service.with_keys_configured(service.account_cache.lock().unwrap().body.clone());
+            service.account_cache.lock().unwrap().body = body;
+        }
+
         Ok(Arc::new(service))
     }
 
@@ -550,6 +568,7 @@ impl CockpitService {
     /// Records a non-empty public quote refresh. Does not clear `LIVE_TOSS`.
     pub(crate) fn note_public_quote_success(&self) {
         *self.public_quote_at.lock().unwrap() = Some(self.now_utc());
+        self.mark_c10_dirty();
     }
 
     /// Stamps Toss quote health and replaces the flow-cell set.
@@ -587,18 +606,37 @@ impl CockpitService {
         self.merge_connector_health_row(row);
         *self.toss_flow_ok.lock().unwrap() = flow_ok;
         *self.toss_auth_block.lock().unwrap() = None;
+        self.mark_c10_dirty();
     }
 
     /// Clears flow cells after a failed quote round and records an OAuth block.
     pub(crate) fn record_toss_quote_round_failure(&self, err: Option<&cockpit_toss::TossError>) {
+        let flow_was_nonempty = !self.toss_flow_ok.lock().unwrap().is_empty();
         if let Some(code) = err.and_then(classify_toss_oauth) {
-            *self.toss_auth_block.lock().unwrap() = Some(code.to_string());
+            self.set_toss_auth_block(Some(code));
         }
         self.toss_flow_ok.lock().unwrap().clear();
+        if flow_was_nonempty {
+            self.mark_c10_dirty();
+        }
     }
 
     fn set_toss_auth_block(&self, code: Option<&str>) {
-        *self.toss_auth_block.lock().unwrap() = code.map(str::to_string);
+        let next = code.map(str::to_string);
+        let mut slot = self.toss_auth_block.lock().unwrap();
+        if slot.as_deref() == next.as_deref() {
+            return;
+        }
+        *slot = next;
+        drop(slot);
+        self.mark_c10_dirty();
+    }
+
+    fn mark_c10_dirty(&self) {
+        let db = self.db.lock().unwrap();
+        for cell_id in C10_CELL_IDS {
+            let _ = db.mark_cell_dirty(cell_id);
+        }
     }
 
     fn toss_auth_block_code(&self) -> Option<String> {
@@ -1987,7 +2025,10 @@ impl CockpitService {
             let db = self.db.lock().unwrap();
             let signals = db
                 .list_recent_evidence_for_cells(&cell_refs, 160)
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|row| !is_unverified_headline_site(&row.site_id))
+                .collect::<Vec<_>>();
             let mut raw_map: HashMap<String, RawItem> = db
                 .list_recent_raw_items(160)
                 .unwrap_or_default()
@@ -2988,6 +3029,23 @@ impl CockpitService {
         self.toss_rest.lock().unwrap().clone()
     }
 
+    /// True when both Toss client credentials are non-empty, or a read client
+    /// is already installed. Never exposes credential text.
+    fn keys_configured(&self) -> bool {
+        TossOrderReadiness::from_env().has_trading_scope || self.current_toss_rest().is_some()
+    }
+
+    fn with_keys_configured(&self, mut body: Value) -> Value {
+        let flag = json!(self.keys_configured());
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("keys_configured".to_string(), flag.clone());
+            if let Some(summary) = obj.get_mut("summary").and_then(Value::as_object_mut) {
+                summary.insert("keys_configured".to_string(), flag);
+            }
+        }
+        body
+    }
+
     /// Clones the current manual client. The lock is not held across `.await`.
     fn current_toss_orders(&self) -> Option<Arc<TossOrderClient>> {
         self.toss_orders.lock().unwrap().clone()
@@ -3077,10 +3135,16 @@ impl CockpitService {
             let db = self.db.lock().unwrap();
             let mut signals = db
                 .list_recent_evidence_for_cells(&cell_refs, 200)
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|row| !is_unverified_headline_site(&row.site_id))
+                .collect::<Vec<_>>();
             let mine_signals = db
                 .list_recent_evidence_for_cells(&["C09-06", "C09-07"], 100)
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|row| !is_unverified_headline_site(&row.site_id))
+                .collect::<Vec<_>>();
             if !mine_signals.is_empty() {
                 let mut seen_hashes: HashSet<String> =
                     signals.iter().map(|r| r.item_hash.clone()).collect();
@@ -3264,7 +3328,7 @@ impl CockpitService {
             }
         }
 
-        json!({
+        self.with_keys_configured(json!({
             "ok": true,
             "enabled": enabled,
             "has_trading_scope": readiness.has_trading_scope,
@@ -3278,7 +3342,7 @@ impl CockpitService {
             "market_phase": self.kst_phase_name(),
             "regular_session_open": session_open,
             "manual_hint_ko": manual_hint_ko,
-        })
+        }))
     }
 
     /// Queries Toss KRW buying power (`GET /api/toss/buying-power`).
@@ -3564,6 +3628,9 @@ impl CockpitService {
     }
 
     /// Verified-or-error provenance for every cell.
+    ///
+    /// Unverified fallback rows stay in the signal slice so a cell that has
+    /// only those rows is labeled synthetic or unofficial, never verified.
     fn collection_truths(&self) -> BTreeMap<String, CellCollectionTruth> {
         let now = self.now_utc();
         let dart_fail_closed = !self.freshness.lock().unwrap().check(now).allowed;
@@ -3598,6 +3665,10 @@ impl CockpitService {
             toss_flow_ok: &flow,
             toss_auth_block: block.as_deref(),
         })
+    }
+
+    pub(crate) fn cell_truths_snapshot(&self) -> BTreeMap<String, CellCollectionTruth> {
+        self.collection_truths()
     }
 
     /// Cell ids that may contribute to a live rank.
@@ -3738,14 +3809,15 @@ impl CockpitService {
         let phase = self.kst_phase_name().to_string();
         let session_open = regular_session_open_at(now);
         let as_of = now.to_rfc3339();
-        let mut cache = self.account_cache.lock().unwrap();
-        cache.body = disconnected_account_body_coded(
+        let body = self.with_keys_configured(disconnected_account_body_coded(
             &phase,
             session_open,
             &as_of,
             &toss_reason_message(code),
             Some(code),
-        );
+        ));
+        let mut cache = self.account_cache.lock().unwrap();
+        cache.body = body;
         cache.fetched_at = Some(now);
     }
 
@@ -3794,6 +3866,7 @@ impl CockpitService {
         match load_account_summary(&rest, &orders, &phase, session_open, &as_of).await {
             Ok(body) => {
                 self.set_toss_auth_block(None);
+                let body = self.with_keys_configured(body);
                 let mut cache = self.account_cache.lock().unwrap();
                 cache.body = body;
                 cache.fetched_at = Some(now);
@@ -3821,35 +3894,53 @@ impl CockpitService {
         message: &str,
         keep_numbers: bool,
     ) {
-        let mut cache = self.account_cache.lock().unwrap();
+        let cache = self.account_cache.lock().unwrap();
         let keep =
             keep_numbers && cache.body.get("connected").and_then(Value::as_bool) == Some(true);
-        if keep {
-            cache.body["error_message"] = json!(message);
-            cache.body["mode"] = json!("DEGRADED");
-            cache.body["market_phase"] = json!(phase);
-            cache.body["regular_session_open"] = json!(session_open);
-            cache.body["as_of"] = json!(as_of);
-            cache.body["error"] = Value::Null;
-            cache.body["error_code"] = Value::Null;
-            cache.body["connection_error_code"] = Value::Null;
-            cache.body["unavailable_reason_code"] = Value::Null;
+        let body = if keep {
+            let mut body = cache.body.clone();
+            body["error_message"] = json!(message);
+            body["mode"] = json!("DEGRADED");
+            body["market_phase"] = json!(phase);
+            body["regular_session_open"] = json!(session_open);
+            body["as_of"] = json!(as_of);
+            body["error"] = Value::Null;
+            body["error_code"] = Value::Null;
+            body["connection_error_code"] = Value::Null;
+            body["unavailable_reason_code"] = Value::Null;
+            body
         } else {
-            cache.body = disconnected_account_body(phase, session_open, as_of, message);
-        }
+            disconnected_account_body(phase, session_open, as_of, message)
+        };
+        drop(cache);
+        let body = self.with_keys_configured(body);
+        let mut cache = self.account_cache.lock().unwrap();
+        cache.body = body;
         cache.fetched_at = Some(self.now_utc());
     }
 
-    /// `GET /api/v1/account/summary`. Refreshes when the cache is older than 15 seconds.
-    pub async fn account_summary_json(&self) -> Value {
-        let stale = self.account_cache_is_stale();
-        if stale {
+    /// `GET /api/v1/account/summary`.
+    ///
+    /// `force_refresh` bypasses the 15 second cache. When keys exist and the
+    /// order client is missing, discovers `account_seq` under `toss_round_gate`
+    /// before refreshing.
+    pub async fn account_summary_json(&self, force_refresh: bool) -> Value {
+        if force_refresh || self.account_cache_is_stale() {
             let _gate = self.toss_round_gate.lock().await;
-            if self.account_cache_is_stale() {
+            if force_refresh || self.account_cache_is_stale() {
+                self.discover_seq_if_orders_missing().await;
                 self.refresh_account_cache().await;
             }
         }
-        self.account_cache.lock().unwrap().body.clone()
+        self.with_keys_configured(self.account_cache.lock().unwrap().body.clone())
+    }
+
+    /// Caller holds `toss_round_gate`.
+    async fn discover_seq_if_orders_missing(&self) {
+        if self.current_toss_orders().is_some() || !self.keys_configured() {
+            return;
+        }
+        self.discover_account_seq_if_missing().await;
     }
 
     fn account_cache_is_stale(&self) -> bool {
@@ -3871,7 +3962,7 @@ impl CockpitService {
         let parsed = parse_credential_request(body)?;
         let probe = probe_toss_credentials(&parsed).await;
         if parsed.dry_run {
-            return Ok(dry_run_credential_body(&probe));
+            return Ok(self.with_keys_configured(dry_run_credential_body(&probe)));
         }
         match probe {
             CredentialProbe::Ready(seq) => self.commit_toss_credentials(&parsed, Some(seq)).await,
@@ -3912,7 +4003,7 @@ impl CockpitService {
         if let Some(code) = fail_class.and_then(blocked_credential_code) {
             let summary = self.account_cache.lock().unwrap().body.clone();
             log_credential_swap(seq, false);
-            return Ok(blocked_credential_body(code, &summary));
+            return Ok(self.with_keys_configured(blocked_credential_body(code, &summary)));
         }
         self.finish_saved_credentials(seq, fail_class)
     }
@@ -3940,7 +4031,7 @@ impl CockpitService {
         }
         let summary = self.account_cache.lock().unwrap().body.clone();
         log_credential_swap(seq, false);
-        Ok(blocked_credential_body(code, &summary))
+        Ok(self.with_keys_configured(blocked_credential_body(code, &summary)))
     }
 
     async fn persist_transport_credentials(
@@ -3963,7 +4054,7 @@ impl CockpitService {
         if let Some(code) = fail_class.and_then(blocked_credential_code) {
             let summary = self.account_cache.lock().unwrap().body.clone();
             log_credential_swap(seq, false);
-            return Ok(blocked_credential_body(code, &summary));
+            return Ok(self.with_keys_configured(blocked_credential_body(code, &summary)));
         }
         self.finish_saved_credentials(seq, fail_class)
     }
@@ -3987,7 +4078,7 @@ impl CockpitService {
             )
         };
         log_credential_swap(seq, connected);
-        Ok(saved_credential_body(connected, &message, &summary))
+        Ok(self.with_keys_configured(saved_credential_body(connected, &message, &summary)))
     }
 }
 
@@ -5133,6 +5224,74 @@ fn alert_severity_rank(level: &str) -> u8 {
     }
 }
 
+fn parse_id_list(raw: &str) -> Vec<String> {
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
+/// Recomputes persisted signal routes with the same edge and sector rules as ingest.
+fn sanitize_misrouted_signals(
+    db: &Db,
+    catalog: &Catalog,
+    specs: &[cockpit_collector::ConnectorSpec],
+) -> Result<usize, cockpit_core::DbError> {
+    let signals = db.list_all_raw_item_signals()?;
+    let mut writes = 0usize;
+    let mut touched: HashSet<String> = HashSet::new();
+    let mut refs: HashMap<String, usize> = HashMap::new();
+    for row in &signals {
+        let spec = specs.iter().find(|item| item.site_id == row.site_id);
+        let category = spec
+            .map(|item| item.category.as_str())
+            .unwrap_or(row.category.as_str());
+        let defaults: &[String] = spec
+            .map(|item| item.default_cells.as_slice())
+            .unwrap_or(&[]);
+        let hints = parse_id_list(&row.ticker_hints_json);
+        let new_cells = route_text_to_cells(
+            catalog,
+            &row.site_id,
+            category,
+            defaults,
+            &row.title,
+            &hints,
+            row.polarity,
+        );
+        let old_cells = parse_id_list(&row.cell_ids_json);
+        if old_cells != new_cells {
+            let json = serde_json::to_string(&new_cells).unwrap_or_else(|_| "[]".to_string());
+            writes += db.update_raw_item_signal_cells(&row.item_hash, &json)?;
+            for cell in old_cells.iter().chain(new_cells.iter()) {
+                touched.insert(cell.clone());
+            }
+        }
+        for cell in &new_cells {
+            *refs.entry(cell.clone()).or_default() += 1;
+        }
+    }
+    for cell in &touched {
+        let count = refs.get(cell).copied().unwrap_or(0);
+        if count == 0 {
+            let want_mine = i64::from(
+                catalog
+                    .cell_meta(cell)
+                    .is_some_and(|meta| meta.is_mine_shield),
+            );
+            writes += db.clear_unreferenced_cell_attention(cell, want_mine)?;
+        }
+    }
+    for row in db.list_all_cell_states()? {
+        let want_mine = i64::from(
+            catalog
+                .cell_meta(&row.cell_id)
+                .is_some_and(|meta| meta.is_mine_shield),
+        );
+        if row.is_mine != want_mine {
+            writes += db.set_cell_is_mine(&row.cell_id, want_mine)?;
+        }
+    }
+    Ok(writes)
+}
+
 /// Maps a persisted `RawItemSignalRow` to an engine `EvidenceHeadline`.
 fn raw_signal_to_headline(row: &RawItemSignalRow) -> EvidenceHeadline {
     EvidenceHeadline {
@@ -5159,6 +5318,9 @@ fn dedup_evidence_headlines(
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut out = Vec::with_capacity(limit.min(rows.len()));
     for row in rows {
+        if is_unverified_headline_site(&row.site_id) {
+            continue;
+        }
         let key = (row.title.clone(), row.url.clone());
         if !seen.insert(key) {
             continue;
@@ -6246,6 +6408,8 @@ mod tests {
         token_status: u16,
         token_body: String,
         accounts_body: String,
+        token_hits: Option<std::sync::Arc<std::sync::atomic::AtomicU32>>,
+        buying_power_status: u16,
     }
 
     struct MockGuard {
@@ -6326,6 +6490,9 @@ mod tests {
                 let _ = sock.set_write_timeout(Some(Duration::from_secs(2)));
                 let req = read_http_request(&mut sock);
                 let (status, body) = if req.contains("/oauth2/token") {
+                    if let Some(hits) = &script.token_hits {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                    }
                     (script.token_status, script.token_body.clone())
                 } else if req.contains("/api/v1/accounts") {
                     (200, script.accounts_body.clone())
@@ -6333,7 +6500,7 @@ mod tests {
                     (200, r#"{"result":{"items":[]}}"#.to_string())
                 } else if req.contains("/api/v1/buying-power") {
                     (
-                        200,
+                        script.buying_power_status,
                         r#"{"result":{"currency":"KRW","cashBuyingPower":"1000"}}"#.to_string(),
                     )
                 } else {
@@ -6375,6 +6542,8 @@ mod tests {
             accounts_body:
                 r#"{"result":[{"accountNo":"999900001111","accountSeq":77,"accountType":"BROKERAGE"}]}"#
                     .to_string(),
+            token_hits: None,
+            buying_power_status: 200,
         });
         let dir = std::env::temp_dir().join(format!(
             "w11a-discover-{}-{}",
@@ -6405,6 +6574,8 @@ mod tests {
             .expect("discover");
         assert_eq!(saved["connected"], true);
         assert!(saved.get("ok").is_none());
+        assert!(saved["keys_configured"].is_boolean());
+        assert!(saved["summary"]["keys_configured"].is_boolean());
         assert_no_secret_keys(&saved, secret);
         let file = std::fs::read_to_string(dir.join(".env")).unwrap();
         assert!(file.contains("TOSS_ACCOUNT_SEQ=77"));
@@ -6420,6 +6591,8 @@ mod tests {
             token_body: r#"{"error":"access_denied","error_description":"IP address not allowed"}"#
                 .to_string(),
             accounts_body: r#"{"result":[]}"#.to_string(),
+            token_hits: None,
+            buying_power_status: 200,
         });
         let dir = std::env::temp_dir().join(format!(
             "w11a-ip-{}-{}",
@@ -6461,6 +6634,8 @@ mod tests {
             dry["summary"]["connection_error_code"],
             "toss_ip_not_allowed"
         );
+        assert!(dry["keys_configured"].is_boolean());
+        assert!(dry["summary"]["keys_configured"].is_boolean());
         assert_no_secret_keys(&dry, secret);
         assert!(!dry["message"].as_str().unwrap().contains("저장했습니다"));
         assert_eq!(std::fs::read(dir.join(".env")).unwrap(), sentinel);
@@ -6485,6 +6660,8 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("허용 IP"));
+        assert!(saved["keys_configured"].is_boolean());
+        assert!(saved["summary"]["keys_configured"].is_boolean());
         assert_no_secret_keys(&saved, secret);
         let file = std::fs::read_to_string(dir.join(".env")).unwrap();
         assert!(file.contains("TOSS_CLIENT_ID=cid-w11a"));
@@ -6501,6 +6678,8 @@ mod tests {
                 r#"{"error":"invalid_client","error_description":"Client authentication failed."}"#
                     .to_string(),
             accounts_body: r#"{"result":[]}"#.to_string(),
+            token_hits: None,
+            buying_power_status: 200,
         });
         let dir = std::env::temp_dir().join(format!(
             "w11a-auth-{}-{}",
@@ -6586,10 +6765,321 @@ mod tests {
             service.refresh_account_cache().await,
             Some("toss_ip_not_allowed")
         );
-        let summary = service.account_summary_json().await;
+        let summary = service.account_summary_json(false).await;
         assert_eq!(summary["connected"], false);
         assert_eq!(summary["connection_error_code"], "toss_ip_not_allowed");
         assert_eq!(summary["unavailable_reason_code"], "toss_ip_not_allowed");
+        assert!(summary["keys_configured"].is_boolean());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn null_error_codes(body: &Value) {
+        for key in [
+            "error",
+            "error_code",
+            "connection_error_code",
+            "unavailable_reason_code",
+        ] {
+            if let Some(value) = body.get(key) {
+                assert!(value.is_null(), "{key}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn keys_configured_false_when_credentials_absent() {
+        let dir = std::env::temp_dir().join(format!("w12-keys-absent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _lock = toss_env_lock().await;
+        let _guard = TossEnvGuard::apply(&[
+            ("TOSS_CLIENT_ID", Some("")),
+            ("TOSS_CLIENT_SECRET", Some("")),
+            ("TOSS_ACCOUNT_SEQ", Some("")),
+        ]);
+        let service = CockpitService::boot_with_paths(BootPaths {
+            resource_root: resolve_root(),
+            data_root: dir.clone(),
+        })
+        .expect("boot");
+        let summary = service.account_summary_json(true).await;
+        assert_eq!(summary["keys_configured"], false);
+        assert_eq!(summary["connected"], false);
+        null_error_codes(&summary);
+        assert_no_secret_keys(&summary, "unused-secret");
+        let ready = service.toss_order_readiness_json(None).await;
+        assert_eq!(ready["keys_configured"], false);
+        assert_eq!(ready["has_trading_scope"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn force_refresh_reports_ip_block_without_leaking_keys() {
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let (base, _mock) = spawn_mock_toss(MockToss {
+            token_status: 403,
+            token_body: r#"{"error":"access_denied","error_description":"IP address not allowed"}"#
+                .to_string(),
+            accounts_body: r#"{"result":[]}"#.to_string(),
+            token_hits: Some(std::sync::Arc::clone(&hits)),
+            buying_power_status: 200,
+        });
+        let dir = std::env::temp_dir().join(format!(
+            "w12-force-ip-{}-{}",
+            std::process::id(),
+            base.rsplit(':').next().unwrap_or("0")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _lock = toss_env_lock().await;
+        let _guard = TossEnvGuard::apply(&[
+            ("TOSS_API_BASE_URL", Some(base.as_str())),
+            ("TOSS_CLIENT_ID", Some("cid-w12a")),
+            ("TOSS_CLIENT_SECRET", Some("sec-w12a-not-a-real-secret")),
+            ("TOSS_ACCOUNT_SEQ", Some("")),
+        ]);
+        let service = CockpitService::boot_with_paths(BootPaths {
+            resource_root: resolve_root(),
+            data_root: dir.clone(),
+        })
+        .expect("boot");
+        let secret = "sec-w12a-not-a-real-secret";
+        let summary = service.account_summary_json(true).await;
+        assert_eq!(summary["keys_configured"], true);
+        assert_eq!(summary["connected"], false);
+        assert_eq!(summary["connection_error_code"], "toss_ip_not_allowed");
+        assert!(service.current_toss_orders().is_none());
+        assert_no_secret_keys(&summary, secret);
+        let after_first = hits.load(Ordering::SeqCst);
+        assert!(after_first >= 1);
+        let cached = service.account_summary_json(false).await;
+        assert_eq!(hits.load(Ordering::SeqCst), after_first);
+        assert_eq!(cached["connection_error_code"], "toss_ip_not_allowed");
+        assert_no_secret_keys(&cached, secret);
+        let again = service.account_summary_json(true).await;
+        assert!(hits.load(Ordering::SeqCst) > after_first);
+        assert_eq!(again["connection_error_code"], "toss_ip_not_allowed");
+        assert_eq!(again["keys_configured"], true);
+        assert_no_secret_keys(&again, secret);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn force_refresh_discovers_account_seq_after_whitelist() {
+        let (base, _mock) = spawn_mock_toss(MockToss {
+            token_status: 200,
+            token_body: r#"{"access_token":"tok-test","expires_in":3600}"#.to_string(),
+            accounts_body:
+                r#"{"result":[{"accountNo":"999900001111","accountSeq":77,"accountType":"BROKERAGE"}]}"#
+                    .to_string(),
+            token_hits: None,
+            buying_power_status: 500,
+        });
+        let dir = std::env::temp_dir().join(format!(
+            "w12-discover-{}-{}",
+            std::process::id(),
+            base.rsplit(':').next().unwrap_or("0")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _lock = toss_env_lock().await;
+        let _guard = TossEnvGuard::apply(&[
+            ("TOSS_API_BASE_URL", Some(base.as_str())),
+            ("TOSS_CLIENT_ID", Some("cid-w12a")),
+            ("TOSS_CLIENT_SECRET", Some("sec-w12a-not-a-real-secret")),
+            ("TOSS_ACCOUNT_SEQ", Some("")),
+        ]);
+        let service = CockpitService::boot_with_paths(BootPaths {
+            resource_root: resolve_root(),
+            data_root: dir.clone(),
+        })
+        .expect("boot");
+        let summary = service.account_summary_json(true).await;
+        assert_eq!(summary["keys_configured"], true);
+        assert_eq!(summary["connected"], true);
+        assert_eq!(summary["mode"], "DEGRADED");
+        null_error_codes(&summary);
+        assert!(service.current_toss_orders().is_some());
+        assert_no_secret_keys(&summary, "sec-w12a-not-a-real-secret");
+        assert!(!summary.to_string().contains("999900001111"));
+        let file = std::fs::read_to_string(dir.join(".env")).unwrap();
+        assert!(file.contains("TOSS_ACCOUNT_SEQ=77"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn boot_sanitizes_misrouted_signals_once() {
+        let db = Db::open_in_memory().unwrap();
+        let now = "2026-11-28T00:00:00Z";
+        db.upsert_raw_item_signal(&RawItemSignalRow {
+            item_hash: "misroute-1".into(),
+            site_id: "c07_clinicaltrials_v2".into(),
+            category: "C07".into(),
+            route_tier: "T1_OFFICIAL_FEED".into(),
+            title: "Systems Biology of Diffusion Impairment in Human Immunodeficiency Virus (HIV)"
+                .into(),
+            url: "https://clinicaltrials.gov/study/1".into(),
+            published_at: now.into(),
+            cell_ids_json: r#"["C04-03","C09-06"]"#.into(),
+            ticker_hints_json: "[]".into(),
+            polarity: 0.0,
+            trust_weight: 0.8,
+            quality_score: 70,
+            quality_grade: "B".into(),
+            cluster_u: 1,
+            ingested_at: now.into(),
+        })
+        .unwrap();
+        let mut c04 = db
+            .list_all_cell_states()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.cell_id == "C04-03")
+            .unwrap();
+        c04.attention_score = 0.8;
+        c04.polarity = 0.4;
+        c04.color = "emerald".into();
+        c04.independent_sources = 2;
+        c04.is_mine = 1;
+        db.upsert_cell_state_full(&c04).unwrap();
+        let mut mine = db
+            .list_all_cell_states()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.cell_id == "C09-06")
+            .unwrap();
+        mine.attention_score = 0.7;
+        mine.polarity = -1.0;
+        mine.color = "crimson".into();
+        db.upsert_cell_state_full(&mine).unwrap();
+
+        let specs = cockpit_collector::SpecLoader::new(resolve_root().join("connectors"))
+            .load_all_or_embedded()
+            .unwrap();
+        let catalog = Catalog::default_embedded();
+        let writes = sanitize_misrouted_signals(&db, &catalog, &specs).unwrap();
+        assert!(writes > 0);
+        let stored = db
+            .list_all_raw_item_signals()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.item_hash == "misroute-1")
+            .unwrap();
+        let cells: Vec<String> = serde_json::from_str(&stored.cell_ids_json).unwrap();
+        assert!(!cells
+            .iter()
+            .any(|id| id == "C04-03" || id == "C09-06" || id.starts_with("C06")));
+        assert!(cells.iter().all(|id| id.starts_with("C07")), "{cells:?}");
+        let c04 = db
+            .list_all_cell_states()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.cell_id == "C04-03")
+            .unwrap();
+        assert_eq!(c04.attention_score, 0.0);
+        assert_eq!(c04.is_mine, 0);
+        let mine = db
+            .list_all_cell_states()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.cell_id == "C09-06")
+            .unwrap();
+        assert_eq!(mine.attention_score, 0.0);
+        assert_eq!(mine.is_mine, 1);
+        assert_eq!(
+            sanitize_misrouted_signals(&db, &catalog, &specs).unwrap(),
+            0
+        );
+
+        let clean = Db::open_in_memory().unwrap();
+        assert_eq!(
+            sanitize_misrouted_signals(&clean, &catalog, &specs).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn unverified_fallbacks_are_not_evidence_headlines() {
+        let now = "2026-11-28T00:00:00Z";
+        let row = |site: &str, title: &str| RawItemSignalRow {
+            item_hash: site.into(),
+            site_id: site.into(),
+            category: "C02".into(),
+            route_tier: "T3_FALLBACK".into(),
+            title: title.into(),
+            url: format!("https://example.test/{site}"),
+            published_at: now.into(),
+            cell_ids_json: r#"["C02-01"]"#.into(),
+            ticker_hints_json: "[]".into(),
+            polarity: 0.2,
+            trust_weight: 0.4,
+            quality_score: 80,
+            quality_grade: "A".into(),
+            cluster_u: 1,
+            ingested_at: now.into(),
+        };
+        let headlines = dedup_evidence_headlines(
+            vec![
+                row("c10_shadow_feed", "shadow"),
+                row("c02_google_news_geo_rss", "google"),
+                row("c09_opendart_list", "dart"),
+            ],
+            8,
+        );
+        assert_eq!(headlines.len(), 1);
+        assert_eq!(headlines[0].site_id, "c09_opendart_list");
+    }
+
+    #[tokio::test]
+    async fn c10_public_quote_and_ip_block_mark_dirty_and_transition() {
+        let service = CockpitService::boot_in_memory().expect("boot");
+        let before = service.collection_truths();
+        let quote = &before["C10-01"];
+        assert!(
+            quote.collection_status != CollectionStatus::VerifiedLive
+                || !quote.verified_sources.iter().any(|src| src == "public_krx")
+        );
+        service.note_public_quote_success();
+        let truths = service.collection_truths();
+        for cell_id in ["C10-01", "C10-02", "C10-07", "C10-09"] {
+            let truth = &truths[cell_id];
+            assert_eq!(truth.collection_status, CollectionStatus::VerifiedLive);
+            assert!(truth.verified_sources.iter().any(|src| src == "public_krx"));
+        }
+        assert_eq!(
+            truths["C10-08"].error_reason_code.as_deref(),
+            Some("NO_VERIFIED_RECORDS")
+        );
+        let dirty = service.db.lock().unwrap().take_dirty_cells().unwrap();
+        let ids: Vec<&str> = dirty.iter().map(|row| row.cell_id.as_str()).collect();
+        for cell_id in C10_CELL_IDS {
+            assert!(ids.contains(&cell_id), "{ids:?}");
+        }
+        service.set_toss_auth_block(Some("toss_ip_not_allowed"));
+        let truths = service.collection_truths();
+        for cell_id in ["C10-03", "C10-04", "C10-05", "C10-06", "C10-10"] {
+            assert_eq!(
+                truths[cell_id].error_reason_code.as_deref(),
+                Some("TOSS_IP_NOT_ALLOWED")
+            );
+        }
+        for cell_id in ["C10-01", "C10-02", "C10-07", "C10-09"] {
+            assert_eq!(
+                truths[cell_id].collection_status,
+                CollectionStatus::VerifiedLive
+            );
+        }
+        assert_eq!(
+            truths["C10-08"].error_reason_code.as_deref(),
+            Some("NO_VERIFIED_RECORDS")
+        );
+        let dirty = service.db.lock().unwrap().take_dirty_cells().unwrap();
+        let ids: Vec<&str> = dirty.iter().map(|row| row.cell_id.as_str()).collect();
+        for cell_id in C10_CELL_IDS {
+            assert!(ids.contains(&cell_id), "{ids:?}");
+        }
+        service.set_toss_auth_block(Some("toss_ip_not_allowed"));
+        let dirty = service.db.lock().unwrap().take_dirty_cells().unwrap();
+        assert!(dirty.iter().all(|row| !row.cell_id.starts_with("C10")));
     }
 }
