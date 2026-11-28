@@ -49,8 +49,11 @@ import type { HubTabId, MarketPhase, ShadowScenario } from "./data/cells";
 const client = new ApiClient();
 
 /** 평시(!traceMode) 대기 흐름선 최대 표시 수 — 중앙 픽 텍스트 가독성 보호. */
-const MAX_IDLE_ARCS = 8;
+const MAX_IDLE_ARCS = 4;
 const BREAKING_POLL_MS = 15_000;
+const SITUATION_POLL_MS = 60_000;
+const RECOVERY_MIN_MS = 3000;
+const RECOVERY_MAX_MS = 12000;
 
 type JarvisPayload = Pick<SnapshotResponse, "jarvis_briefing" | "breaking_flashes">;
 type JarvisRevision = { briefing: number; flashes: number };
@@ -120,6 +123,7 @@ export default function App(): JSX.Element {
   scenarioRef.current = scenario;
   const connectedRef = useRef(false);
   const demoRef = useRef(false);
+  const snapshotRecovered = useRef(false);
   const refreshKey = useRef<string>();
   const evidenceRequest = useRef(0);
   const traceRequest = useRef(0);
@@ -187,14 +191,14 @@ export default function App(): JSX.Element {
     const since = jarvisRevision.current;
     client.getInitialSnapshot().then((snap) => {
       if (!snap.ok) throw new Error("snapshot_failed");
-      if (disposed) return;
+      if (disposed || snapshotRecovered.current) return;
       applySnapshot(snap, since);
       connectedRef.current = true;
       demoRef.current = false;
       setOffline(false);
       setDemo(false);
     }).catch(() => {
-      if (disposed || connectedRef.current) return;
+      if (disposed || connectedRef.current || snapshotRecovered.current) return;
       const fallback = scenarioRef.current as ShadowScenario;
       applySnapshot(demoSnapshot(fallback, new Map()));
       setSituation(demoHourlySituation(fallback));
@@ -207,8 +211,8 @@ export default function App(): JSX.Element {
   }, [applySnapshot]);
 
   useEffect(() => {
-    if (!demo) void refreshPlaybooks().catch(() => undefined);
-  }, [demo, refreshPlaybooks]);
+    void refreshPlaybooks().catch(() => undefined);
+  }, [refreshPlaybooks]);
 
   useEffect(() => client.subscribeTick(
     (tick) => {
@@ -268,6 +272,70 @@ export default function App(): JSX.Element {
   ), [applyJarvisPayload, refreshPicks, refreshPlaybooks]);
 
   useEffect(() => {
+    if (!offline || connectedRef.current) return;
+    let disposed = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let delay = RECOVERY_MIN_MS;
+
+    function scheduleRecovery(): void {
+      if (disposed || connectedRef.current) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void recover();
+      }, delay);
+      delay = Math.min(delay * 2, RECOVERY_MAX_MS);
+    }
+
+    async function recover(): Promise<void> {
+      if (disposed || connectedRef.current || inFlight) return;
+      inFlight = true;
+      const since = jarvisRevision.current;
+      try {
+        const snap = await client.getInitialSnapshot();
+        if (!snap.ok) throw new Error("snapshot_failed");
+        if (disposed || connectedRef.current) return;
+        snapshotRecovered.current = true;
+        applySnapshot(snap, since);
+        connectedRef.current = true;
+        demoRef.current = false;
+        setOffline(false);
+        setDemo(false);
+        setHourlyError(null);
+        setTabError(null);
+        setTraceError(null);
+        void refreshPlaybooks().catch(() => undefined);
+        void refreshSituation().catch(() => undefined);
+      } catch {
+        scheduleRecovery();
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    function handleOnline(): void {
+      delay = RECOVERY_MIN_MS;
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      void recover();
+    }
+
+    scheduleRecovery();
+    window.addEventListener("online", handleOnline);
+    return () => {
+      disposed = true;
+      if (timer !== null) clearTimeout(timer);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [applySnapshot, offline, refreshPlaybooks, refreshSituation]);
+
+  useEffect(() => {
+    if (demo || offline) return;
+    const timer = setInterval(() => void refreshSituation().catch(() => undefined), SITUATION_POLL_MS);
+    return () => clearInterval(timer);
+  }, [demo, offline, refreshSituation]);
+
+  useEffect(() => {
     if (client.transport !== "rest" || demo || flashesOnStream) return;
     const controller = new AbortController();
     let inFlight = false;
@@ -305,7 +373,7 @@ export default function App(): JSX.Element {
   useEffect(() => {
     if (tab !== "cockpit" || playbookFocusRequest === pendingPlaybookFocus.current) return;
     pendingPlaybookFocus.current = playbookFocusRequest;
-    playbookHeading.current?.focus();
+    playbookHeading.current?.focus({ preventScroll: true });
   }, [playbookFocusRequest, tab]);
 
   useEffect(() => {
@@ -484,6 +552,7 @@ export default function App(): JSX.Element {
       else await refreshPicks();
       setTickSeq((seq) => seq + 1);
       setOffline(false);
+      if (demoRef.current) void refreshPlaybooks().catch(() => undefined);
       demoRef.current = false;
       setDemo(false);
     } catch {
@@ -637,7 +706,10 @@ export default function App(): JSX.Element {
             실시간 원천 {liveItemsIngested ?? 0}건 · 품질 {avgQuality != null ? Math.round(avgQuality) : "—"}점
           </span>
         ) : null}
-        <span className="tb-item">
+        <span className={`autopilot-pill${offline ? " reconnecting" : ""}`}>
+          {offline ? "자동 재연결 중…" : "AUTOPILOT · 자동복구"}
+        </span>
+        <span className="sim-capsule">
           <button
             type="button"
             className={`tb-btn${hourlyChecking ? " running" : ""}`}
@@ -647,8 +719,6 @@ export default function App(): JSX.Element {
           >
             {hourlyChecking ? "체크 중…" : "[1H 정세 체크]"}
           </button>
-        </span>
-        <span className="tb-item" style={{ marginLeft: "auto" }}>
           <select
             className="tb-select"
             value={scenario}
