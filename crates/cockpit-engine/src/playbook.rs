@@ -152,26 +152,41 @@ struct CellContext {
 
 /// Gathers lit risk/bullish/mine cells for the holding.
 fn gather_cells(heatmap: &Heatmap, risk_cells: &[String], bullish_cells: &[String]) -> CellContext {
-    let risk_alerting: Vec<String> = risk_cells
+    let mut risk_alerting: Vec<String> = risk_cells
         .iter()
         .filter(|c| risk_cell_alerting(heatmap, c))
         .cloned()
         .collect();
+    let mut mines = Vec::new();
+    for c in risk_cells {
+        if c.as_str() != MINE_C09_06 && c.as_str() != MINE_C09_07 {
+            continue;
+        }
+        let is_mine = c
+            .parse::<cockpit_core::CellId>()
+            .ok()
+            .and_then(|id| heatmap.cell(id))
+            .map(|s| s.polarity <= -0.25)
+            .unwrap_or(false);
+        if is_mine {
+            if !mines.contains(c) {
+                mines.push(c.clone());
+            }
+            if !risk_alerting.contains(c) {
+                risk_alerting.push(c.clone());
+            }
+        }
+    }
     let bullish_lit: Vec<String> = bullish_cells
         .iter()
         .filter(|c| {
             c.parse::<cockpit_core::CellId>()
                 .ok()
+                .filter(|id| heatmap.pin_weight(*id).0 > 0.0)
                 .and_then(|id| heatmap.cell(id))
-                .map(|s| s.attention_score >= LIT_THRESHOLD)
+                .map(|s| s.attention_score >= LIT_THRESHOLD && s.polarity >= 0.25)
                 .unwrap_or(false)
-                && polarity_positive(heatmap, c)
         })
-        .cloned()
-        .collect();
-    let mines: Vec<String> = risk_alerting
-        .iter()
-        .filter(|c| c.as_str() == MINE_C09_06 || c.as_str() == MINE_C09_07)
         .cloned()
         .collect();
     let overheating = risk_cell_alerting(heatmap, OVERHEAT_C10_10)
@@ -182,15 +197,6 @@ fn gather_cells(heatmap: &Heatmap, risk_cells: &[String], bullish_cells: &[Strin
         mines,
         overheating,
     }
-}
-
-/// True when the cell's polarity is bullish (>= +0.25 emerald band).
-fn polarity_positive(heatmap: &Heatmap, cell: &str) -> bool {
-    cell.parse::<cockpit_core::CellId>()
-        .ok()
-        .and_then(|id| heatmap.cell(id))
-        .map(|s| s.polarity >= 0.25)
-        .unwrap_or(false)
 }
 
 /// Reference stop-loss pct: −3% base, −2.5% at full confidence.
@@ -208,12 +214,8 @@ fn take_profit_2_pct(confidence: f64) -> f64 {
     7.0 + 3.0 * confidence.clamp(0.0, 1.0)
 }
 
-/// Rounds a reference price onto the KRX tick grid (5원 단위 이상).
-fn round_tick(p: f64) -> f64 {
-    if p <= 0.0 {
-        return 0.0;
-    }
-    let step = if p >= 500_000.0 {
+fn krx_tick_step(p: f64) -> f64 {
+    if p >= 500_000.0 {
         1000.0
     } else if p >= 100_000.0 {
         500.0
@@ -225,8 +227,239 @@ fn round_tick(p: f64) -> f64 {
         10.0
     } else {
         5.0
-    };
+    }
+}
+
+/// Rounds a reference price onto the KRX tick grid (5원 단위 이상).
+fn round_tick(p: f64) -> f64 {
+    if p <= 0.0 {
+        return 0.0;
+    }
+    let step = krx_tick_step(p);
     (p / step).round() * step
+}
+
+/// Rounds up to the nearest KRX tick so trailing stops clear breakeven floors.
+fn round_tick_up(p: f64) -> f64 {
+    if p <= 0.0 {
+        return 0.0;
+    }
+    let step = krx_tick_step(p);
+    (p / step).ceil() * step
+}
+
+/// Builds the playbook for one holding (read-only guidance only), with
+/// optional 14-day ATR% guide adjustment and KST EOD clearance window flag.
+#[allow(clippy::too_many_arguments)]
+pub fn build_holding_playbook_v2(
+    holding_id: i64,
+    ticker: &str,
+    name_ko: &str,
+    kind: &str,
+    avg_entry_price: Option<f64>,
+    current_price_ref: Option<f64>,
+    quantity: Option<i64>,
+    pnl_pct: Option<f64>,
+    heatmap: &Heatmap,
+    risk_cells: &[String],
+    bullish_cells: &[String],
+    regime: MarketRegime,
+    situation_flip_ko: Option<&str>,
+    evidence_headlines: Vec<crate::situation::EvidenceHeadline>,
+    replace_hint: Option<(&str, &str, f64)>,
+    atr_pct: Option<f64>,
+    eod_window: bool,
+) -> HoldingPlaybook {
+    let ctx = gather_cells(heatmap, risk_cells, bullish_cells);
+
+    // P&L: explicit, or derived from price refs when avg entry is known.
+    let pnl = pnl_pct.or_else(|| match (avg_entry_price, current_price_ref) {
+        (Some(avg), Some(cur)) if avg > 0.0 => Some((cur / avg - 1.0) * 100.0),
+        _ => None,
+    });
+
+    // ---- Action ladder (highest urgency first) -------------------------
+    let (mut action, mut urgency, mut confidence): (PlaybookAction, PlaybookUrgency, f64) =
+        if !ctx.mines.is_empty() {
+            // 지뢰셀 점등 → RotateCandidate 또는 CutLossAlert (Critical).
+            let a = if pnl.is_some_and(|p| p <= -3.0) {
+                PlaybookAction::CutLossAlert
+            } else {
+                PlaybookAction::RotateCandidate
+            };
+            (a, PlaybookUrgency::Critical, 0.95)
+        } else if risk_at_least(&ctx, 3)
+            || pnl.is_some_and(|p| p <= -3.0)
+            || (regime == MarketRegime::RiskOff && !ctx.risk_alerting.is_empty())
+        {
+            // 위험셀 >= 3, pnl <= -3%, 또는 RiskOff + 악재셀.
+            let a = if risk_at_least(&ctx, 3) && regime == MarketRegime::RiskOff {
+                PlaybookAction::RotateCandidate
+            } else {
+                PlaybookAction::CutLossAlert
+            };
+            (a, PlaybookUrgency::Critical, 0.9)
+        } else if risk_at_least(&ctx, 2)
+            || (regime == MarketRegime::Caution && !ctx.risk_alerting.is_empty())
+        {
+            // 위험셀 == 2 또는 Caution + 위험셀 >= 1 → DefendWatch (High).
+            (PlaybookAction::DefendWatch, PlaybookUrgency::High, 0.8)
+        } else if pnl.is_some_and(|p| p >= 4.0) || ctx.overheating {
+            // +4% 이상 또는 단기과열 → TrimProfit (Medium).
+            (PlaybookAction::TrimProfit, PlaybookUrgency::Medium, 0.7)
+        } else if regime == MarketRegime::RiskOn
+            && ctx.bullish_lit.is_empty()
+            && replace_hint.is_some_and(|(t, _, conf)| !t.is_empty() && t != ticker && conf >= 0.65)
+        {
+            // RiskOn에서 보유종목 강세셀 0개 + 고신뢰 대체 후보 존재 → RotateCandidate.
+            (
+                PlaybookAction::RotateCandidate,
+                PlaybookUrgency::Medium,
+                0.75,
+            )
+        } else if !ctx.bullish_lit.is_empty() && ctx.risk_alerting.is_empty() {
+            // 강세셀 점등 + 위험셀 0 → Hold (Low).
+            (PlaybookAction::Hold, PlaybookUrgency::Low, 0.75)
+        } else {
+            // 기본: 신호 없음 → Hold (Low).
+            (PlaybookAction::Hold, PlaybookUrgency::Low, 0.5)
+        };
+
+    if eod_window {
+        let should_cut =
+            pnl.is_some_and(|p| p < 0.0) || !ctx.mines.is_empty() || !ctx.risk_alerting.is_empty();
+        if should_cut {
+            if matches!(
+                action,
+                PlaybookAction::Hold
+                    | PlaybookAction::DefendWatch
+                    | PlaybookAction::RotateCandidate
+            ) {
+                action = PlaybookAction::CutLossAlert;
+                urgency = urgency.max(PlaybookUrgency::High);
+                confidence = confidence.max(0.85);
+            }
+        } else if (kind == "HOLDING" || pnl.is_some() || avg_entry_price.is_some())
+            && matches!(
+                action,
+                PlaybookAction::Hold | PlaybookAction::RotateCandidate
+            )
+        {
+            action = PlaybookAction::TrimProfit;
+            urgency = urgency.max(PlaybookUrgency::High);
+            confidence = confidence.max(0.8);
+        }
+    }
+
+    // ---- Alert level (watchlist ladder) --------------------------------
+    let n_risk = ctx.risk_alerting.len();
+    let alert_level = if !ctx.mines.is_empty() || n_risk >= 3 {
+        "ALERT"
+    } else if n_risk == 2 {
+        "WARN"
+    } else if n_risk == 1 {
+        "WATCH"
+    } else {
+        "NONE"
+    }
+    .to_string();
+
+    // ---- Price guides (anchored to avg_entry_price when positive) ------
+    let entry_base = avg_entry_price.filter(|p| p.is_finite() && *p > 0.0);
+    let base = entry_base.or_else(|| current_price_ref.filter(|p| p.is_finite() && *p > 0.0));
+    let valid_atr = atr_pct.filter(|a| a.is_finite() && *a > 0.0);
+    let (sl_ratio, tp1_ratio, tp2_ratio) = match valid_atr {
+        Some(a) => (
+            -(1.0 * a).clamp(0.02, 0.035),
+            (1.5 * a).max(0.04),
+            (2.5 * a).max(0.07),
+        ),
+        None => (
+            stop_loss_pct(confidence) / 100.0,
+            take_profit_1_pct(confidence) / 100.0,
+            take_profit_2_pct(confidence) / 100.0,
+        ),
+    };
+    let (stop_loss_ref, take_profit_1_ref, take_profit_2_ref) = match base {
+        Some(b) => {
+            let mut sl = round_tick(b * (1.0 + sl_ratio));
+            // Only trail stop-loss up to breakeven (+0.2%) once profit reaches >= +4.0%.
+            if let Some(avg) = entry_base {
+                if pnl.is_some_and(|p| p >= 4.0) {
+                    sl = sl.max(round_tick_up(avg * 1.002));
+                }
+            }
+            (
+                Some(sl),
+                Some(round_tick(b * (1.0 + tp1_ratio))),
+                Some(round_tick(b * (1.0 + tp2_ratio))),
+            )
+        }
+        None => (None, None, None),
+    };
+
+    // ---- Replacement candidate ------------------------------------------
+    let needs_replace = matches!(
+        action,
+        PlaybookAction::CutLossAlert | PlaybookAction::RotateCandidate
+    );
+    let replace_candidate = if needs_replace {
+        replace_hint.map(|(t, n, conf)| ReplaceCandidate {
+            ticker: t.to_string(),
+            name_ko: n.to_string(),
+            reason_ko: format!(
+                "{name_ko}({ticker}) {action_ko} 조치 검토: {cells} — {t}({n}) 갈아타기 후보",
+                action_ko = action.as_str(),
+                cells = if !ctx.risk_alerting.is_empty() {
+                    format!("위험 셀 점등 {}", ctx.risk_alerting.join(", "))
+                } else if pnl.is_some_and(|p| p <= -3.0) {
+                    "PnL 손절 기준 도달".to_string()
+                } else {
+                    "강세 모멘텀 약화·상위 주도주 대안".to_string()
+                },
+            ),
+            confidence: conf.clamp(0.0, 1.0),
+        })
+    } else {
+        None
+    };
+
+    // ---- Korean guides ---------------------------------------------------
+    let hourly_situation_impact_ko = build_impact_ko(regime, situation_flip_ko, &ctx);
+    let invalidation_triggers_ko = build_invalidation_ko(&action, &ctx, regime);
+    let mut action_steps_ko =
+        build_action_steps_ko(&action, pnl, stop_loss_ref, take_profit_1_ref, &ctx);
+    if eod_window {
+        action_steps_ko.insert(
+            0,
+            "15:20 이전 당일 완결 현금화 가이드 점검 (오버나잇 0% 원칙)".to_string(),
+        );
+    }
+
+    HoldingPlaybook {
+        holding_id,
+        ticker: ticker.to_string(),
+        name_ko: name_ko.to_string(),
+        kind: kind.to_string(),
+        avg_entry_price,
+        current_price_ref,
+        quantity,
+        pnl_pct: pnl,
+        action,
+        urgency,
+        stop_loss_ref,
+        take_profit_1_ref,
+        take_profit_2_ref,
+        alert_level,
+        risk_cells_alerting: ctx.risk_alerting,
+        bullish_cells_lit: ctx.bullish_lit,
+        hourly_situation_impact_ko,
+        invalidation_triggers_ko,
+        action_steps_ko,
+        evidence_headlines,
+        replace_candidate,
+        read_only_notice_ko: READ_ONLY_NOTICE.to_string(),
+    }
 }
 
 /// Builds the playbook for one holding (read-only guidance only).
@@ -253,130 +486,25 @@ pub fn build_holding_playbook(
     evidence_headlines: Vec<crate::situation::EvidenceHeadline>,
     replace_hint: Option<(&str, &str, f64)>,
 ) -> HoldingPlaybook {
-    let ctx = gather_cells(heatmap, risk_cells, bullish_cells);
-
-    // P&L: explicit, or derived from price refs when avg entry is known.
-    let pnl = pnl_pct.or_else(|| match (avg_entry_price, current_price_ref) {
-        (Some(avg), Some(cur)) if avg > 0.0 => Some((cur / avg - 1.0) * 100.0),
-        _ => None,
-    });
-
-    // ---- Action ladder (highest urgency first) -------------------------
-    let (action, urgency, confidence) = if !ctx.mines.is_empty() {
-        // 지뢰셀 점등 → RotateCandidate 또는 CutLossAlert (Critical).
-        let a = if pnl.is_some_and(|p| p <= -3.0) {
-            PlaybookAction::CutLossAlert
-        } else {
-            PlaybookAction::RotateCandidate
-        };
-        (a, PlaybookUrgency::Critical, 0.95)
-    } else if risk_at_least(&ctx, 3)
-        || pnl.is_some_and(|p| p <= -3.0)
-        || (regime == MarketRegime::RiskOff && !ctx.risk_alerting.is_empty())
-    {
-        // 위험셀 >= 3, pnl <= -3%, 또는 RiskOff + 악재셀.
-        let a = if risk_at_least(&ctx, 3) && regime == MarketRegime::RiskOff {
-            PlaybookAction::RotateCandidate
-        } else {
-            PlaybookAction::CutLossAlert
-        };
-        (a, PlaybookUrgency::Critical, 0.9)
-    } else if risk_at_least(&ctx, 2) {
-        // 위험셀 == 2 → DefendWatch (High).
-        (PlaybookAction::DefendWatch, PlaybookUrgency::High, 0.8)
-    } else if pnl.is_some_and(|p| p >= 4.0) || ctx.overheating {
-        // +4% 이상 또는 단기과열 → TrimProfit (Medium).
-        (PlaybookAction::TrimProfit, PlaybookUrgency::Medium, 0.7)
-    } else if !ctx.bullish_lit.is_empty() && ctx.risk_alerting.is_empty() {
-        // 강세셀 점등 + 위험셀 0 → Hold (Low).
-        (PlaybookAction::Hold, PlaybookUrgency::Low, 0.75)
-    } else {
-        // 기본: 신호 없음 → Hold (Low).
-        (PlaybookAction::Hold, PlaybookUrgency::Low, 0.5)
-    };
-
-    // ---- Alert level (watchlist ladder) --------------------------------
-    let n_risk = ctx.risk_alerting.len();
-    let alert_level = if !ctx.mines.is_empty() || n_risk >= 3 {
-        "ALERT"
-    } else if n_risk == 2 {
-        "WARN"
-    } else if n_risk == 1 {
-        "WATCH"
-    } else {
-        "NONE"
-    }
-    .to_string();
-
-    // ---- Price guides (display-only) -----------------------------------
-    let base = current_price_ref.filter(|p| *p > 0.0).or(avg_entry_price);
-    let (stop_loss_ref, take_profit_1_ref, take_profit_2_ref) = match base {
-        Some(b) if b > 0.0 => (
-            Some(round_tick(b * (1.0 + stop_loss_pct(confidence) / 100.0))),
-            Some(round_tick(
-                b * (1.0 + take_profit_1_pct(confidence) / 100.0),
-            )),
-            Some(round_tick(
-                b * (1.0 + take_profit_2_pct(confidence) / 100.0),
-            )),
-        ),
-        _ => (None, None, None),
-    };
-
-    // ---- Replacement candidate ------------------------------------------
-    let needs_replace = matches!(
-        action,
-        PlaybookAction::CutLossAlert | PlaybookAction::RotateCandidate
-    );
-    let replace_candidate = if needs_replace {
-        replace_hint.map(|(t, n, conf)| ReplaceCandidate {
-            ticker: t.to_string(),
-            name_ko: n.to_string(),
-            reason_ko: format!(
-                "{name_ko}({ticker}) {action_ko} 조치 검토: 위험 셀 점등 {cells} — {t}({n}) 갈아타기 후보",
-                action_ko = action.as_str(),
-                cells = if ctx.risk_alerting.is_empty() {
-                    "PnL 기준".to_string()
-                } else {
-                    ctx.risk_alerting.join(", ")
-                },
-            ),
-            confidence: conf.clamp(0.0, 1.0),
-        })
-    } else {
-        None
-    };
-
-    // ---- Korean guides ---------------------------------------------------
-    let hourly_situation_impact_ko = build_impact_ko(regime, situation_flip_ko, &ctx);
-    let invalidation_triggers_ko = build_invalidation_ko(&action, &ctx, regime);
-    let action_steps_ko =
-        build_action_steps_ko(&action, pnl, stop_loss_ref, take_profit_1_ref, &ctx);
-
-    HoldingPlaybook {
+    build_holding_playbook_v2(
         holding_id,
-        ticker: ticker.to_string(),
-        name_ko: name_ko.to_string(),
-        kind: kind.to_string(),
+        ticker,
+        name_ko,
+        kind,
         avg_entry_price,
         current_price_ref,
         quantity,
-        pnl_pct: pnl,
-        action,
-        urgency,
-        stop_loss_ref,
-        take_profit_1_ref,
-        take_profit_2_ref,
-        alert_level,
-        risk_cells_alerting: ctx.risk_alerting,
-        bullish_cells_lit: ctx.bullish_lit,
-        hourly_situation_impact_ko,
-        invalidation_triggers_ko,
-        action_steps_ko,
+        pnl_pct,
+        heatmap,
+        risk_cells,
+        bullish_cells,
+        regime,
+        situation_flip_ko,
         evidence_headlines,
-        replace_candidate,
-        read_only_notice_ko: READ_ONLY_NOTICE.to_string(),
-    }
+        replace_hint,
+        None,
+        false,
+    )
 }
 
 /// Fixed read-only notice on every playbook.
@@ -468,14 +596,21 @@ fn build_action_steps_ko(
         .unwrap_or_else(|| "+4% 라인".to_string());
 
     match action {
-        PlaybookAction::Hold => vec![
-            format!(
-                "1단계: 추세 유지 — {pnl_ko}, 강세 셀({}) 점등 중",
-                ctx.bullish_lit.join(", ")
-            ),
-            format!("2단계: 손절선 상향 — 손절 기준 {}로 트레일링", sl_ko),
-            "3단계: 위험 셀 신규 점등 시 즉시 재평가 (알림 유지)".to_string(),
-        ],
+        PlaybookAction::Hold => {
+            let bull_ko = if ctx.bullish_lit.is_empty() {
+                "보유 추세 중립(신규 악재 없음)".to_string()
+            } else {
+                format!("강세 셀({}) 점등 중", ctx.bullish_lit.join(", "))
+            };
+            vec![
+                format!("1단계: 추세 유지 — {pnl_ko}, {bull_ko}"),
+                format!(
+                    "2단계: 손절선 상향 기준(+4% 도달 시 본절 이동) — 현재 손절 기준 {}",
+                    sl_ko
+                ),
+                "3단계: 위험 셀 신규 점등 시 즉시 재평가 (알림 유지)".to_string(),
+            ]
+        }
         PlaybookAction::TrimProfit => vec![
             format!("1단계: 절반 익절 — {pnl_ko}, 1차 목표 {} 도달", tp_ko),
             format!("2단계: 잔여물 트레일링 — 손절선 {}로 상향 유지", sl_ko),
@@ -494,15 +629,21 @@ fn build_action_steps_ko(
             "2단계: 물량 분할 정리 — 시초가 갭다운 시 즉시, 아닐 시 반등 분할".to_string(),
             "3단계: 재진입 금지 — 지뢰/위험 셀 해제 후 재평가".to_string(),
         ],
-        PlaybookAction::RotateCandidate => vec![
-            format!(
-                "1단계: 갈아타기 후보 확인 — {pnl_ko}, 지뢰 셀({}) 점등",
-                ctx.mines.join(", ")
-            ),
-            format!("2단계: 기존 종목 정리 — 손절 기준 {} 도달 시 실행", sl_ko),
-            "3단계: 대체 후보 진입은 추천 화면의 가격 가이드 참고 (실제 주문은 직접 수행)"
-                .to_string(),
-        ],
+        PlaybookAction::RotateCandidate => {
+            let reason_ko = if !ctx.mines.is_empty() {
+                format!("지뢰 셀({}) 점등", ctx.mines.join(", "))
+            } else if !ctx.risk_alerting.is_empty() {
+                format!("위험 셀({}) 점등", ctx.risk_alerting.join(", "))
+            } else {
+                "강세 셀 부재·상위 주도주 대안 부각".to_string()
+            };
+            vec![
+                format!("1단계: 갈아타기 후보 확인 — {pnl_ko}, {reason_ko}"),
+                format!("2단계: 기존 종목 정리 — 손절 기준 {} 도달 시 실행", sl_ko),
+                "3단계: 대체 후보 진입은 추천 화면의 가격 가이드 참고 (실제 주문은 직접 수행)"
+                    .to_string(),
+            ]
+        }
     }
 }
 
@@ -844,5 +985,177 @@ mod tests {
         assert_eq!(p.action_steps_ko.len(), 3);
         assert!(p.evidence_headlines.is_empty());
         assert!(p.replace_candidate.is_some());
+    }
+
+    #[test]
+    fn stop_loss_fixed_to_avg_entry_price_and_trails_above_breakeven_only_at_plus_4pct() {
+        let mut hm = Heatmap::new();
+        upd(&mut hm, "C03-02", 5, 3, 2, 0.7);
+        let (risk_cells, bullish_cells) = args(&["C01-03"], &["C03-02"]);
+
+        let p_down = build_holding_playbook(
+            1,
+            "005930",
+            "삼성전자",
+            "HOLDING",
+            Some(70_000.0),
+            Some(68_600.0), // -2.0%
+            Some(10),
+            None,
+            &hm,
+            &risk_cells,
+            &bullish_cells,
+            MarketRegime::Neutral,
+            None,
+            Vec::new(),
+            None,
+        );
+        let p_up = build_holding_playbook(
+            1,
+            "005930",
+            "삼성전자",
+            "HOLDING",
+            Some(70_000.0),
+            Some(71_400.0), // +2.0%
+            Some(10),
+            None,
+            &hm,
+            &risk_cells,
+            &bullish_cells,
+            MarketRegime::Neutral,
+            None,
+            Vec::new(),
+            None,
+        );
+        assert_eq!(
+            p_down.stop_loss_ref, p_up.stop_loss_ref,
+            "stop_loss_ref must be anchored to avg_entry_price, not current_price_ref"
+        );
+        assert_eq!(p_down.take_profit_1_ref, p_up.take_profit_1_ref);
+        assert_eq!(p_down.take_profit_2_ref, p_up.take_profit_2_ref);
+        assert!(p_down.stop_loss_ref.unwrap() < 70_000.0);
+
+        // At >= +4.0% profit, stop_loss_ref trails up to >= avg_entry_price * 1.002.
+        let p_trail = build_holding_playbook(
+            1,
+            "005930",
+            "삼성전자",
+            "HOLDING",
+            Some(70_000.0),
+            Some(73_500.0), // +5.0%
+            Some(10),
+            None,
+            &hm,
+            &risk_cells,
+            &bullish_cells,
+            MarketRegime::Neutral,
+            None,
+            Vec::new(),
+            None,
+        );
+        assert!(
+            p_trail.stop_loss_ref.unwrap() >= 70_000.0 * 1.002,
+            "expected breakeven+ trailing stop >= 70140, got {:?}",
+            p_trail.stop_loss_ref
+        );
+    }
+
+    #[test]
+    fn eod_window_inserts_clearance_step_first_and_promotes_action() {
+        let mut hm = Heatmap::new();
+        upd(&mut hm, "C03-02", 5, 3, 2, 0.7);
+        let (risk_cells, bullish_cells) = args(&["C01-03"], &["C03-02"]);
+
+        let p_profit = build_holding_playbook_v2(
+            1,
+            "005930",
+            "삼성전자",
+            "HOLDING",
+            Some(70_000.0),
+            Some(71_400.0), // +2% (would be Hold outside EOD window)
+            Some(10),
+            None,
+            &hm,
+            &risk_cells,
+            &bullish_cells,
+            MarketRegime::Neutral,
+            None,
+            Vec::new(),
+            None,
+            Some(0.025),
+            true,
+        );
+        assert_eq!(
+            p_profit.action_steps_ko[0],
+            "15:20 이전 당일 완결 현금화 가이드 점검 (오버나잇 0% 원칙)"
+        );
+        assert_eq!(p_profit.action, PlaybookAction::TrimProfit);
+
+        let p_loss = build_holding_playbook_v2(
+            2,
+            "005930",
+            "삼성전자",
+            "HOLDING",
+            Some(70_000.0),
+            Some(69_000.0), // -1.43% (would be Hold outside EOD window)
+            Some(10),
+            None,
+            &hm,
+            &risk_cells,
+            &bullish_cells,
+            MarketRegime::Neutral,
+            None,
+            Vec::new(),
+            None,
+            Some(0.025),
+            true,
+        );
+        assert_eq!(
+            p_loss.action_steps_ko[0],
+            "15:20 이전 당일 완결 현금화 가이드 점검 (오버나잇 0% 원칙)"
+        );
+        assert_eq!(p_loss.action, PlaybookAction::CutLossAlert);
+    }
+
+    #[test]
+    fn caution_single_risk_defends_and_riskon_unlit_rotates_cleanly() {
+        let mut hm_caution = Heatmap::new();
+        upd(&mut hm_caution, "C01-03", 5, 2, 1, -0.7);
+        let p_caution = build(
+            &hm_caution,
+            &["C01-03"],
+            &[],
+            Some(0.5),
+            MarketRegime::Caution,
+        );
+        assert_eq!(p_caution.action, PlaybookAction::DefendWatch);
+
+        let hm_empty = Heatmap::new();
+        let (risk_cells, bullish_cells) = args(&["C01-03"], &["C03-02"]);
+        let p_rotate = build_holding_playbook_v2(
+            3,
+            "005930",
+            "삼성전자",
+            "HOLDING",
+            Some(70_000.0),
+            Some(70_500.0),
+            Some(10),
+            None,
+            &hm_empty,
+            &risk_cells,
+            &bullish_cells,
+            MarketRegime::RiskOn,
+            None,
+            Vec::new(),
+            Some(("000660", "SK하이닉스", 0.85)),
+            None,
+            false,
+        );
+        assert_eq!(p_rotate.action, PlaybookAction::RotateCandidate);
+        let joined = p_rotate.action_steps_ko.join(" ");
+        assert!(
+            !joined.contains("지뢰 셀()"),
+            "must not emit empty mine parens: {joined}"
+        );
     }
 }

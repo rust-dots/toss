@@ -383,6 +383,22 @@ fn compute_sector_shifts(
             .filter(|c| c.cell_id.starts_with(window) && c.attention_score >= LIT_THRESHOLD)
             .collect();
         if lit.is_empty() {
+            let prev_lit: Vec<&CellSnapshotEntry> = prev
+                .iter()
+                .filter(|c| c.cell_id.starts_with(window) && c.attention_score >= LIT_THRESHOLD)
+                .collect();
+            if !prev_lit.is_empty() {
+                let prev_avg =
+                    prev_lit.iter().map(|c| c.attention_score).sum::<f64>() / prev_lit.len() as f64;
+                if prev_avg >= LIT_THRESHOLD {
+                    shifts.push(SectorShift {
+                        category: window.to_string(),
+                        avg_score: 0.0,
+                        delta_score: -prev_avg,
+                        bias: "BEARISH".to_string(),
+                    });
+                }
+            }
             continue;
         }
         let avg_score = lit.iter().map(|c| c.attention_score).sum::<f64>() / lit.len() as f64;
@@ -903,5 +919,39 @@ mod tests {
             "{:?}",
             second.cooled_cells
         );
+    }
+
+    #[test]
+    fn extinguished_sector_reports_negative_prev_avg_delta() {
+        let mut prev_hm = Heatmap::new();
+        upd(&mut prev_hm, "C03-02", 5, 3, 2, 0.6); // 0.4 + 0.3 + 0.2 = 0.90 >= 0.30
+        let prev = empty_report(&prev_hm);
+        let prev_c03 = prev
+            .sector_shifts
+            .iter()
+            .find(|s| s.category == "C03")
+            .unwrap();
+        let prev_avg = prev_c03.avg_score;
+        assert!(prev_avg >= 0.30);
+
+        // Next hour: all C03 cells extinguished (score 0.0).
+        let curr_hm = Heatmap::new();
+        let curr = compute_hourly_situation(
+            Some(&prev.snapshot_cells),
+            Some(prev.regime),
+            &curr_hm,
+            &titles(),
+            Vec::new(),
+            &[],
+            80.0,
+            now(),
+        );
+        let shift = curr
+            .sector_shifts
+            .iter()
+            .find(|s| s.category == "C03")
+            .expect("extinguished C03 sector must still be reported in sector_shifts");
+        assert!((shift.avg_score - 0.0).abs() < 1e-9);
+        assert!((shift.delta_score + prev_avg).abs() < 1e-9);
     }
 }

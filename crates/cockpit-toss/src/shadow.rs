@@ -561,20 +561,7 @@ impl ShadowFeed {
             );
             order.push(spec.symbol.to_string());
         }
-        for st in state.values_mut() {
-            match scenario {
-                ShadowScenario::MineDilutionAlert if TICKERS[st.spec_index].symbol == "003670" => {
-                    st.warnings.push("DILUTION_MINE".to_string());
-                }
-                ShadowScenario::GeopoliticalRiskOff
-                | ShadowScenario::MacroShock
-                | ShadowScenario::HourlyRegimeShift => {
-                    // VI-style overheat flag visible to C10-10 downstream.
-                    st.warnings.push("VI".to_string());
-                }
-                _ => {}
-            }
-        }
+        apply_scenario_warnings(&mut state, scenario);
         Some(Self {
             tick: 0,
             scenario,
@@ -588,6 +575,11 @@ impl ShadowFeed {
         self.scenario
     }
 
+    /// Current monotonic tick sequence.
+    pub fn tick(&self) -> u64 {
+        self.tick
+    }
+
     /// Tickers covered (41).
     pub fn symbols(&self) -> &[String] {
         &self.order
@@ -598,28 +590,13 @@ impl ShadowFeed {
         let parsed = ShadowScenario::parse(scenario)
             .ok_or_else(|| format!("unknown scenario: {scenario}"))?;
         self.scenario = parsed;
-        if parsed == ShadowScenario::MineDilutionAlert {
-            // Flag one mid-cap as the dilution mine.
-            if let Some(st) = self.state.get_mut("003670") {
-                st.warnings.push("DILUTION_MINE".to_string());
-            }
-        }
-        if parsed == ShadowScenario::GeopoliticalRiskOff
-            || parsed == ShadowScenario::MacroShock
-            || parsed == ShadowScenario::HourlyRegimeShift
-        {
-            // Mark every ticker with a VI-style overheat flag so the risk
-            // environment is visible to C10-10 downstream.
-            for st in self.state.values_mut() {
-                st.warnings.push("VI".to_string());
-            }
-        }
+        apply_scenario_warnings(&mut self.state, parsed);
         Ok(())
     }
 
     /// Advances one tick and returns fresh snapshots for all tickers.
     pub fn next_tick(&mut self) -> Vec<ShadowSnapshot> {
-        self.tick += 1;
+        self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         let mut out = Vec::with_capacity(self.order.len());
         for symbol in &self.order {
@@ -753,7 +730,7 @@ impl ShadowFeed {
                 st.institution_net_buy,
                 st.program_net_buy,
             ),
-            ShadowScenario::SemiconductorSurge if spec.semiconductor => (
+            ShadowScenario::SemiconductorSurge if spec.semiconductor || symbol == "069500" => (
                 st.foreigner_net_buy + 300_000,
                 st.institution_net_buy + 120_000,
                 st.program_net_buy + 80_000,
@@ -999,6 +976,25 @@ impl Default for ShadowFeed {
     }
 }
 
+/// Applies clean scenario-specific exchange warnings across all ticker states.
+fn apply_scenario_warnings(state: &mut HashMap<String, TickerState>, scenario: ShadowScenario) {
+    for st in state.values_mut() {
+        st.warnings.clear();
+        match scenario {
+            ShadowScenario::MineDilutionAlert if TICKERS[st.spec_index].symbol == "003670" => {
+                st.warnings.push("DILUTION_MINE".to_string());
+            }
+            ShadowScenario::GeopoliticalRiskOff
+            | ShadowScenario::MacroShock
+            | ShadowScenario::HourlyRegimeShift => {
+                // VI-style overheat flag visible to C10-10 downstream.
+                st.warnings.push("VI".to_string());
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Deterministic small hash (FNV-1a).
 fn hash_str(s: &str) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
@@ -1160,5 +1156,37 @@ mod tests {
         // The map must track the tick state (not a stale snapshot).
         let samsung_direct = feed.snapshot("005930").unwrap().last_price as f64;
         assert_eq!(prices["005930"], samsung_direct);
+    }
+
+    #[test]
+    fn reused_shadow_feed_increments_tick_and_resets_warnings_on_scenario_switch() {
+        let mut feed = ShadowFeed::new();
+        assert_eq!(feed.tick(), 0);
+
+        let s1 = feed.next_tick();
+        assert_eq!(feed.tick(), 1);
+        assert_eq!(s1[0].tick, 1);
+
+        feed.tick_scenario("macro_shock").unwrap();
+        let s2 = feed.next_tick();
+        assert_eq!(feed.tick(), 2);
+        assert_eq!(s2[0].tick, 2);
+        assert_eq!(s2[0].warnings, vec!["VI".to_string()]);
+
+        // Re-entering or switching scenarios must not duplicate or leak stale warnings.
+        feed.tick_scenario("macro_shock").unwrap();
+        let s3 = feed.next_tick();
+        assert_eq!(feed.tick(), 3);
+        assert_eq!(s3[0].tick, 3);
+        assert_eq!(s3[0].warnings, vec!["VI".to_string()]);
+
+        feed.tick_scenario("normal").unwrap();
+        let s4 = feed.next_tick();
+        assert_eq!(feed.tick(), 4);
+        assert_eq!(s4[0].tick, 4);
+        assert!(
+            s4.iter().all(|s| s.warnings.is_empty()),
+            "switching back to normal must clear scenario warnings"
+        );
     }
 }

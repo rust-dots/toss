@@ -38,18 +38,22 @@ pub mod watchlist;
 pub use jev::{GateMode, JevAction, JevGuardSnapshot, JevVerdict};
 pub use openbot::{BriefingCandidate, OpenBotBriefing, RejectedCandidate, SourceRef};
 pub use playbook::{
-    build_holding_playbook, HoldingPlaybook, PlaybookAction, PlaybookUrgency, ReplaceCandidate,
+    build_holding_playbook, build_holding_playbook_v2, HoldingPlaybook, PlaybookAction,
+    PlaybookUrgency, ReplaceCandidate,
 };
 pub use recommender::{
-    generate_recommended_picks, trace_ticker, RecommendedPickDraft, TickerMapEntry,
-    TickerTraceResult, TraceFlowArc,
+    generate_recommended_picks, generate_recommended_picks_v2, trace_ticker, PickPricingMeta,
+    RecommendedPickDraft, TickerMapEntry, TickerTraceResult, TraceFlowArc,
 };
 pub use scoring::{score_picks, ForwardScoreSummary, PickScoreInput, ScoredRecord};
 pub use situation::{
     compute_hourly_situation, CellDeltaItem, CellSnapshotEntry, EvidenceHeadline,
     HourlySituationReport, MarketRegime, SectorShift,
 };
-pub use timeline::{is_eod_alert_window, is_pick_generation_allowed, kst_phase_at, KstMarketPhase};
+pub use timeline::{
+    is_eod_alert_window, is_krx_trading_day_kst, is_pick_generation_allowed, kst_phase_at,
+    KstMarketPhase,
+};
 pub use watchlist::{evaluate_holding_risks, WatchlistAlertEval};
 
 use thiserror::Error;

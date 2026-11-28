@@ -166,6 +166,43 @@ impl<'a> JevInput<'a> {
     }
 }
 
+/// Evaluates the Jev judgment for one ticker with an explicit UTC timestamp
+/// to enforce KRX weekday trading-day guards in addition to phase locks.
+pub fn judge_at(
+    input: JevInput<'_>,
+    mode: GateMode,
+    dart: &FreshnessCheck,
+    utc: chrono::DateTime<chrono::Utc>,
+) -> JevVerdict {
+    if !crate::timeline::is_krx_trading_day_kst(utc) {
+        let gate_passed = input.gate_passed(mode);
+        let raw_action = if gate_passed {
+            JevAction::Buy
+        } else {
+            JevAction::Neutral
+        };
+        let guard = JevGuardSnapshot {
+            mine_cells_clear: !input.mine_cells_lit,
+            dart_fresh: dart.allowed,
+            gate_passed,
+            within_time_lock: false,
+            recommendation_only: true,
+        };
+        let action = if guard.mine_cells_clear && guard.dart_fresh && gate_passed {
+            JevAction::Hold
+        } else {
+            JevAction::Neutral
+        };
+        return JevVerdict {
+            action,
+            raw_action,
+            guard,
+            reason_ko: "주말 휴장일(KST 토/일): 신규 추천 생성 불가".to_string(),
+        };
+    }
+    judge(input, mode, dart)
+}
+
 /// Evaluates the Jev judgment for one ticker.
 ///
 /// Ordering: `RISK_OFF` escalation > mine block > time lock > DART
@@ -435,5 +472,17 @@ mod tests {
             .with_ymd_and_hms(2026, 11, 27, 6, 12, 0)
             .unwrap();
         assert_eq!(kst_phase_at(utc), KstMarketPhase::Locked);
+    }
+
+    #[test]
+    fn judge_at_blocks_entry_on_weekend() {
+        // 2026-11-28 10:00 KST (Saturday) -> within_time_lock false, never Buy/Rotate.
+        let sat = chrono::DateTime::parse_from_rfc3339("2026-11-28T10:00:00+09:00")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let v = judge_at(input_active(), GateMode::Shadow, &dart_ok(), sat);
+        assert!(!v.guard.within_time_lock);
+        assert!(!v.action.is_entry_action());
+        assert_eq!(v.action, JevAction::Hold);
     }
 }

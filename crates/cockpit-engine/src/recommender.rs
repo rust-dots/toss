@@ -16,10 +16,10 @@
 //! overlay (`weight = attention_score`,
 //! `speed_ms = max(250, 1600 - v5m*250)`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cockpit_core::gate::FreshnessCheck;
-use cockpit_core::{CellId, Heatmap};
+use cockpit_core::{CellId, CellState, Heatmap};
 use serde::{Deserialize, Serialize};
 
 use crate::jev::{GateMode, JevAction};
@@ -28,6 +28,12 @@ use crate::timeline::KstMarketPhase;
 
 /// Mine cells (§1 지뢰/차단 셀).
 pub const MINE_CELLS: [&str; 2] = ["C09-06", "C09-07"];
+/// Overhang / block-deal alert cell (`C09-08`).
+pub const OVERHANG_CELL: &str = "C09-08";
+/// Minimum bullish polarity threshold (emerald band) for BUY evidence/scoring.
+const BULLISH_POLARITY_MIN: f64 = 0.25;
+/// Default 14-day ATR fallback (2.5%).
+const DEFAULT_ATR_PCT: f64 = 0.025;
 
 /// Pick lifecycle status (contracts §3 `recommended_picks.status`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,14 +160,27 @@ struct CellAggregate {
     k_max: u32,
 }
 
+/// Returns the cell id and live state only when the cell is bullish
+/// (`polarity >= 0.25`), has positive attention (`attention_score > 0.0`), and
+/// is not muted (`w_pin > 0.0`).
+fn active_bullish_cell<'a>(heatmap: &'a Heatmap, cell: &str) -> Option<(CellId, &'a CellState)> {
+    let id: CellId = cell.parse().ok()?;
+    if heatmap.pin_weight(id).0 <= 0.0 {
+        return None;
+    }
+    let state = heatmap.cell(id)?;
+    if state.polarity >= BULLISH_POLARITY_MIN && state.attention_score > 0.0 {
+        Some((id, state))
+    } else {
+        None
+    }
+}
+
 fn aggregate_cells(heatmap: &Heatmap, cells: &[String]) -> CellAggregate {
     let mut u_total = 0u32;
     let mut k_max = 0u32;
     for cell in cells {
-        let Ok(id) = cell.parse::<CellId>() else {
-            continue;
-        };
-        if let Some(state) = heatmap.cell(id) {
+        if let Some((_, state)) = active_bullish_cell(heatmap, cell) {
             u_total += state.independent_sources;
             k_max = k_max.max(state.categories);
         }
@@ -169,8 +188,7 @@ fn aggregate_cells(heatmap: &Heatmap, cells: &[String]) -> CellAggregate {
     CellAggregate { u_total, k_max }
 }
 
-/// True when a mine cell is lit: `polarity <= -0.25` and
-/// `attention_score >= 0.30` (contracts §1, §3.1 color rules).
+/// True when a mine cell (`C09-06`/`C09-07`) carries bearish polarity (`<= -0.25`).
 fn mine_cells_lit(heatmap: &Heatmap, cells: &[String]) -> bool {
     cells.iter().any(|cell| {
         MINE_CELLS.contains(&cell.as_str())
@@ -178,7 +196,7 @@ fn mine_cells_lit(heatmap: &Heatmap, cells: &[String]) -> bool {
                 .parse::<CellId>()
                 .ok()
                 .and_then(|id| heatmap.cell(id))
-                .map(|s| s.polarity <= -0.25 && s.attention_score >= 0.30)
+                .map(|s| s.polarity <= -0.25)
                 .unwrap_or(false)
     })
 }
@@ -193,21 +211,46 @@ pub(crate) fn risk_cell_alerting(heatmap: &Heatmap, cell: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Live heatmap signal strength for a ticker's bullish cells
-/// (max attention score, 0.0 when no data).
+/// Live heatmap signal strength for a ticker's unmuted bullish cells
+/// (`polarity >= 0.25 && w_pin > 0.0`, max attention score, 0.0 when none).
 fn heat_score(heatmap: &Heatmap, cells: &[String]) -> f64 {
     cells
         .iter()
-        .filter_map(|c| c.parse::<CellId>().ok())
-        .filter_map(|id| heatmap.cell(id))
-        .map(|s| s.attention_score)
+        .filter_map(|c| active_bullish_cell(heatmap, c))
+        .map(|(_, s)| s.attention_score)
         .fold(0.0_f64, f64::max)
 }
 
-/// Builds candidates from briefing + heatmap and returns the top `limit`.
+/// Risk multiplier applied to a candidate's score from `entry.risk_cells`:
+/// - `C09-08` overhang/block-deal alerting (`polarity <= -0.25 && attention >= 0.30`): `0.5x`
+/// - Each other unique alerting risk cell in `entry.risk_cells`: `0.85x`
+fn risk_penalty_multiplier(heatmap: &Heatmap, risk_cells: &[String]) -> f64 {
+    let mut seen = HashSet::new();
+    let mut mult = 1.0_f64;
+    for cell in risk_cells {
+        if !seen.insert(cell.as_str()) {
+            continue;
+        }
+        if MINE_CELLS.contains(&cell.as_str()) {
+            continue;
+        }
+        if !risk_cell_alerting(heatmap, cell) {
+            continue;
+        }
+        if cell == OVERHANG_CELL {
+            mult *= 0.5;
+        } else {
+            mult *= 0.85;
+        }
+    }
+    mult
+}
+
+/// Builds candidates from briefing + heatmap and returns them sorted desc by score.
 fn build_candidates(
     heatmap: &Heatmap,
     tickers: &[TickerMapEntry],
+    pricing: &HashMap<String, PickPricingMeta>,
     briefing: Option<&OpenBotBriefing>,
     mode: GateMode,
 ) -> Vec<ScoredCandidate> {
@@ -217,25 +260,32 @@ fn build_candidates(
         if entry.bullish_cells.is_empty() {
             continue;
         }
-        // Mine-cell blocking (§1): lit C09-06/C09-07 ⇒ blocked.
+        // Mine-cell blocking (§1): lit C09-06/C09-07 (polarity <= -0.25) ⇒ blocked.
         if mine_cells_lit(heatmap, &entry.risk_cells) {
             continue;
         }
 
         let heat = heat_score(heatmap, &entry.bullish_cells);
         if heat <= 0.0 {
-            continue; // no live signal at all
+            continue; // no unmuted bullish live signal at all
         }
 
         let briefing_candidate =
             briefing.and_then(|b| b.candidates.iter().find(|c| c.ticker == entry.ticker));
 
-        // Weighted merge: 0.55 * briefing + 0.45 * heat (briefing absent ⇒
-        // heat-only, but live heat must still clear the floor).
-        let score = match briefing_candidate {
+        // Weighted merge: 0.55 * briefing + 0.45 * heat (+ optional 0.20 * quality_score/100).
+        let base_score = match briefing_candidate {
             Some(c) => 0.55 * c.confidence + 0.45 * heat,
             None => 0.45 * heat,
         };
+        let quality_bonus = pricing
+            .get(&entry.ticker)
+            .and_then(|m| m.quality_score)
+            .filter(|q| q.is_finite())
+            .map(|q| 0.20 * (q.clamp(0.0, 100.0) / 100.0))
+            .unwrap_or(0.0);
+        let score =
+            (base_score + quality_bonus) * risk_penalty_multiplier(heatmap, &entry.risk_cells);
 
         let agg = aggregate_cells(heatmap, &entry.bullish_cells);
 
@@ -246,15 +296,12 @@ fn build_candidates(
             continue;
         }
 
-        // Trace cells: bullish cells sorted by attention score (desc).
+        // Trace cells: unmuted bullish cells sorted by attention score (desc).
         let mut trace: Vec<(f64, String)> = entry
             .bullish_cells
             .iter()
             .filter_map(|c| {
-                c.parse::<CellId>()
-                    .ok()
-                    .and_then(|id| heatmap.cell(id))
-                    .map(|s| (s.attention_score, c.clone()))
+                active_bullish_cell(heatmap, c).map(|(_, s)| (s.attention_score, c.clone()))
             })
             .collect();
         trace.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -285,16 +332,6 @@ fn build_candidates(
             .then_with(|| a.entry.ticker.cmp(&b.entry.ticker))
     });
     candidates
-}
-
-/// Reference take-profit pct: 3.5% at low confidence scaling to 6% at high.
-fn take_profit_pct(confidence: f64) -> f64 {
-    3.5 + 2.5 * confidence.clamp(0.0, 1.0)
-}
-
-/// Reference stop-loss pct: −3.0% at low confidence scaling to −2.5% at high.
-fn stop_loss_pct(confidence: f64) -> f64 {
-    -(3.0 - 0.5 * confidence.clamp(0.0, 1.0))
 }
 
 /// True when the cell is an official-disclosure window cell (`C09-xx`).
@@ -367,6 +404,90 @@ fn quality_grade(score: u8) -> &'static str {
     }
 }
 
+/// Live pricing and ATR metadata for one ticker (`generate_recommended_picks_v2`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PickPricingMeta {
+    /// Latest traded reference price.
+    pub last_price: f64,
+    /// 14-day ATR ratio (e.g. `0.025` for 2.5%).
+    pub atr_pct: f64,
+    /// Optional pre-computed evidence quality score (`0..=100`).
+    #[serde(default)]
+    pub quality_score: Option<f64>,
+}
+
+/// Generates today's recommended picks (#1~#3) with ATR-adjusted guides and
+/// optional evidence quality weighting.
+///
+/// Guards applied before ranking (contracts §9 검증 게이트):
+/// ① mine cells clear ② DART fresh ③ gate (`U`,`K`) passed ④ time lock ok.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_recommended_picks_v2(
+    heatmap: &Heatmap,
+    tickers: &[TickerMapEntry],
+    pricing: &HashMap<String, PickPricingMeta>,
+    briefing: Option<&OpenBotBriefing>,
+    dart_check: &FreshnessCheck,
+    phase: KstMarketPhase,
+    mode: GateMode,
+    pick_date: &str,
+) -> Vec<RecommendedPickDraft> {
+    // ④ Time lock + ② DART fail-closed: hard stop for entry picks.
+    if !phase.allows_pick_generation() || !dart_check.allowed {
+        return Vec::new();
+    }
+
+    let candidates = build_candidates(heatmap, tickers, pricing, briefing, mode);
+    let status = PickStatus::initial_for_phase(phase);
+
+    let mut picks = Vec::new();
+    for (idx, c) in candidates.iter().enumerate().take(3) {
+        let rank_no = (idx + 1) as u8;
+        let confidence = c.briefing_confidence.unwrap_or_else(|| {
+            // Heat-only confidence: scale score (≤ 0.45 domain) to [0,1].
+            (c.score / 0.45).clamp(0.0, 1.0)
+        });
+        let meta = match pricing.get(&c.entry.ticker) {
+            Some(m) if m.last_price.is_finite() && m.last_price > 0.0 => m,
+            _ => continue, // no price ⇒ no price guide ⇒ skip
+        };
+        let atr_pct = if meta.atr_pct.is_finite() && meta.atr_pct > 0.0 {
+            meta.atr_pct
+        } else {
+            DEFAULT_ATR_PCT
+        };
+        let entry_price_guide = round_price(meta.last_price);
+        let tp_ratio = (1.5 * atr_pct).max(0.035);
+        let sl_ratio = (1.0 * atr_pct).clamp(0.02, 0.035);
+        let qi = quality_inputs(heatmap, &c.trace_cells);
+        let quality = compute_quality_score(&qi);
+        picks.push(RecommendedPickDraft {
+            id: format!("pick_{pick_date}_{rank_no:02}"),
+            pick_date: pick_date.to_string(),
+            rank_no,
+            ticker: c.entry.ticker.clone(),
+            name_ko: c.entry.name_ko.clone(),
+            jev_action: JevAction::Buy,
+            trace_cells: c.trace_cells.clone(),
+            catalyst_summary_ko: c.thesis.clone(),
+            entry_price_guide,
+            take_profit_guide: round_price(entry_price_guide * (1.0 + tp_ratio)),
+            stop_loss_guide: round_price(entry_price_guide * (1.0 - sl_ratio)),
+            confidence,
+            dart_fresh: dart_check.allowed,
+            gate_ok: true,
+            mine_cells_clear: true,
+            quality_score: quality,
+            quality_grade: quality_grade(quality).to_string(),
+            independent_sources_u: qi.u_total,
+            cross_window_k: qi.k_max,
+            official_source_backed: qi.official_backed,
+            status,
+        });
+    }
+    picks
+}
+
 /// Generates today's recommended picks (#1~#3).
 ///
 /// Guards applied before ranking (contracts §9 검증 게이트):
@@ -387,55 +508,22 @@ pub fn generate_recommended_picks(
     mode: GateMode,
     pick_date: &str,
 ) -> Vec<RecommendedPickDraft> {
-    // ④ Time lock + ② DART fail-closed: hard stop for entry picks.
-    if !phase.allows_pick_generation() || !dart_check.allowed {
-        return Vec::new();
-    }
-
-    let candidates = build_candidates(heatmap, tickers, briefing, mode);
-    let status = PickStatus::initial_for_phase(phase);
-
-    let mut picks = Vec::new();
-    for (idx, c) in candidates.iter().enumerate().take(3) {
-        let rank_no = (idx + 1) as u8;
-        let confidence = c.briefing_confidence.unwrap_or_else(|| {
-            // Heat-only confidence: scale score (≤ 0.45 domain) to [0,1].
-            (c.score / 0.45).clamp(0.0, 1.0)
-        });
-        let entry_price = match prices.get(&c.entry.ticker) {
-            Some(p) if *p > 0.0 => *p,
-            _ => continue, // no price ⇒ no price guide ⇒ skip
-        };
-        let entry_price_guide = round_price(entry_price);
-        let qi = quality_inputs(heatmap, &c.trace_cells);
-        let quality = compute_quality_score(&qi);
-        picks.push(RecommendedPickDraft {
-            id: format!("pick_{pick_date}_{rank_no:02}"),
-            pick_date: pick_date.to_string(),
-            rank_no,
-            ticker: c.entry.ticker.clone(),
-            name_ko: c.entry.name_ko.clone(),
-            jev_action: JevAction::Buy,
-            trace_cells: c.trace_cells.clone(),
-            catalyst_summary_ko: c.thesis.clone(),
-            entry_price_guide,
-            take_profit_guide: round_price(
-                entry_price * (1.0 + take_profit_pct(confidence) / 100.0),
-            ),
-            stop_loss_guide: round_price(entry_price * (1.0 + stop_loss_pct(confidence) / 100.0)),
-            confidence,
-            dart_fresh: dart_check.allowed,
-            gate_ok: true,
-            mine_cells_clear: true,
-            quality_score: quality,
-            quality_grade: quality_grade(quality).to_string(),
-            independent_sources_u: qi.u_total,
-            cross_window_k: qi.k_max,
-            official_source_backed: qi.official_backed,
-            status,
-        });
-    }
-    picks
+    let pricing: HashMap<String, PickPricingMeta> = prices
+        .iter()
+        .map(|(k, &last_price)| {
+            (
+                k.clone(),
+                PickPricingMeta {
+                    last_price,
+                    atr_pct: DEFAULT_ATR_PCT,
+                    quality_score: None,
+                },
+            )
+        })
+        .collect();
+    generate_recommended_picks_v2(
+        heatmap, tickers, &pricing, briefing, dart_check, phase, mode, pick_date,
+    )
 }
 
 /// Rounds a reference price to the 5-won grid typical for KRX quotes.
@@ -483,6 +571,9 @@ pub struct TraceFlowArc {
     pub weight: f64,
     /// Animation speed hint `max(250, 1600 - v5m*250)` ms.
     pub speed_ms: u32,
+    /// Polarity of the source cell in `[-1.0, 1.0]`.
+    #[serde(default)]
+    pub polarity: f64,
 }
 
 /// Traces the cause cells and flow arcs for one ticker (§4 ②).
@@ -500,13 +591,11 @@ pub fn trace_ticker(
         None => (String::new(), Vec::new(), Vec::new()),
     };
 
-    let mut cause: Vec<(f64, u32, String)> = bullish
+    let mut cause: Vec<(f64, u32, f64, String)> = bullish
         .iter()
         .filter_map(|c| {
-            let id: CellId = c.parse().ok()?;
-            heatmap
-                .cell(id)
-                .map(|s| (s.attention_score, s.velocity_5m, c.clone()))
+            active_bullish_cell(heatmap, c)
+                .map(|(_, s)| (s.attention_score, s.velocity_5m, s.polarity, c.clone()))
         })
         .collect();
     cause.sort_by(|a, b| {
@@ -517,15 +606,13 @@ pub fn trace_ticker(
 
     let mut flows = Vec::new();
     let mut cause_cells = Vec::new();
-    for (_, v5m, cell) in cause {
+    for (weight, v5m, polarity, cell) in cause {
         let speed_ms = 1600u32.saturating_sub(v5m * 250).max(250);
         flows.push(TraceFlowArc {
             from_cell: cell.clone(),
-            weight: heatmap
-                .cell(cell.parse::<CellId>().expect("parsed above"))
-                .map(|s| s.attention_score)
-                .unwrap_or(0.0),
+            weight,
             speed_ms,
+            polarity,
         });
         cause_cells.push(cell);
     }
@@ -948,5 +1035,183 @@ mod tests {
         assert_eq!(quality_grade(40), "BRONZE");
         assert_eq!(quality_grade(39), "UNRATED");
         assert_eq!(quality_grade(0), "UNRATED");
+    }
+
+    #[test]
+    fn crimson_and_muted_cells_excluded_from_buy_and_trace() {
+        let mut heatmap = hm();
+        // Bearish crimson cell inside bullish_cells (polarity = -0.7).
+        upd(&mut heatmap, "C03-01", 5, 3, 3, -0.7);
+        // Weak neutral cell below +0.25 emerald threshold (polarity = 0.1).
+        upd(&mut heatmap, "C03-03", 5, 3, 3, 0.1);
+        // Muted cell (w_pin = 0.0) even with bullish polarity.
+        let muted_id = "C03-02".parse::<CellId>().unwrap();
+        heatmap.set_pin(muted_id, cockpit_core::PinWeight::MUTE);
+        upd(&mut heatmap, "C03-02", 5, 3, 3, 0.8);
+
+        let tickers = vec![entry(
+            "005930",
+            "삼성전자",
+            &["C03-01", "C03-02", "C03-03"],
+            &["C01-03"],
+        )];
+        let px = prices(&["005930"]);
+        let picks = generate_recommended_picks(
+            &heatmap,
+            &tickers,
+            &px,
+            None,
+            &dart_ok(),
+            KstMarketPhase::Active,
+            GateMode::Shadow,
+            "20261127",
+        );
+        assert!(
+            picks.is_empty(),
+            "bearish/neutral/muted cells must never generate BUY picks: {picks:?}"
+        );
+
+        let tr_none = trace_ticker("005930", Some(&tickers[0]), &heatmap);
+        assert!(tr_none.cause_cells.is_empty(), "{tr_none:?}");
+        assert!(tr_none.flows.is_empty(), "{tr_none:?}");
+
+        // Now add a valid emerald cell and verify only that cell appears with real polarity.
+        upd(&mut heatmap, "C10-06", 5, 3, 2, 0.72);
+        let tickers2 = vec![entry(
+            "005930",
+            "삼성전자",
+            &["C03-01", "C03-02", "C10-06"],
+            &["C01-03"],
+        )];
+        let picks2 = generate_recommended_picks(
+            &heatmap,
+            &tickers2,
+            &px,
+            None,
+            &dart_ok(),
+            KstMarketPhase::Active,
+            GateMode::Shadow,
+            "20261127",
+        );
+        assert_eq!(picks2.len(), 1);
+        assert_eq!(picks2[0].trace_cells, vec!["C10-06"]);
+
+        let tr = trace_ticker("005930", Some(&tickers2[0]), &heatmap);
+        assert_eq!(tr.cause_cells, vec!["C10-06"]);
+        assert_eq!(tr.flows.len(), 1);
+        assert!((tr.flows[0].polarity - 0.72).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mine_polarity_blocks_c09_08_halves_and_risk_cells_penalize() {
+        // 1) Mine cell with polarity <= -0.25 blocks even if attention < 0.30.
+        let mut hm_mine = hm();
+        upd(&mut hm_mine, "C03-02", 5, 3, 3, 0.8);
+        upd(&mut hm_mine, "C09-07", 1, 1, 0, -0.35); // raw score = 0.18 < 0.30
+        let mine_tickers = vec![entry("035720", "카카오", &["C03-02"], &["C09-07"])];
+        let px_mine = prices(&["035720"]);
+        let blocked = generate_recommended_picks(
+            &hm_mine,
+            &mine_tickers,
+            &px_mine,
+            None,
+            &dart_ok(),
+            KstMarketPhase::Active,
+            GateMode::Shadow,
+            "20261127",
+        );
+        assert!(
+            blocked.is_empty(),
+            "C09-06/C09-07 polarity <= -0.25 must block regardless of attention score"
+        );
+
+        // 2) C09-08 overhang halves score (0.5x), general alerting risk cell applies 0.85x.
+        let mut heatmap = hm();
+        upd(&mut heatmap, "C03-02", 5, 3, 3, 0.8); // equal bullish signal for all 3
+        upd(&mut heatmap, "C09-08", 4, 2, 2, -0.6); // overhang lit
+        upd(&mut heatmap, "C01-03", 4, 2, 2, -0.5); // general risk lit
+
+        let tickers = vec![
+            entry("000660", "SK하이닉스", &["C03-02"], &["C09-08"]), // 0.5x penalty
+            entry("005930", "삼성전자", &["C03-02"], &["C01-03"]),   // 0.85x penalty
+            entry("042700", "한미반도체", &["C03-02"], &["C02-03"]), // clean (1.0x)
+        ];
+        let px = prices(&["000660", "005930", "042700"]);
+        let picks = generate_recommended_picks(
+            &heatmap,
+            &tickers,
+            &px,
+            None,
+            &dart_ok(),
+            KstMarketPhase::Active,
+            GateMode::Shadow,
+            "20261127",
+        );
+        assert_eq!(picks.len(), 3);
+        assert_eq!(picks[0].ticker, "042700");
+        assert_eq!(picks[1].ticker, "005930");
+        assert_eq!(picks[2].ticker, "000660");
+    }
+
+    #[test]
+    fn v2_atr_price_guides_and_quality_score_ranking() {
+        let mut heatmap = hm();
+        upd(&mut heatmap, "C03-02", 4, 2, 2, 0.7);
+        let tickers = vec![
+            entry("005930", "삼성전자", &["C03-02"], &[]),
+            entry("000660", "SK하이닉스", &["C03-02"], &[]),
+            entry("042700", "한미반도체", &["C03-02"], &[]),
+        ];
+        let mut pricing = HashMap::new();
+        pricing.insert(
+            "005930".to_string(),
+            PickPricingMeta {
+                last_price: 100_000.0,
+                atr_pct: 0.015, // TP max(0.0225, 0.035)=3.5%, SL clamp(0.015,0.02,0.035)=2.0%
+                quality_score: Some(30.0),
+            },
+        );
+        pricing.insert(
+            "000660".to_string(),
+            PickPricingMeta {
+                last_price: 100_000.0,
+                atr_pct: 0.06, // TP max(0.09, 0.035)=9.0%, SL clamp(0.06,0.02,0.035)=3.5%
+                quality_score: Some(95.0),
+            },
+        );
+        pricing.insert(
+            "042700".to_string(),
+            PickPricingMeta {
+                last_price: 100_000.0,
+                atr_pct: 0.025, // TP max(0.0375, 0.035)=3.75%, SL clamp(0.025,0.02,0.035)=2.5%
+                quality_score: Some(65.0),
+            },
+        );
+
+        let picks = generate_recommended_picks_v2(
+            &heatmap,
+            &tickers,
+            &pricing,
+            None,
+            &dart_ok(),
+            KstMarketPhase::Active,
+            GateMode::Shadow,
+            "20261127",
+        );
+        assert_eq!(picks.len(), 3);
+        // Quality score breaks equal-heat tie cleanly: 95 > 65 > 30.
+        assert_eq!(picks[0].ticker, "000660");
+        assert_eq!(picks[1].ticker, "042700");
+        assert_eq!(picks[2].ticker, "005930");
+
+        // 000660: entry=100,000 -> TP +9.0% = 109,000, SL -3.5% = 96,500.
+        assert!((picks[0].take_profit_guide - 109_000.0).abs() < 1e-9);
+        assert!((picks[0].stop_loss_guide - 96_500.0).abs() < 1e-9);
+        // 042700: entry=100,000 -> TP +3.75% = 103,750 -> round_price(500) = 104,000; SL -2.5% = 97,500.
+        assert!((picks[1].take_profit_guide - 104_000.0).abs() < 1e-9);
+        assert!((picks[1].stop_loss_guide - 97_500.0).abs() < 1e-9);
+        // 005930: entry=100,000 -> TP +3.5% = 103,500; SL -2.0% = 98,000.
+        assert!((picks[2].take_profit_guide - 103_500.0).abs() < 1e-9);
+        assert!((picks[2].stop_loss_guide - 98_000.0).abs() < 1e-9);
     }
 }

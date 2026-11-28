@@ -112,9 +112,38 @@ pub fn kst_phase_at(utc: DateTime<Utc>) -> KstMarketPhase {
     KstClock::from_utc(utc).phase()
 }
 
-/// `true` only in [`KstMarketPhase::Active`] (`15:10` lock rule).
-pub fn is_pick_generation_allowed(phase: KstMarketPhase) -> bool {
-    phase.allows_pick_generation()
+/// Returns `true` when the KST wall-clock date is a Monday..=Friday trading weekday.
+pub fn is_krx_trading_day_kst(utc: DateTime<Utc>) -> bool {
+    KstClock::from_utc(utc).days_from_monday < 5
+}
+
+/// Input accepted by [`is_pick_generation_allowed`] (`DateTime<Utc>` or [`KstMarketPhase`]).
+pub trait PickGenerationInput {
+    /// Returns `true` when pick generation is permitted for this input.
+    fn allows_pick_generation(self) -> bool;
+}
+
+impl PickGenerationInput for KstMarketPhase {
+    fn allows_pick_generation(self) -> bool {
+        self.allows_pick_generation()
+    }
+}
+
+impl PickGenerationInput for DateTime<Utc> {
+    fn allows_pick_generation(self) -> bool {
+        is_krx_trading_day_kst(self) && kst_phase_at(self).allows_pick_generation()
+    }
+}
+
+impl PickGenerationInput for &DateTime<Utc> {
+    fn allows_pick_generation(self) -> bool {
+        (*self).allows_pick_generation()
+    }
+}
+
+/// `true` only when pick generation is allowed (KST trading weekday + [`KstMarketPhase::Active`]).
+pub fn is_pick_generation_allowed<T: PickGenerationInput>(input: T) -> bool {
+    input.allows_pick_generation()
 }
 
 /// `true` inside the `15:15:00..15:19:59` KST clearance-alert window
@@ -124,6 +153,9 @@ pub fn is_pick_generation_allowed(phase: KstMarketPhase) -> bool {
 /// spans the tail of [`KstMarketPhase::Active`] and all of
 /// [`KstMarketPhase::Locked`].
 pub fn is_eod_alert_window(utc: DateTime<Utc>) -> bool {
+    if !is_krx_trading_day_kst(utc) {
+        return false;
+    }
     let c = KstClock::from_utc(utc);
     (EOD_ALERT_WINDOW_FROM..LOCKED_FROM.max(EOD_FLAT_FROM)).contains(&c.secs_of_day)
 }
@@ -206,5 +238,31 @@ mod tests {
         assert_eq!(json, r#""eod_flat""#);
         let back: KstMarketPhase = serde_json::from_str(&json).unwrap();
         assert_eq!(back, KstMarketPhase::EodFlat);
+    }
+
+    #[test]
+    fn weekend_blocks_pick_generation_at_10am_kst() {
+        let fri = DateTime::parse_from_rfc3339("2026-11-27T10:00:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        let sat = DateTime::parse_from_rfc3339("2026-11-28T10:00:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        let sun = DateTime::parse_from_rfc3339("2026-11-29T10:00:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mon = DateTime::parse_from_rfc3339("2026-11-30T10:00:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        assert!(is_krx_trading_day_kst(fri));
+        assert!(!is_krx_trading_day_kst(sat));
+        assert!(!is_krx_trading_day_kst(sun));
+        assert!(is_krx_trading_day_kst(mon));
+
+        assert!(is_pick_generation_allowed(fri));
+        assert!(!is_pick_generation_allowed(sat));
+        assert!(!is_pick_generation_allowed(sun));
+        assert!(is_pick_generation_allowed(mon));
     }
 }

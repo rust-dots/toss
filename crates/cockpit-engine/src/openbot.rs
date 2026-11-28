@@ -103,6 +103,12 @@ pub struct OpenBotBriefing {
     /// Risk flags such as "C01-08 VIX 급등".
     #[serde(default)]
     pub risk_flags: Vec<String>,
+    /// Optional Korean market briefing summary (DeepSeek / OpenBot).
+    #[serde(default)]
+    pub summary_ko: Option<String>,
+    /// True when DeepSeek LLM generated or enriched the briefing.
+    #[serde(default)]
+    pub deepseek_used: bool,
     /// SHA-256 over the canonical payload without this field.
     pub payload_sha256: String,
 }
@@ -249,6 +255,8 @@ pub fn synthesize_fallback_briefing(
         candidates,
         rejected: Vec::new(),
         risk_flags,
+        summary_ko: None,
+        deepseek_used: false,
         payload_sha256: String::new(),
     }
 }
@@ -285,6 +293,8 @@ mod tests {
                 reason: "유상증자 공시(C09-06 지뢰)".into(),
             }],
             risk_flags: vec!["C01-08 VIX 급등".into()],
+            summary_ko: None,
+            deepseek_used: false,
             payload_sha256: String::new(),
         }
     }
@@ -397,5 +407,35 @@ mod tests {
         );
         let s = hm.cell(cell).unwrap();
         assert!(s.attention_score > 0.0 && s.polarity >= 0.25);
+    }
+
+    #[test]
+    fn openbot_briefing_summary_and_deepseek_fields_round_trip_and_legacy_compat() {
+        let dir = std::env::temp_dir().join(format!("cockpit_engine_ob_v2_{}", std::process::id()));
+        let mut b = sample_briefing("20261127");
+        b.summary_ko = Some("반도체 강세장 지속, 단기 과열 유의".to_string());
+        b.deepseek_used = true;
+        let path = write_briefing_atomic(&dir, &b).expect("write");
+        let read = read_briefing_verified(&path).expect("verified read");
+        assert_eq!(
+            read.summary_ko.as_deref(),
+            Some("반도체 강세장 지속, 단기 과열 유의")
+        );
+        assert!(read.deepseek_used);
+
+        // Legacy payload without summary_ko / deepseek_used still deserializes.
+        let legacy = serde_json::json!({
+            "schema_version": BRIEFING_SCHEMA_VERSION,
+            "briefing_date": "20261127",
+            "generated_at_kst": "2026-11-27T07:10:00+09:00",
+            "generated_seq": 0,
+            "candidates": [],
+            "rejected": [],
+            "risk_flags": [],
+            "payload_sha256": ""
+        });
+        let parsed: OpenBotBriefing = serde_json::from_value(legacy).unwrap();
+        assert!(parsed.summary_ko.is_none());
+        assert!(!parsed.deepseek_used);
     }
 }
