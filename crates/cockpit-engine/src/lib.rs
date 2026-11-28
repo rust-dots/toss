@@ -57,7 +57,8 @@ pub use playbook::{
     PlaybookUrgency, ReplaceCandidate,
 };
 pub use recommender::{
-    generate_recommended_picks, generate_recommended_picks_v2, trace_ticker, PickPricingMeta,
+    generate_recommended_picks, generate_recommended_picks_v2,
+    generate_recommended_picks_with_mine_state, trace_ticker, PickPricingMeta,
     RecommendedPickDraft, TickerMapEntry, TickerTraceResult, TraceFlowArc,
 };
 pub use scoring::{score_picks, ForwardScoreSummary, PickScoreInput, ScoredRecord};

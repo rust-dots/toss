@@ -33,14 +33,14 @@ use cockpit_engine::jev::{GateMode, JevAction};
 use cockpit_engine::openbot::{read_briefing_verified, OpenBotBriefing};
 use cockpit_engine::playbook::{build_holding_playbook_v2, HoldingPlaybook};
 use cockpit_engine::recommender::{
-    generate_recommended_picks_v2, trace_ticker, PickPricingMeta, PickStatus, RecommendedPickDraft,
-    TickerMapEntry,
+    generate_recommended_picks_with_mine_state, trace_ticker, PickPricingMeta, PickStatus,
+    RecommendedPickDraft, TickerMapEntry,
 };
 use cockpit_engine::scoring::{score_picks, PickScoreInput};
 use cockpit_engine::sector_desk::{
     build_downside_shield_plan, evaluate_promising_sector_desk, evaluate_ticker_mine_block,
     HighlightTier, PromisingSectorDeskReport, SectorDeskInput, SectorQuoteSnapshot,
-    DEFAULT_MAX_LOSS_CAP_PCT,
+    TickerMineState, DEFAULT_MAX_LOSS_CAP_PCT,
 };
 use cockpit_engine::situation::{
     classify_heatmap_regime, compute_hourly_situation, CellSnapshotEntry, EvidenceHeadline,
@@ -396,10 +396,11 @@ impl CockpitService {
                 .filter(|&seq| seq > 0)
         });
         let toss_rest = toss_creds.as_ref().map(|creds| {
-            Arc::new(TossReadOnlyRestClient::new(
+            Arc::new(TossReadOnlyRestClient::with_account_access(
                 toss_base_url.clone(),
                 creds.clone(),
-                account_seq.is_some(),
+                account_seq,
+                true,
             ))
         });
         let toss_orders = match (&toss_rest, &toss_creds) {
@@ -471,7 +472,7 @@ impl CockpitService {
             if !env_satisfied("DART_API_KEY") {
                 service.freshness.lock().unwrap().record_success(now);
             }
-            if had_ineligible_picks && !has_existing_picks {
+            if !has_existing_picks {
                 let picks = service.recalculate_picks().unwrap_or(0);
                 if picks == 0 {
                     let _ = service.bootstrap_picks_force();
@@ -1039,9 +1040,19 @@ impl CockpitService {
         Ok(transitioned)
     }
 
+    fn build_ticker_mine_state(&self) -> TickerMineState {
+        let mine_signals = self
+            .db
+            .lock()
+            .unwrap()
+            .list_recent_evidence_for_cells(&["C09-06", "C09-07"], 100)
+            .unwrap_or_default();
+        TickerMineState::from_signals(&mine_signals, &self.ticker_entries)
+    }
+
     /// Recomputes Jev recommendations (#1~#3) for today (KST) using
-    /// `generate_recommended_picks_v2` (with 14d ATR%, per-ticker quality score,
-    /// real DART 60s fail-closed check, and 1H `RiskOff` block) and upserts
+    /// `generate_recommended_picks_with_mine_state` (with 14d ATR%, per-ticker quality score,
+    /// per-ticker isolated mines, real DART 60s check, and 1H `RiskOff` block) and upserts
     /// them into `recommended_picks` while purging stale rank ghosts.
     pub fn recalculate_picks(&self) -> Result<usize, String> {
         let now = self.now_utc();
@@ -1078,9 +1089,10 @@ impl CockpitService {
         } else {
             let gate_mode = *self.gate_mode.lock().unwrap();
             let verified_cells = (gate_mode == GateMode::Live).then(|| self.verified_cell_set());
+            let mine_state = self.build_ticker_mine_state();
             let heatmap = self.heatmap.lock().unwrap();
             let briefing = self.briefing.lock().unwrap();
-            generate_recommended_picks_v2(
+            generate_recommended_picks_with_mine_state(
                 &heatmap,
                 &self.ticker_entries,
                 &pricing,
@@ -1090,6 +1102,7 @@ impl CockpitService {
                 gate_mode,
                 &pick_date,
                 verified_cells.as_ref(),
+                Some(&mine_state),
             )
         };
 
@@ -1249,10 +1262,11 @@ impl CockpitService {
         }
         let pick_date = kst_date_compact_at(now);
         let pricing = self.build_pricing_meta_map();
+        let mine_state = self.build_ticker_mine_state();
         let drafts = {
             let heatmap = self.heatmap.lock().unwrap();
             let briefing = self.briefing.lock().unwrap();
-            generate_recommended_picks_v2(
+            generate_recommended_picks_with_mine_state(
                 &heatmap,
                 &self.ticker_entries,
                 &pricing,
@@ -1262,6 +1276,7 @@ impl CockpitService {
                 GateMode::Shadow,
                 &pick_date,
                 None,
+                Some(&mine_state),
             )
         };
         let db = self.db.lock().unwrap();
@@ -3747,6 +3762,14 @@ impl CockpitService {
         let rest = self.current_toss_rest();
         let orders = self.current_toss_orders();
         let Some(rest) = rest.filter(|client| client.enable_account_readonly()) else {
+            if let Some(code) = self
+                .toss_auth_block_code()
+                .as_deref()
+                .and_then(static_toss_code)
+            {
+                self.store_disconnected_reason(code);
+                return Some(code);
+            }
             self.store_account_failure(&phase, session_open, &as_of, "토스 키가 없습니다.", false);
             return Some("auth");
         };
@@ -6539,6 +6562,34 @@ mod tests {
             .unwrap_err();
         assert_eq!(submit.status, 403);
         assert_eq!(submit.error, "toss_ip_not_allowed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn refresh_account_cache_preserves_ip_block_without_account_seq() {
+        let dir = std::env::temp_dir().join(format!("w11-ip-preserve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _lock = toss_env_lock().await;
+        let _guard = TossEnvGuard::apply(&[
+            ("TOSS_CLIENT_ID", Some("cid-w11-ip")),
+            ("TOSS_CLIENT_SECRET", Some("sec-w11-ip-not-real")),
+            ("TOSS_ACCOUNT_SEQ", Some("")),
+        ]);
+        let service = CockpitService::boot_with_paths(BootPaths {
+            resource_root: resolve_root(),
+            data_root: dir.clone(),
+        })
+        .expect("boot");
+        service.set_toss_auth_block(Some("toss_ip_not_allowed"));
+        assert_eq!(
+            service.refresh_account_cache().await,
+            Some("toss_ip_not_allowed")
+        );
+        let summary = service.account_summary_json().await;
+        assert_eq!(summary["connected"], false);
+        assert_eq!(summary["connection_error_code"], "toss_ip_not_allowed");
+        assert_eq!(summary["unavailable_reason_code"], "toss_ip_not_allowed");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

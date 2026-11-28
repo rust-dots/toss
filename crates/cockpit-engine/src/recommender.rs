@@ -281,6 +281,7 @@ fn build_candidates(
     briefing: Option<&OpenBotBriefing>,
     mode: GateMode,
     verified: Option<&HashSet<String>>,
+    mine_state: Option<&crate::sector_desk::TickerMineState>,
 ) -> Vec<ScoredCandidate> {
     let mut candidates: Vec<ScoredCandidate> = Vec::new();
 
@@ -303,8 +304,16 @@ fn build_candidates(
         if bullish.is_empty() {
             continue;
         }
-        // Mine-cell blocking (§1): lit C09-06/C09-07 (polarity <= -0.25) ⇒ blocked.
-        if mine_cells_lit(heatmap, &risk) {
+        // Mine-cell blocking (§1): isolate C09-06/C09-07 per ticker when signals exist.
+        let mine_blocked = match mine_state {
+            Some(state) => {
+                let mut scoped = entry.clone();
+                scoped.risk_cells = risk.clone();
+                state.evaluate_entry(&scoped, heatmap).blocked
+            }
+            None => mine_cells_lit(heatmap, &risk),
+        };
+        if mine_blocked {
             continue;
         }
 
@@ -474,12 +483,49 @@ pub fn generate_recommended_picks_v2(
     pick_date: &str,
     verified_cells: Option<&HashSet<String>>,
 ) -> Vec<RecommendedPickDraft> {
+    generate_recommended_picks_with_mine_state(
+        heatmap,
+        tickers,
+        pricing,
+        briefing,
+        dart_check,
+        phase,
+        mode,
+        pick_date,
+        verified_cells,
+        None,
+    )
+}
+
+/// Same as [`generate_recommended_picks_v2`], with optional per-ticker mine state
+/// so untagged or unrelated `C09-06`/`C09-07` signals isolate strictly to named tickers.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_recommended_picks_with_mine_state(
+    heatmap: &Heatmap,
+    tickers: &[TickerMapEntry],
+    pricing: &HashMap<String, PickPricingMeta>,
+    briefing: Option<&OpenBotBriefing>,
+    dart_check: &FreshnessCheck,
+    phase: KstMarketPhase,
+    mode: GateMode,
+    pick_date: &str,
+    verified_cells: Option<&HashSet<String>>,
+    mine_state: Option<&crate::sector_desk::TickerMineState>,
+) -> Vec<RecommendedPickDraft> {
     // ④ Time lock + ② DART fail-closed: hard stop for entry picks.
     if !phase.allows_pick_generation() || !dart_check.allowed {
         return Vec::new();
     }
 
-    let candidates = build_candidates(heatmap, tickers, pricing, briefing, mode, verified_cells);
+    let candidates = build_candidates(
+        heatmap,
+        tickers,
+        pricing,
+        briefing,
+        mode,
+        verified_cells,
+        mine_state,
+    );
     let status = PickStatus::initial_for_phase(phase);
 
     let mut picks = Vec::new();
@@ -1284,5 +1330,60 @@ mod tests {
         assert_eq!(picks[0].ticker, "000660");
         assert_eq!(picks[1].rank_no, 2);
         assert_eq!(picks[1].ticker, "005930");
+    }
+
+    #[test]
+    fn isolated_mine_state_blocks_only_named_ticker_not_unrelated_equities() {
+        let mut heatmap = hm();
+        upd(&mut heatmap, "C03-02", 4, 2, 2, 0.7);
+        upd(&mut heatmap, "C06-01", 4, 2, 2, 0.7);
+        upd(&mut heatmap, "C09-06", 3, 1, 1, -1.0);
+        let tickers = vec![
+            entry("005930", "삼성전자", &["C03-02"], &["C09-06", "C09-07"]),
+            entry("003670", "포스코퓨처엠", &["C06-01"], &["C09-06", "C09-07"]),
+        ];
+        let mut px = HashMap::new();
+        for ticker in ["005930", "003670"] {
+            px.insert(
+                ticker.to_string(),
+                PickPricingMeta {
+                    last_price: 70_000.0,
+                    atr_pct: 0.025,
+                    quality_score: None,
+                },
+            );
+        }
+        let mine_signals = vec![cockpit_core::RawItemSignalRow {
+            item_hash: "mine-003670".to_string(),
+            site_id: "c09_krx_kind_today".to_string(),
+            category: "C09".to_string(),
+            route_tier: "T2_REA_PUBLIC_XHR".to_string(),
+            title: "[003670] 포스코퓨처엠 유증·CB 발행 공시".to_string(),
+            url: "https://kind.krx.co.kr/item".to_string(),
+            published_at: "2026-11-28T10:00:00Z".to_string(),
+            cell_ids_json: r#"["C09-06"]"#.to_string(),
+            ticker_hints_json: r#"["003670"]"#.to_string(),
+            polarity: -0.9,
+            trust_weight: 0.9,
+            quality_score: 90,
+            quality_grade: "A".to_string(),
+            cluster_u: 1,
+            ingested_at: "2026-11-28T10:01:00Z".to_string(),
+        }];
+        let mine_state = crate::sector_desk::TickerMineState::from_signals(&mine_signals, &tickers);
+        let picks = generate_recommended_picks_with_mine_state(
+            &heatmap,
+            &tickers,
+            &px,
+            None,
+            &dart_ok(),
+            KstMarketPhase::Active,
+            GateMode::Shadow,
+            "20261128",
+            None,
+            Some(&mine_state),
+        );
+        assert_eq!(picks.len(), 1);
+        assert_eq!(picks[0].ticker, "005930");
     }
 }
