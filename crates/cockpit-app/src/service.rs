@@ -263,12 +263,12 @@ impl CockpitService {
             heatmap.restore_from_rows(&existing_states, &existing_pins);
         }
 
-        // 6) OpenBot briefings (prioritize writable data_root, then resource_root).
+        // 6) OpenBot briefings (prioritize writable data_root; only fall back to resource_root when absent).
         let briefing = load_latest_briefing_across(&[
             paths.data_root.join("openbot"),
             paths.data_root.join("data/openbot"),
-            paths.resource_root.join("data/openbot"),
-        ]);
+        ])
+        .or_else(|| load_latest_briefing_across(&[paths.resource_root.join("data/openbot")]));
         if let Some(b) = &briefing {
             let _ = db.insert_openbot_briefing(
                 &format!("briefing_{}", b.briefing_date),
@@ -1257,12 +1257,14 @@ impl CockpitService {
     /// payloads, hot-reloads `self.briefing`, persists to DB, and recalculates
     /// recommendations when updated.
     pub fn reload_openbot_briefings(&self) -> Result<bool, String> {
-        let dirs = [
+        let primary_dirs = [
             self.data_root.join("openbot"),
             self.data_root.join("data").join("openbot"),
-            self.root.join("data").join("openbot"),
         ];
-        let Some(latest) = load_latest_briefing_across(&dirs) else {
+        let fallback_dirs = [self.root.join("data").join("openbot")];
+        let Some(latest) = load_latest_briefing_across(&primary_dirs)
+            .or_else(|| load_latest_briefing_across(&fallback_dirs))
+        else {
             return Ok(false);
         };
         let changed = {
