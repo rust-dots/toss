@@ -226,13 +226,13 @@ mod tests {
         let picks = vec![
             pick("005930", 1, JevAction::Buy, 100_000.0), // +4% → hit
             pick("042700", 2, JevAction::Buy, 200_000.0), // −1% → miss
-            pick("091160", 3, JevAction::Rotate, 50_000.0), // +2% → hit
+            pick("011070", 3, JevAction::Rotate, 50_000.0), // +2% → hit
             pick("035720", 4, JevAction::Sell, 30_000.0), // SELL: neither hit nor miss
         ];
         let cl = closes(&[
             ("005930", 104_000.0),
             ("042700", 198_000.0),
-            ("091160", 51_000.0),
+            ("011070", 51_000.0),
             ("035720", 27_000.0),
         ]);
         let (recs, sum) = score_picks(&picks, &cl);

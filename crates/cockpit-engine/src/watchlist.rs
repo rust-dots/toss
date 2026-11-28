@@ -127,7 +127,7 @@ mod tests {
     fn no_lit_cells_is_none() {
         let hm = Heatmap::new();
         let e = holding("005930", &["C01-03", "C02-03"]);
-        let ev = evaluate_holding_risks(&e, &hm, Some("091160"));
+        let ev = evaluate_holding_risks(&e, &hm, Some("000660"));
         assert_eq!(ev.alert_level, "NONE");
         assert!(ev.risk_cells_alerting.is_empty());
         assert!(ev.replace_hint_ticker.is_none());
@@ -139,19 +139,19 @@ mod tests {
         let mut hm = Heatmap::new();
         upd(&mut hm, "C01-03", 5, 2, 1, -0.8);
         let e = holding("005930", &["C01-03", "C02-03", "C02-08"]);
-        let ev = evaluate_holding_risks(&e, &hm, Some("091160"));
+        let ev = evaluate_holding_risks(&e, &hm, Some("000660"));
         assert_eq!(ev.alert_level, "WATCH");
         assert_eq!(ev.last_alert_cell.as_deref(), Some("C01-03"));
 
         upd(&mut hm, "C02-03", 5, 2, 1, -0.5);
-        let ev = evaluate_holding_risks(&e, &hm, Some("091160"));
+        let ev = evaluate_holding_risks(&e, &hm, Some("000660"));
         assert_eq!(ev.alert_level, "WARN");
         assert_eq!(ev.risk_cells_alerting.len(), 2);
 
         upd(&mut hm, "C02-08", 5, 2, 1, -0.4);
-        let ev = evaluate_holding_risks(&e, &hm, Some("091160"));
+        let ev = evaluate_holding_risks(&e, &hm, Some("000660"));
         assert_eq!(ev.alert_level, "ALERT");
-        assert_eq!(ev.replace_hint_ticker.as_deref(), Some("091160"));
+        assert_eq!(ev.replace_hint_ticker.as_deref(), Some("000660"));
         assert!(ev.replace_hint_reason.unwrap().contains("갈아타기"));
     }
 
@@ -172,7 +172,7 @@ mod tests {
         let mut hm = Heatmap::new();
         upd(&mut hm, "C01-03", 5, 2, 2, 0.6);
         let e = holding("005930", &["C01-03"]);
-        let ev = evaluate_holding_risks(&e, &hm, Some("091160"));
+        let ev = evaluate_holding_risks(&e, &hm, Some("000660"));
         assert_eq!(ev.alert_level, "NONE");
     }
 
@@ -180,8 +180,8 @@ mod tests {
     fn hint_self_is_suppressed() {
         let mut hm = Heatmap::new();
         upd(&mut hm, "C01-03", 5, 2, 1, -0.8);
-        let e = holding("091160", &["C01-03"]);
-        let ev = evaluate_holding_risks(&e, &hm, Some("091160"));
+        let e = holding("000660", &["C01-03"]);
+        let ev = evaluate_holding_risks(&e, &hm, Some("000660"));
         assert_eq!(ev.alert_level, "WATCH");
         assert!(ev.replace_hint_ticker.is_none());
     }
@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn unknown_cell_strings_are_ignored() {
         let e = holding("005930", &["C99-99"]);
-        let ev = evaluate_holding_risks(&e, &Heatmap::new(), Some("091160"));
+        let ev = evaluate_holding_risks(&e, &Heatmap::new(), Some("000660"));
         assert_eq!(ev.alert_level, "NONE");
     }
 }

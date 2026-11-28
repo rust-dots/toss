@@ -1,7 +1,7 @@
 //! Radial Intelligence Cockpit — Tauri v2 desktop shell.
 //!
 //! Boots the Wave-2 `cockpit-app` integration runtime in-process and exposes
-//! 20 IPC commands (17 read-only/watch-only commands plus 3 human-confirmed
+//! 22 IPC commands (19 read-only/watch-only commands plus 3 human-confirmed
 //! manual Toss OpenAPI commands) matching `ui/src/api/client.ts` (snake_case
 //! args, same JSON shapes as the axum HTTP contract).
 //!
@@ -199,28 +199,7 @@ fn get_recommended_picks(service: ServiceState, date: Option<String>) -> Result<
     let picks = if date == today {
         service.picks_json_value()
     } else {
-        service.db.lock().unwrap().list_rich_picks_for_date(&date)
-            .map_err(|err| err.to_string())?.iter().map(|pick| json!({
-                "id": pick.id,
-                "pick_date": pick.pick_date,
-                "rank_no": pick.rank,
-                "ticker": pick.ticker,
-                "name_ko": pick.company_name,
-                "jev_action": pick.verdict,
-                "trace_cells": pick.evidence_cells.split(',').filter(|cell| !cell.is_empty()).collect::<Vec<_>>(),
-                "catalyst_summary_ko": pick.catalyst_summary_ko,
-                "entry_price_guide": pick.reference_price_low,
-                "take_profit_guide": pick.take_profit_guide,
-                "stop_loss_guide": pick.stop_loss_guide,
-                "confidence": pick.confidence,
-                "dart_fresh": pick.dart_fresh,
-                "gate_ok": pick.gate_ok,
-                "mine_cells_clear": pick.mine_cells_clear,
-                "status": pick.status,
-                "forward_score": pick.forward_score,
-                "scored_at": pick.scored_at,
-                "scored_result": pick.scored_result,
-            })).collect()
+        service.historical_picks_json(&date)
     };
     Ok(json!({
         "ok": true,
@@ -786,6 +765,22 @@ fn get_sector_desk(service: ServiceState, sector: Option<String>) -> Result<Valu
 }
 
 #[tauri::command(rename_all = "snake_case")]
+async fn get_account_summary(service: State<'_, Arc<CockpitService>>) -> Result<Value, String> {
+    Ok(service.account_summary_json().await)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn save_toss_credentials(
+    service: State<'_, Arc<CockpitService>>,
+    body: IpcJsonBody,
+) -> Result<Value, String> {
+    service
+        .save_toss_credentials_json(&body.0)
+        .await
+        .map_err(|err| err.error)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 async fn get_toss_order_readiness(
     service: State<'_, Arc<CockpitService>>,
     symbol: Option<String>,
@@ -842,13 +837,15 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         get_holding_playbooks,
         get_cell_evidence,
         get_sector_desk,
+        get_account_summary,
+        save_toss_credentials,
         get_toss_order_readiness,
         submit_manual_order,
         cancel_manual_order,
     ]
 }
 
-/// Builds the Tauri application with all 20 desktop IPC commands registered.
+/// Builds the Tauri application with all 22 desktop IPC commands registered.
 pub fn run() {
     tauri::Builder::default()
         .setup(setup_service)
@@ -861,7 +858,7 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// Contract guard: only the 17 read/watch commands and the 3 explicit
+    /// Contract guard: only the 19 read/watch commands and the 3 explicit
     /// human-confirmed manual Toss commands may ever appear in this crate's
     /// handler registration.
     #[test]
@@ -884,6 +881,8 @@ mod tests {
             "get_holding_playbooks",
             "get_cell_evidence",
             "get_sector_desk",
+            "get_account_summary",
+            "save_toss_credentials",
             "get_toss_order_readiness",
             "submit_manual_order",
             "cancel_manual_order",
@@ -893,7 +892,7 @@ mod tests {
             "submit_manual_order",
             "cancel_manual_order",
         ];
-        assert_eq!(ALLOWED.len(), 20);
+        assert_eq!(ALLOWED.len(), 22);
         let mut non_order_count = 0usize;
         let mut manual_order_count = 0usize;
         for name in ALLOWED {
@@ -911,7 +910,7 @@ mod tests {
                 non_order_count += 1;
             }
         }
-        assert_eq!(non_order_count, 17);
+        assert_eq!(non_order_count, 19);
         assert_eq!(manual_order_count, 3);
     }
 

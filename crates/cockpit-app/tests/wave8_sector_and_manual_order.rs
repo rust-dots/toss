@@ -561,7 +561,7 @@ async fn manual_order_five_layer_validation_enforced_when_keys_missing() {
     assert_eq!(status, 422);
     assert_eq!(err["error"], "tick_misaligned");
 
-    // ETF 069500 accepts 5-KRW tick 30,005 and proceeds past Layer 3 to Layer 4 (503).
+    // ETF 069500 is outside the KOSPI common universe, so the buy stops at 422.
     let (status, err) = post_json(
         &base,
         "/api/toss/manual-orders",
@@ -577,8 +577,8 @@ async fn manual_order_five_layer_validation_enforced_when_keys_missing() {
         }),
     )
     .await;
-    assert_eq!(status, 503);
-    assert_eq!(err["error"], "toss_keys_missing");
+    assert_eq!(status, 422);
+    assert_eq!(err["error"], "unsupported_instrument");
 
     // High value (>= 100M KRW) requires acknowledgement; > 3B KRW hard blocked.
     let (status, err) = post_json(
@@ -664,7 +664,7 @@ async fn manual_order_five_layer_validation_enforced_when_keys_missing() {
             "user_confirmed": true,
             "confirmed_at_ms": now_ms,
             "client_order_id": "w8b-mkt-unk",
-            "symbol": "123456",
+            "symbol": "000270",
             "side": "BUY",
             "order_type": "MARKET",
             "quantity": "1"
@@ -681,7 +681,7 @@ async fn manual_order_five_layer_validation_enforced_when_keys_missing() {
             "user_confirmed": true,
             "confirmed_at_ms": now_ms,
             "client_order_id": "w8b-unpriced-lim",
-            "symbol": "123456",
+            "symbol": "000270",
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": "1",
@@ -902,10 +902,13 @@ async fn mock_toss_roundtrip_shares_single_token_and_account_header() {
     let now_ms = active_time.timestamp_millis();
 
     // Exercise read-only client first, then manual order HTTP routes via the same service.
-    let quotes = service
+    let client = service
         .toss_rest
-        .as_ref()
-        .expect("toss_rest")
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("toss_rest");
+    let quotes = client
         .fetch_multi_quotes_readonly(&["005930".to_string()])
         .await
         .expect("readonly quotes");

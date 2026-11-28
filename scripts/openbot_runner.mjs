@@ -14,7 +14,6 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const COCKPIT = "http://127.0.0.1:8787";
 const MINE_IDS = ["C09-06", "C09-07"];
-const KOSDAQ = new Set(["247540", "196170", "035760"]);
 const ATR_PERIOD = 14;
 const LOOKBACK_MS = 72 * 60 * 60 * 1000;
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -131,8 +130,14 @@ async function loadMarket(args, universe) {
   return { snapshot, cells, evidence, referenceTime };
 }
 
+function cellVerified(cell) {
+  if (!cell || cell.collection_status == null) return true;
+  return cell.collection_status === "VERIFIED_LIVE";
+}
+
 function positiveCellScore(id, market) {
   const cell = market.cells.get(id);
+  if (!cellVerified(cell)) return 0;
   if (!recentCell(cell, market.referenceTime)) return 0;
   const evidence = market.evidence.get(id) ?? [];
   if (id.startsWith("C10-") && !["LIVE_TOSS", "PUBLIC_DELAYED", "PUBLIC_KRX"].includes(market.snapshot?.market_data_mode) &&
@@ -147,6 +152,7 @@ function positiveCellScore(id, market) {
 
 function adverseCellScore(id, market) {
   const cell = market.cells.get(id);
+  if (!cellVerified(cell)) return 0;
   if (!recentCell(cell, market.referenceTime) || !(cell.polarity <= -0.25)) return 0;
   return clamp(cell.attention_score ?? cell.score ?? 0, 0, 1) * clamp(-cell.polarity, 0, 1);
 }
@@ -213,7 +219,7 @@ function rankUniverse(universe, market, titles) {
 }
 
 function yahooSymbol(ticker) {
-  return `${ticker}.${KOSDAQ.has(ticker) ? "KQ" : "KS"}`;
+  return `${ticker}.KS`;
 }
 
 function yahooPrice(result, cutoffDate) {
@@ -361,11 +367,13 @@ async function main() {
   const date = args.date ?? today;
   const catalog = readJson(path.join(ROOT, "config", "cell_catalog.json"));
   const tickerMap = readJson(path.join(ROOT, "config", "ticker_cell_map.json"));
-  const universe = [...tickerMap.equities, ...list(tickerMap.etfs_zero_commission_seed)];
+  const blueChips = readJson(path.join(ROOT, "config", "kospi_blue_chips.json"));
+  const allowed = new Set(list(blueChips.names).map((row) => row.ticker));
+  const universe = tickerMap.equities.filter((row) => row.kind !== "ETF" && allowed.has(row.ticker));
   const titles = new Map(catalog.cells.map((cell) => [cell.cell_id, cell.title_ko]));
   const market = await loadMarket(args, universe);
   const { ranked, rejected } = rankUniverse(universe, market, titles);
-  const candidates = await mapConcurrent(ranked.slice(0, 10), 5, async ({ row, catalysts, pick, score }) => {
+  const candidates = await mapConcurrent(ranked.slice(0, 2), 5, async ({ row, catalysts, pick, score }) => {
     const catalystCells = catalysts.map(([id]) => id).filter((id) => titles.has(id));
     const refs = uniqueHeadlines(catalystCells.flatMap((id) => market.evidence.get(id) ?? []), 6);
     return {

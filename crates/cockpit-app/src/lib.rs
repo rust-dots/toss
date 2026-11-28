@@ -10,6 +10,7 @@
 //! this crate.
 
 pub mod background;
+pub mod cell_truth;
 pub mod server;
 pub mod service;
 

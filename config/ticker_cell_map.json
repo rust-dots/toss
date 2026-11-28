@@ -4,94 +4,88 @@
   "usage_notes": [
     "toss_symbol_hint: KR7xxxxxxxxxx 는 국내 상장 증권 표준코드(ISIN, KR7 + 6자리 단축코드 + 00 + Luhn 체크디지트). 토스 OpenAPI 실전 호출에는 대부분 6자리 단축코드(symbols=005930 등)가 사용되며, 항목별 note 에 실측 근거를 적었다.",
     "bullish_cells/risk_cells 는 config/cell_catalog.json 의 cell_id 규약(C01-01 ~ C10-10)을 따른다. risk_cells 는 set_focus_holding 경계 감시(설계서 §4 ③) 대상이다.",
-    "dart_corp_code_hint 는 공시대상회사 8자리 고유번호 힌트이며, 본 항목 확인 근거는 docs/reports/abuji_data_contracts.md 부록의 검증 로그를 따른다. ETF 는 상장주체(운용사)가 아닌 구성 종목 공시 대상이므로 null 로 둔다.",
-    "sector_window: 대표 연결 창(C01~C10)."
+    "dart_corp_code_hint 는 공시대상회사 8자리 고유번호 힌트이다. 미확인 종목은 null 이며, null 만으로 추천 대상에서 빠지지 않는다.",
+    "sector_window: 대표 연결 창(C01~C09). 유니버스는 KOSPI 보통주만 담는다. ETF/ETN/우선주/KOSDAQ/스팩은 없다.",
+    "kind 는 항상 EQUITY 이다. etfs_zero_commission_seed 는 비어 있다."
   ],
   "equities": [
     {
-      "ticker": "005930",
-      "name_ko": "삼성전자",
-      "isin_hint": "KR7005930003",
-      "sector_window": "C03",
-      "bullish_cells": ["C03-01", "C03-02", "C03-03", "C03-04", "C10-03", "C10-04"],
-      "risk_cells": ["C01-03", "C01-08", "C02-03", "C02-08", "C09-08", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00126380",
-      "toss_symbol_hint": "KR7005930003 또는 단축코드 005930",
-      "note": "ISIN 실측·DART corp_code 실측(공식 가이드 예시) 확정."
+      "ticker": "015760",
+      "name_ko": "한국전력",
+      "isin_hint": null,
+      "sector_window": "C01",
+      "bullish_cells": [
+        "C01-01",
+        "C01-02",
+        "C01-03",
+        "C01-04",
+        "C01-05",
+        "C01-06",
+        "C01-07",
+        "C01-08",
+        "C01-09",
+        "C01-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "015760",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
     },
     {
-      "ticker": "000660",
-      "name_ko": "SK하이닉스",
-      "isin_hint": "KR7000660001",
-      "sector_window": "C03",
-      "bullish_cells": ["C03-02", "C03-03", "C03-07", "C03-08", "C10-06", "C10-07"],
-      "risk_cells": ["C01-03", "C01-08", "C02-03", "C02-08", "C09-08", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00164779",
-      "toss_symbol_hint": "KR7000660001 또는 단축코드 000660",
-      "note": "DART corp_code 실측(공식 문서·오픈소스 예시 반복 확인)."
-    },
-    {
-      "ticker": "042700",
-      "name_ko": "한미반도체",
-      "isin_hint": "KR7042700005",
-      "sector_window": "C03",
-      "bullish_cells": ["C03-02", "C03-06", "C03-07", "C09-02", "C09-09"],
-      "risk_cells": ["C01-03", "C01-08", "C02-03", "C09-08", "C10-10", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00161383",
-      "toss_symbol_hint": "KR7042700005 또는 단축코드 042700",
-      "note": "DART corp_code 실측(공시 크롤링 표: 00161383 / 042700 한미반도체)."
-    },
-    {
-      "ticker": "267260",
-      "name_ko": "HD현대일렉트릭",
-      "isin_hint": "KR7267260008",
-      "sector_window": "C04",
-      "bullish_cells": ["C04-01", "C04-02", "C04-03", "C04-07", "C03-04"],
-      "risk_cells": ["C01-03", "C02-04", "C04-08", "C09-06", "C09-08", "C09-07"],
-      "dart_corp_code_hint": "01205851",
-      "toss_symbol_hint": "KR7267260008 또는 단축코드 267260",
-      "note": "DART selectPopup 실측(01205851 / 267260)."
-    },
-    {
-      "ticker": "034020",
-      "name_ko": "두산에너빌리티",
-      "isin_hint": "KR7034020008",
-      "sector_window": "C04",
-      "bullish_cells": ["C04-02", "C04-03", "C04-05", "C04-07", "C09-02"],
-      "risk_cells": ["C01-03", "C02-04", "C04-08", "C09-06", "C09-08", "C09-07"],
-      "dart_corp_code_hint": "00159616",
-      "toss_symbol_hint": "KR7034020008 또는 단축코드 034020",
-      "note": "DART selectPopup 실측(00159616 / 034020)."
-    },
-    {
-      "ticker": "009540",
-      "name_ko": "HD한국조선해양",
-      "isin_hint": "KR7009540006",
-      "sector_window": "C05",
-      "bullish_cells": ["C05-01", "C05-02", "C05-03", "C05-04", "C09-02"],
-      "risk_cells": ["C01-03", "C02-01", "C02-04", "C04-08", "C09-08", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00164830",
-      "toss_symbol_hint": "KR7009540006 또는 단축코드 009540",
-      "note": "DART selectPopup 실측(00164830 / 009540)."
-    },
-    {
-      "ticker": "005380",
-      "name_ko": "현대차",
-      "isin_hint": "KR7005380001",
-      "sector_window": "C05",
-      "bullish_cells": ["C05-05", "C05-06", "C09-05", "C09-09", "C01-03"],
-      "risk_cells": ["C01-03", "C01-07", "C02-04", "C05-04", "C09-08", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00164742",
-      "toss_symbol_hint": "KR7005380001 또는 단축코드 005380",
-      "note": "DART corp_code 실측(공식 예시 반복 확인)."
+      "ticker": "028260",
+      "name_ko": "삼성물산",
+      "isin_hint": null,
+      "sector_window": "C01",
+      "bullish_cells": [
+        "C01-01",
+        "C01-02",
+        "C01-03",
+        "C01-04",
+        "C01-05",
+        "C01-06",
+        "C01-07",
+        "C01-08",
+        "C01-09",
+        "C01-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "028260",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
     },
     {
       "ticker": "012450",
       "name_ko": "한화에어로스페이스",
       "isin_hint": "KR7012450003",
       "sector_window": "C02",
-      "bullish_cells": ["C02-06", "C02-07", "C05-07", "C09-02", "C09-09"],
-      "risk_cells": ["C01-03", "C01-08", "C02-03", "C02-04", "C09-08", "C09-06", "C09-07"],
+      "bullish_cells": [
+        "C02-06",
+        "C02-07",
+        "C05-07",
+        "C09-02",
+        "C09-09"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C01-08",
+        "C02-03",
+        "C02-04",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
       "dart_corp_code_hint": "00126566",
       "toss_symbol_hint": "KR7012450003 또는 단축코드 012450",
       "note": "DART corp_code 실측(공시 크롤링 표: 00126566 / 012450 한화에어로스페이스)."
@@ -101,107 +95,231 @@
       "name_ko": "현대로템",
       "isin_hint": "KR7064350004",
       "sector_window": "C02",
-      "bullish_cells": ["C02-06", "C05-07", "C09-02", "C09-09", "C10-07"],
-      "risk_cells": ["C01-03", "C01-08", "C02-03", "C09-08", "C10-10", "C09-06", "C09-07"],
+      "bullish_cells": [
+        "C02-06",
+        "C05-07",
+        "C09-02",
+        "C09-09",
+        "C10-07"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C01-08",
+        "C02-03",
+        "C09-08",
+        "C10-10",
+        "C09-06",
+        "C09-07"
+      ],
       "dart_corp_code_hint": "00302926",
       "toss_symbol_hint": "KR7064350004 또는 단축코드 064350",
       "note": "Yahoo Chart 실측(064350 / HYUNDAI ROTEM / 62,700원, ISIN KR7064350004). 정식 단축코드는 064350. 구 051630은 ChinYangChem(4,860원)이라 레거시 별칭으로만 정규화한다. 기존 dart_corp_code_hint 00302926은 구 단축코드 051630 실측이므로 CORPCODE.xml 재대조가 필요하다."
     },
     {
-      "ticker": "247540",
-      "name_ko": "에코프로비엠",
-      "isin_hint": "KR7247540008",
-      "sector_window": "C06",
-      "bullish_cells": ["C06-04", "C06-03", "C06-05", "C06-06", "C09-02"],
-      "risk_cells": ["C01-03", "C06-01", "C06-02", "C09-06", "C09-08", "C09-07"],
-      "dart_corp_code_hint": "01160363",
-      "toss_symbol_hint": "KR7247540008 또는 단축코드 247540",
-      "note": "DART 정기공시 검색 URL 실측(naviCrpCik=01160363 / 에코프로비엠)."
+      "ticker": "047810",
+      "name_ko": "한국항공우주",
+      "isin_hint": null,
+      "sector_window": "C02",
+      "bullish_cells": [
+        "C02-01",
+        "C02-02",
+        "C02-03",
+        "C02-04",
+        "C02-05",
+        "C02-06",
+        "C02-07",
+        "C02-08",
+        "C02-09",
+        "C02-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "047810",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
     },
     {
-      "ticker": "373220",
-      "name_ko": "LG에너지솔루션",
-      "isin_hint": "KR7373220003",
-      "sector_window": "C06",
-      "bullish_cells": ["C06-03", "C06-06", "C06-02", "C09-02", "C10-04"],
-      "risk_cells": ["C01-03", "C06-01", "C06-02", "C09-06", "C09-08", "C09-07"],
-      "dart_corp_code_hint": "01515323",
-      "toss_symbol_hint": "KR7373220003 또는 단축코드 373220",
-      "note": "DART corp_code 실측(공시 크롤링 표: 01515323 / 373220 LG에너지솔루션)."
+      "ticker": "005930",
+      "name_ko": "삼성전자",
+      "isin_hint": "KR7005930003",
+      "sector_window": "C03",
+      "bullish_cells": [
+        "C03-01",
+        "C03-02",
+        "C03-03",
+        "C03-04",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C01-08",
+        "C02-03",
+        "C02-08",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00126380",
+      "toss_symbol_hint": "KR7005930003 또는 단축코드 005930",
+      "note": "ISIN 실측·DART corp_code 실측(공식 가이드 예시) 확정."
     },
     {
-      "ticker": "196170",
-      "name_ko": "알테오젠",
-      "isin_hint": "KR7196170005",
-      "sector_window": "C07",
-      "bullish_cells": ["C07-02", "C07-03", "C07-01", "C09-02", "C09-09"],
-      "risk_cells": ["C01-03", "C07-01", "C09-06", "C09-07", "C09-08"],
-      "dart_corp_code_hint": "00989619",
-      "toss_symbol_hint": "KR7196170005 또는 단축코드 196170",
-      "note": "DART selectPopup 실측(00989619 / 196170). 알테오젠은 과거 CB 발행 이력이 있어 C09-06 지뢰 감시 필수."
+      "ticker": "000660",
+      "name_ko": "SK하이닉스",
+      "isin_hint": "KR7000660001",
+      "sector_window": "C03",
+      "bullish_cells": [
+        "C03-02",
+        "C03-03",
+        "C03-07",
+        "C03-08",
+        "C10-06",
+        "C10-07"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C01-08",
+        "C02-03",
+        "C02-08",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00164779",
+      "toss_symbol_hint": "KR7000660001 또는 단축코드 000660",
+      "note": "DART corp_code 실측(공식 문서·오픈소스 예시 반복 확인)."
     },
     {
-      "ticker": "207940",
-      "name_ko": "삼성바이오로직스",
-      "isin_hint": "KR7207940008",
-      "sector_window": "C07",
-      "bullish_cells": ["C07-02", "C07-05", "C07-04", "C09-02", "C09-09"],
-      "risk_cells": ["C01-03", "C01-07", "C07-01", "C09-08", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00877059",
-      "toss_symbol_hint": "KR7207940008 또는 단축코드 207940",
-      "note": "DART corp_code 실측(공시 크롤링 표: 00877059 / 삼성바이오로직스)."
+      "ticker": "042700",
+      "name_ko": "한미반도체",
+      "isin_hint": "KR7042700005",
+      "sector_window": "C03",
+      "bullish_cells": [
+        "C03-02",
+        "C03-06",
+        "C03-07",
+        "C09-02",
+        "C09-09"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C01-08",
+        "C02-03",
+        "C09-08",
+        "C10-10",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00161383",
+      "toss_symbol_hint": "KR7042700005 또는 단축코드 042700",
+      "note": "DART corp_code 실측(공시 크롤링 표: 00161383 / 042700 한미반도체)."
     },
     {
-      "ticker": "090430",
-      "name_ko": "아모레퍼시픽",
-      "isin_hint": "KR7090430000",
-      "sector_window": "C07",
-      "bullish_cells": ["C07-07", "C07-10", "C09-01", "C09-09", "C01-03"],
-      "risk_cells": ["C01-03", "C02-04", "C07-07", "C09-08", "C10-10", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00583424",
-      "toss_symbol_hint": "KR7090430000 또는 단축코드 090430",
-      "note": "DART 실측(공시검색 selectKey 00583424 / 090430 아모레퍼시픽)."
+      "ticker": "000990",
+      "name_ko": "DB하이텍",
+      "isin_hint": "KR7000990003",
+      "sector_window": "C03",
+      "bullish_cells": [
+        "C03-03",
+        "C03-06",
+        "C09-01",
+        "C09-09"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-03",
+        "C02-08",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00136705",
+      "toss_symbol_hint": "KR7000990003 또는 단축코드 000990",
+      "note": "단축코드 000990 기준. corp_code 00136705 은 KRX 단축코드↔DART 대조표상 통용 힌트이며, 런타임에서 CORPCODE.xml 로 1회 재대조 후 확정 권장."
     },
     {
-      "ticker": "003230",
-      "name_ko": "삼양식품",
-      "isin_hint": "KR7003230000",
-      "sector_window": "C07",
-      "bullish_cells": ["C07-08", "C09-01", "C09-09", "C02-09", "C01-03"],
-      "risk_cells": ["C01-03", "C01-04", "C02-04", "C09-08", "C04-10", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00126955",
-      "toss_symbol_hint": "KR7003230000 또는 단축코드 003230",
-      "note": "DART selectPopup 실측(00126955 / 003230)."
+      "ticker": "009150",
+      "name_ko": "삼성전기",
+      "isin_hint": null,
+      "sector_window": "C03",
+      "bullish_cells": [
+        "C03-01",
+        "C03-02",
+        "C03-03",
+        "C03-04",
+        "C03-05",
+        "C03-06",
+        "C03-07",
+        "C03-08",
+        "C03-09",
+        "C03-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "009150",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
     },
     {
-      "ticker": "105560",
-      "name_ko": "KB금융",
-      "isin_hint": "KR7105560007",
-      "sector_window": "C08",
-      "bullish_cells": ["C08-01", "C08-03", "C08-04", "C08-05", "C10-04"],
-      "risk_cells": ["C01-02", "C01-08", "C08-06", "C08-07", "C09-08", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00688996",
-      "toss_symbol_hint": "KR7105560007 또는 단축코드 105560",
-      "note": "DART corp_code 실측(공시 크롤링 표: 00688996 / 105560 KB금융)."
-    },
-    {
-      "ticker": "138040",
-      "name_ko": "메리츠금융지주",
-      "isin_hint": "KR7138040001",
-      "sector_window": "C08",
-      "bullish_cells": ["C08-03", "C08-04", "C08-05", "C09-09", "C10-04"],
-      "risk_cells": ["C01-02", "C01-08", "C08-06", "C08-07", "C09-08", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00860332",
-      "toss_symbol_hint": "KR7138040001 또는 단축코드 138040",
-      "note": "DART selectPopup 실측(00860332 / 138040)."
+      "ticker": "011070",
+      "name_ko": "LG이노텍",
+      "isin_hint": null,
+      "sector_window": "C03",
+      "bullish_cells": [
+        "C03-01",
+        "C03-02",
+        "C03-03",
+        "C03-04",
+        "C03-05",
+        "C03-06",
+        "C03-07",
+        "C03-08",
+        "C03-09",
+        "C03-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "011070",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
     },
     {
       "ticker": "035420",
       "name_ko": "NAVER",
       "isin_hint": "KR7035420009",
       "sector_window": "C03",
-      "bullish_cells": ["C03-09", "C07-09", "C05-09", "C09-01", "C10-04"],
-      "risk_cells": ["C01-03", "C01-07", "C02-03", "C02-04", "C09-08", "C09-06", "C09-07"],
+      "bullish_cells": [
+        "C03-09",
+        "C07-09",
+        "C05-09",
+        "C09-01",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C01-07",
+        "C02-03",
+        "C02-04",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
       "dart_corp_code_hint": "00266961",
       "toss_symbol_hint": "KR7035420009 또는 단축코드 035420",
       "note": "DART corp_code 실측(공식 문서 예시: 00266961 / 035420 NAVER)."
@@ -211,85 +329,169 @@
       "name_ko": "카카오",
       "isin_hint": "KR7035720002",
       "sector_window": "C03",
-      "bullish_cells": ["C03-09", "C07-09", "C08-09", "C09-01", "C10-04"],
-      "risk_cells": ["C01-03", "C01-07", "C02-03", "C09-06", "C09-08", "C09-07"],
+      "bullish_cells": [
+        "C03-09",
+        "C07-09",
+        "C08-09",
+        "C09-01",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C01-07",
+        "C02-03",
+        "C09-06",
+        "C09-08",
+        "C09-07"
+      ],
       "dart_corp_code_hint": "00258801",
       "toss_symbol_hint": "KR7035720002 또는 단축코드 035720",
       "note": "DART corp_code 실측(공식 문서 예시: 00258801 / 035720 카카오). 과거 CB 발행 이력 → C09-06 지뢰 감시 필수."
     },
     {
-      "ticker": "005490",
-      "name_ko": "POSCO홀딩스",
-      "isin_hint": "KR7005490008",
-      "sector_window": "C04",
-      "bullish_cells": ["C04-08", "C05-08", "C06-10", "C09-01", "C10-04"],
-      "risk_cells": ["C01-03", "C02-08", "C04-08", "C09-08", "C08-06", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00126186",
-      "toss_symbol_hint": "KR7005490008 또는 단축코드 005490",
-      "note": "DART corp_code 실측(공식 문서 예시: 00126186 / 005490 POSCO홀딩스)."
-    },
-    {
-      "ticker": "003670",
-      "name_ko": "포스코퓨처엠",
-      "isin_hint": "KR7003670002",
-      "sector_window": "C06",
-      "bullish_cells": ["C06-04", "C06-10", "C06-01", "C09-02", "C09-09"],
-      "risk_cells": ["C01-03", "C06-01", "C06-02", "C09-06", "C09-08", "C09-07"],
-      "dart_corp_code_hint": "00363040",
-      "toss_symbol_hint": "KR7003670002 또는 단축코드 003670",
-      "note": "단축코드 003670(공시 크롤링 표 '포스코퓨처엠' 계열 표기) 기준. corp_code 00363040 은 KRX 단축코드↔DART 대조표상 통용 힌트이며, 런타임에서 CORPCODE.xml 로 1회 재대조 후 확정 권장."
-    },
-    {
-      "ticker": "010120",
-      "name_ko": "LS ELECTRIC",
-      "isin_hint": "KR7010120009",
-      "sector_window": "C04",
-      "bullish_cells": ["C04-01", "C04-07", "C09-02", "C09-09", "C10-07"],
-      "risk_cells": ["C01-03", "C02-04", "C04-08", "C09-08", "C04-10", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00162350",
-      "toss_symbol_hint": "KR7010120009 또는 단축코드 010120",
-      "note": "단축코드 010120(LS전기→LS ELECTRIC) 기준. corp_code 00162350 은 KRX 단축코드↔DART 대조표상 통용 힌트이며, 런타임에서 CORPCODE.xml 로 1회 재대조 후 확정 권장."
-    },
-    {
-      "ticker": "005935",
-      "name_ko": "삼성전자우",
-      "isin_hint": "KR7005935004",
+      "ticker": "018260",
+      "name_ko": "삼성에스디에스",
+      "isin_hint": null,
       "sector_window": "C03",
-      "bullish_cells": ["C03-01", "C03-02", "C10-03"],
-      "risk_cells": ["C01-03", "C09-08", "C10-10", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00126380",
-      "toss_symbol_hint": "KR7005935004 또는 단축코드 005935 (주의: DART stock_code 목록에는 우선주가 누락될 수 있음 — corp_code 는 보통주와 동일 00126380)",
-      "note": "우선주는 DART corpCode stock_code 매칭이 실패할 수 있으므로(2026-10 기준 114종목 미해결), corp_code 를 보통주와 공유하되 검증 게이트에서 stock_code 매칭 실패를 '차단'이 아니라 '확인 필요'로 처리해야 한다."
+      "bullish_cells": [
+        "C03-01",
+        "C03-02",
+        "C03-03",
+        "C03-04",
+        "C03-05",
+        "C03-06",
+        "C03-07",
+        "C03-08",
+        "C03-09",
+        "C03-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "018260",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
     },
     {
-      "ticker": "000990",
-      "name_ko": "DB하이텍",
-      "isin_hint": "KR7000990003",
-      "sector_window": "C03",
-      "bullish_cells": ["C03-03", "C03-06", "C09-01", "C09-09"],
-      "risk_cells": ["C01-03", "C02-03", "C02-08", "C09-08", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00136705",
-      "toss_symbol_hint": "KR7000990003 또는 단축코드 000990",
-      "note": "단축코드 000990 기준. corp_code 00136705 은 KRX 단축코드↔DART 대조표상 통용 힌트이며, 런타임에서 CORPCODE.xml 로 1회 재대조 후 확정 권장."
+      "ticker": "267260",
+      "name_ko": "HD현대일렉트릭",
+      "isin_hint": "KR7267260008",
+      "sector_window": "C04",
+      "bullish_cells": [
+        "C04-01",
+        "C04-02",
+        "C04-03",
+        "C04-07",
+        "C03-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-04",
+        "C04-08",
+        "C09-06",
+        "C09-08",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "01205851",
+      "toss_symbol_hint": "KR7267260008 또는 단축코드 267260",
+      "note": "DART selectPopup 실측(01205851 / 267260)."
+    },
+    {
+      "ticker": "034020",
+      "name_ko": "두산에너빌리티",
+      "isin_hint": "KR7034020008",
+      "sector_window": "C04",
+      "bullish_cells": [
+        "C04-02",
+        "C04-03",
+        "C04-05",
+        "C04-07",
+        "C09-02"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-04",
+        "C04-08",
+        "C09-06",
+        "C09-08",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00159616",
+      "toss_symbol_hint": "KR7034020008 또는 단축코드 034020",
+      "note": "DART selectPopup 실측(00159616 / 034020)."
     },
     {
       "ticker": "298040",
       "name_ko": "효성중공업",
       "isin_hint": "KR7298040005",
       "sector_window": "C04",
-      "bullish_cells": ["C04-01", "C04-03", "C04-02", "C09-02", "C09-09"],
-      "risk_cells": ["C01-03", "C02-04", "C04-08", "C09-06", "C09-08", "C09-07"],
+      "bullish_cells": [
+        "C04-01",
+        "C04-03",
+        "C04-02",
+        "C09-02",
+        "C09-09"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-04",
+        "C04-08",
+        "C09-06",
+        "C09-08",
+        "C09-07"
+      ],
       "dart_corp_code_hint": "00389090",
       "toss_symbol_hint": "KR7298040005 또는 단축코드 298040",
       "note": "단축코드 298040 기준. corp_code 00389090 은 KRX 단축코드↔DART 대조표상 통용 힌트이며, 런타임에서 CORPCODE.xml 로 1회 재대조 후 확정 권장. 과거 CB/유증 이력 → C09-06 감시 필수."
+    },
+    {
+      "ticker": "010120",
+      "name_ko": "LS ELECTRIC",
+      "isin_hint": "KR7010120009",
+      "sector_window": "C04",
+      "bullish_cells": [
+        "C04-01",
+        "C04-07",
+        "C09-02",
+        "C09-09",
+        "C10-07"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-04",
+        "C04-08",
+        "C09-08",
+        "C04-10",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00162350",
+      "toss_symbol_hint": "KR7010120009 또는 단축코드 010120",
+      "note": "단축코드 010120(LS전기→LS ELECTRIC) 기준. corp_code 00162350 은 KRX 단축코드↔DART 대조표상 통용 힌트이며, 런타임에서 CORPCODE.xml 로 1회 재대조 후 확정 권장."
     },
     {
       "ticker": "006260",
       "name_ko": "LS",
       "isin_hint": "KR7006260004",
       "sector_window": "C04",
-      "bullish_cells": ["C04-01", "C04-08", "C09-02", "C09-09"],
-      "risk_cells": ["C01-03", "C02-04", "C04-08", "C09-08", "C09-06", "C09-07"],
+      "bullish_cells": [
+        "C04-01",
+        "C04-08",
+        "C09-02",
+        "C09-09"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-04",
+        "C04-08",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
       "dart_corp_code_hint": "00453422",
       "toss_symbol_hint": "KR7006260004 또는 단축코드 006260",
       "note": "Yahoo Chart 실측(006260 / LS / 167,500원, ISIN KR7006260004). 정식 단축코드는 006260. 구 051900은 LG생활건강(LG H&H, 252,500원)이라 레거시 별칭으로만 정규화한다. 기존 dart_corp_code_hint 00453422는 구 단축코드 051900 힌트이므로 CORPCODE.xml 재대조가 필요하다."
@@ -299,167 +501,1350 @@
       "name_ko": "대한전선",
       "isin_hint": "KR7001440003",
       "sector_window": "C04",
-      "bullish_cells": ["C04-01", "C04-06", "C09-02", "C09-09"],
-      "risk_cells": ["C01-03", "C02-04", "C04-08", "C09-08", "C09-06", "C09-07"],
+      "bullish_cells": [
+        "C04-01",
+        "C04-06",
+        "C09-02",
+        "C09-09"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-04",
+        "C04-08",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
       "dart_corp_code_hint": "00139121",
       "toss_symbol_hint": "KR7001440003 또는 단축코드 001440",
       "note": "단축코드 001440 기준. corp_code 00139121 은 KRX 단축코드↔DART 대조표상 통용 힌트이며, 런타임에서 CORPCODE.xml 로 1회 재대조 후 확정 권장."
     },
     {
-      "ticker": "009830",
-      "name_ko": "한화솔루션",
-      "isin_hint": "KR7009830002",
-      "sector_window": "C06",
-      "bullish_cells": ["C06-01", "C06-04", "C06-10", "C09-02", "C09-09"],
-      "risk_cells": ["C01-03", "C06-01", "C02-08", "C09-06", "C09-08", "C09-07"],
-      "dart_corp_code_hint": "00138279",
-      "toss_symbol_hint": "KR7009830002 또는 단축코드 009830",
-      "note": "DART corp_code 실측(공시 크롤링 표: 00138279 / 한화솔루션)."
+      "ticker": "005490",
+      "name_ko": "POSCO홀딩스",
+      "isin_hint": "KR7005490008",
+      "sector_window": "C04",
+      "bullish_cells": [
+        "C04-08",
+        "C05-08",
+        "C06-10",
+        "C09-01",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-08",
+        "C04-08",
+        "C09-08",
+        "C08-06",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00126186",
+      "toss_symbol_hint": "KR7005490008 또는 단축코드 005490",
+      "note": "DART corp_code 실측(공식 문서 예시: 00126186 / 005490 POSCO홀딩스)."
     },
     {
-      "ticker": "017670",
-      "name_ko": "SK텔레콤",
-      "isin_hint": "KR7017670003",
-      "sector_window": "C08",
-      "bullish_cells": ["C08-08", "C08-05", "C09-09", "C10-04"],
-      "risk_cells": ["C01-02", "C08-06", "C09-08", "C08-06", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00159023",
-      "toss_symbol_hint": "KR7017670003 또는 단축코드 017670",
-      "note": "DART corp_code 실측(00159023 / SK텔레콤). 정식 단축코드는 017670(isin KR7017670003). 구 032350 표기는 레거시 별칭으로만 정규화한다."
+      "ticker": "004020",
+      "name_ko": "현대제철",
+      "isin_hint": null,
+      "sector_window": "C04",
+      "bullish_cells": [
+        "C04-01",
+        "C04-02",
+        "C04-03",
+        "C04-04",
+        "C04-05",
+        "C04-06",
+        "C04-07",
+        "C04-08",
+        "C04-09",
+        "C04-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "004020",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "010130",
+      "name_ko": "고려아연",
+      "isin_hint": null,
+      "sector_window": "C04",
+      "bullish_cells": [
+        "C04-01",
+        "C04-02",
+        "C04-03",
+        "C04-04",
+        "C04-05",
+        "C04-06",
+        "C04-07",
+        "C04-08",
+        "C04-09",
+        "C04-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "010130",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "010950",
+      "name_ko": "S-Oil",
+      "isin_hint": null,
+      "sector_window": "C04",
+      "bullish_cells": [
+        "C04-01",
+        "C04-02",
+        "C04-03",
+        "C04-04",
+        "C04-05",
+        "C04-06",
+        "C04-07",
+        "C04-08",
+        "C04-09",
+        "C04-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "010950",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "009540",
+      "name_ko": "HD한국조선해양",
+      "isin_hint": "KR7009540006",
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C05-04",
+        "C09-02"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-01",
+        "C02-04",
+        "C04-08",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00164830",
+      "toss_symbol_hint": "KR7009540006 또는 단축코드 009540",
+      "note": "DART selectPopup 실측(00164830 / 009540)."
     },
     {
       "ticker": "329180",
       "name_ko": "HD현대중공업",
       "isin_hint": "KR7329180008",
       "sector_window": "C05",
-      "bullish_cells": ["C05-01", "C05-02", "C05-03", "C09-02", "C09-09"],
-      "risk_cells": ["C01-03", "C02-01", "C02-04", "C09-08", "C09-06", "C09-07"],
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C09-02",
+        "C09-09"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-01",
+        "C02-04",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
       "dart_corp_code_hint": "00126478",
       "toss_symbol_hint": "KR7329180008 또는 단축코드 329180",
       "note": "DART corp_code 실측(공시 크롤링 표: 00126478 / 삼성중공업 계열 표기 — HD현대중공업 329180 은 2023 사명변경 전 삼성중공업 corp_code 이며 DART 실측 계열 자료와 일치)."
     },
     {
-      "ticker": "035760",
-      "name_ko": "CJ ENM",
-      "isin_hint": "KR7035760009",
+      "ticker": "042660",
+      "name_ko": "한화오션",
+      "isin_hint": null,
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C05-04",
+        "C05-05",
+        "C05-06",
+        "C05-07",
+        "C05-08",
+        "C05-09",
+        "C05-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "042660",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "010140",
+      "name_ko": "삼성중공업",
+      "isin_hint": null,
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C05-04",
+        "C05-05",
+        "C05-06",
+        "C05-07",
+        "C05-08",
+        "C05-09",
+        "C05-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "010140",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "011200",
+      "name_ko": "HMM",
+      "isin_hint": null,
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C05-04",
+        "C05-05",
+        "C05-06",
+        "C05-07",
+        "C05-08",
+        "C05-09",
+        "C05-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "011200",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "005380",
+      "name_ko": "현대차",
+      "isin_hint": "KR7005380001",
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-05",
+        "C05-06",
+        "C09-05",
+        "C09-09",
+        "C01-03"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C01-07",
+        "C02-04",
+        "C05-04",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00164742",
+      "toss_symbol_hint": "KR7005380001 또는 단축코드 005380",
+      "note": "DART corp_code 실측(공식 예시 반복 확인)."
+    },
+    {
+      "ticker": "000270",
+      "name_ko": "기아",
+      "isin_hint": null,
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C05-04",
+        "C05-05",
+        "C05-06",
+        "C05-07",
+        "C05-08",
+        "C05-09",
+        "C05-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "000270",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "012330",
+      "name_ko": "현대모비스",
+      "isin_hint": null,
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C05-04",
+        "C05-05",
+        "C05-06",
+        "C05-07",
+        "C05-08",
+        "C05-09",
+        "C05-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "012330",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "161390",
+      "name_ko": "한국타이어앤테크놀로지",
+      "isin_hint": null,
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C05-04",
+        "C05-05",
+        "C05-06",
+        "C05-07",
+        "C05-08",
+        "C05-09",
+        "C05-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "161390",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "241560",
+      "name_ko": "두산밥캣",
+      "isin_hint": null,
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C05-04",
+        "C05-05",
+        "C05-06",
+        "C05-07",
+        "C05-08",
+        "C05-09",
+        "C05-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "241560",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "003490",
+      "name_ko": "대한항공",
+      "isin_hint": null,
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C05-04",
+        "C05-05",
+        "C05-06",
+        "C05-07",
+        "C05-08",
+        "C05-09",
+        "C05-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "003490",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "047050",
+      "name_ko": "포스코인터내셔널",
+      "isin_hint": null,
+      "sector_window": "C05",
+      "bullish_cells": [
+        "C05-01",
+        "C05-02",
+        "C05-03",
+        "C05-04",
+        "C05-05",
+        "C05-06",
+        "C05-07",
+        "C05-08",
+        "C05-09",
+        "C05-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "047050",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "373220",
+      "name_ko": "LG에너지솔루션",
+      "isin_hint": "KR7373220003",
+      "sector_window": "C06",
+      "bullish_cells": [
+        "C06-03",
+        "C06-06",
+        "C06-02",
+        "C09-02",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C06-01",
+        "C06-02",
+        "C09-06",
+        "C09-08",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "01515323",
+      "toss_symbol_hint": "KR7373220003 또는 단축코드 373220",
+      "note": "DART corp_code 실측(공시 크롤링 표: 01515323 / 373220 LG에너지솔루션)."
+    },
+    {
+      "ticker": "006400",
+      "name_ko": "삼성SDI",
+      "isin_hint": null,
+      "sector_window": "C06",
+      "bullish_cells": [
+        "C06-01",
+        "C06-02",
+        "C06-03",
+        "C06-04",
+        "C06-05",
+        "C06-06",
+        "C06-07",
+        "C06-08",
+        "C06-09",
+        "C06-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "006400",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "051910",
+      "name_ko": "LG화학",
+      "isin_hint": null,
+      "sector_window": "C06",
+      "bullish_cells": [
+        "C06-01",
+        "C06-02",
+        "C06-03",
+        "C06-04",
+        "C06-05",
+        "C06-06",
+        "C06-07",
+        "C06-08",
+        "C06-09",
+        "C06-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "051910",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "003670",
+      "name_ko": "포스코퓨처엠",
+      "isin_hint": "KR7003670002",
+      "sector_window": "C06",
+      "bullish_cells": [
+        "C06-04",
+        "C06-10",
+        "C06-01",
+        "C09-02",
+        "C09-09"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C06-01",
+        "C06-02",
+        "C09-06",
+        "C09-08",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00363040",
+      "toss_symbol_hint": "KR7003670002 또는 단축코드 003670",
+      "note": "단축코드 003670(공시 크롤링 표 '포스코퓨처엠' 계열 표기) 기준. corp_code 00363040 은 KRX 단축코드↔DART 대조표상 통용 힌트이며, 런타임에서 CORPCODE.xml 로 1회 재대조 후 확정 권장."
+    },
+    {
+      "ticker": "096770",
+      "name_ko": "SK이노베이션",
+      "isin_hint": null,
+      "sector_window": "C06",
+      "bullish_cells": [
+        "C06-01",
+        "C06-02",
+        "C06-03",
+        "C06-04",
+        "C06-05",
+        "C06-06",
+        "C06-07",
+        "C06-08",
+        "C06-09",
+        "C06-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "096770",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "009830",
+      "name_ko": "한화솔루션",
+      "isin_hint": "KR7009830002",
+      "sector_window": "C06",
+      "bullish_cells": [
+        "C06-01",
+        "C06-04",
+        "C06-10",
+        "C09-02",
+        "C09-09"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C06-01",
+        "C02-08",
+        "C09-06",
+        "C09-08",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00138279",
+      "toss_symbol_hint": "KR7009830002 또는 단축코드 009830",
+      "note": "DART corp_code 실측(공시 크롤링 표: 00138279 / 한화솔루션)."
+    },
+    {
+      "ticker": "207940",
+      "name_ko": "삼성바이오로직스",
+      "isin_hint": "KR7207940008",
       "sector_window": "C07",
-      "bullish_cells": ["C07-09", "C09-01", "C09-09", "C10-07"],
-      "risk_cells": ["C01-03", "C09-08", "C10-10", "C09-06", "C09-07"],
-      "dart_corp_code_hint": "00261443",
-      "toss_symbol_hint": "KR7035760009 또는 단축코드 035760",
-      "note": "DART corp_code 실측(공시 크롤링 표: 00261443 / CJ 계열 표기). 런타임에서 CORPCODE.xml 재대조 권장."
+      "bullish_cells": [
+        "C07-02",
+        "C07-05",
+        "C07-04",
+        "C09-02",
+        "C09-09"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C01-07",
+        "C07-01",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00877059",
+      "toss_symbol_hint": "KR7207940008 또는 단축코드 207940",
+      "note": "DART corp_code 실측(공시 크롤링 표: 00877059 / 삼성바이오로직스)."
+    },
+    {
+      "ticker": "068270",
+      "name_ko": "셀트리온",
+      "isin_hint": null,
+      "sector_window": "C07",
+      "bullish_cells": [
+        "C07-01",
+        "C07-02",
+        "C07-03",
+        "C07-04",
+        "C07-05",
+        "C07-06",
+        "C07-07",
+        "C07-08",
+        "C07-09",
+        "C07-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "068270",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "090430",
+      "name_ko": "아모레퍼시픽",
+      "isin_hint": "KR7090430000",
+      "sector_window": "C07",
+      "bullish_cells": [
+        "C07-07",
+        "C07-10",
+        "C09-01",
+        "C09-09",
+        "C01-03"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C02-04",
+        "C07-07",
+        "C09-08",
+        "C10-10",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00583424",
+      "toss_symbol_hint": "KR7090430000 또는 단축코드 090430",
+      "note": "DART 실측(공시검색 selectKey 00583424 / 090430 아모레퍼시픽)."
+    },
+    {
+      "ticker": "051900",
+      "name_ko": "LG생활건강",
+      "isin_hint": null,
+      "sector_window": "C07",
+      "bullish_cells": [
+        "C07-01",
+        "C07-02",
+        "C07-03",
+        "C07-04",
+        "C07-05",
+        "C07-06",
+        "C07-07",
+        "C07-08",
+        "C07-09",
+        "C07-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "051900",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "003230",
+      "name_ko": "삼양식품",
+      "isin_hint": "KR7003230000",
+      "sector_window": "C07",
+      "bullish_cells": [
+        "C07-08",
+        "C09-01",
+        "C09-09",
+        "C02-09",
+        "C01-03"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C01-04",
+        "C02-04",
+        "C09-08",
+        "C04-10",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00126955",
+      "toss_symbol_hint": "KR7003230000 또는 단축코드 003230",
+      "note": "DART selectPopup 실측(00126955 / 003230)."
+    },
+    {
+      "ticker": "097950",
+      "name_ko": "CJ제일제당",
+      "isin_hint": null,
+      "sector_window": "C07",
+      "bullish_cells": [
+        "C07-01",
+        "C07-02",
+        "C07-03",
+        "C07-04",
+        "C07-05",
+        "C07-06",
+        "C07-07",
+        "C07-08",
+        "C07-09",
+        "C07-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "097950",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "271560",
+      "name_ko": "오리온",
+      "isin_hint": null,
+      "sector_window": "C07",
+      "bullish_cells": [
+        "C07-01",
+        "C07-02",
+        "C07-03",
+        "C07-04",
+        "C07-05",
+        "C07-06",
+        "C07-07",
+        "C07-08",
+        "C07-09",
+        "C07-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "271560",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "259960",
+      "name_ko": "크래프톤",
+      "isin_hint": null,
+      "sector_window": "C07",
+      "bullish_cells": [
+        "C07-01",
+        "C07-02",
+        "C07-03",
+        "C07-04",
+        "C07-05",
+        "C07-06",
+        "C07-07",
+        "C07-08",
+        "C07-09",
+        "C07-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "259960",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "352820",
+      "name_ko": "하이브",
+      "isin_hint": null,
+      "sector_window": "C07",
+      "bullish_cells": [
+        "C07-01",
+        "C07-02",
+        "C07-03",
+        "C07-04",
+        "C07-05",
+        "C07-06",
+        "C07-07",
+        "C07-08",
+        "C07-09",
+        "C07-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "352820",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "036570",
+      "name_ko": "엔씨소프트",
+      "isin_hint": null,
+      "sector_window": "C07",
+      "bullish_cells": [
+        "C07-01",
+        "C07-02",
+        "C07-03",
+        "C07-04",
+        "C07-05",
+        "C07-06",
+        "C07-07",
+        "C07-08",
+        "C07-09",
+        "C07-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "036570",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "251270",
+      "name_ko": "넷마블",
+      "isin_hint": null,
+      "sector_window": "C07",
+      "bullish_cells": [
+        "C07-01",
+        "C07-02",
+        "C07-03",
+        "C07-04",
+        "C07-05",
+        "C07-06",
+        "C07-07",
+        "C07-08",
+        "C07-09",
+        "C07-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "251270",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "105560",
+      "name_ko": "KB금융",
+      "isin_hint": "KR7105560007",
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-02",
+        "C01-08",
+        "C08-06",
+        "C08-07",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00688996",
+      "toss_symbol_hint": "KR7105560007 또는 단축코드 105560",
+      "note": "DART corp_code 실측(공시 크롤링 표: 00688996 / 105560 KB금융)."
+    },
+    {
+      "ticker": "055550",
+      "name_ko": "신한지주",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "055550",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "086790",
+      "name_ko": "하나금융지주",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "086790",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "316140",
+      "name_ko": "우리금융지주",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "316140",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "138040",
+      "name_ko": "메리츠금융지주",
+      "isin_hint": "KR7138040001",
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C09-09",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-02",
+        "C01-08",
+        "C08-06",
+        "C08-07",
+        "C09-08",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00860332",
+      "toss_symbol_hint": "KR7138040001 또는 단축코드 138040",
+      "note": "DART selectPopup 실측(00860332 / 138040)."
+    },
+    {
+      "ticker": "032830",
+      "name_ko": "삼성생명",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "032830",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "005940",
+      "name_ko": "NH투자증권",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "005940",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "006800",
+      "name_ko": "미래에셋증권",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "006800",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "071050",
+      "name_ko": "한국금융지주",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "071050",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "017670",
+      "name_ko": "SK텔레콤",
+      "isin_hint": "KR7017670003",
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-08",
+        "C08-05",
+        "C09-09",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-02",
+        "C08-06",
+        "C09-08",
+        "C08-06",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": "00159023",
+      "toss_symbol_hint": "KR7017670003 또는 단축코드 017670",
+      "note": "DART corp_code 실측(00159023 / SK텔레콤). 정식 단축코드는 017670(isin KR7017670003). 구 032350 표기는 레거시 별칭으로만 정규화한다."
+    },
+    {
+      "ticker": "030200",
+      "name_ko": "KT",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "030200",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "032640",
+      "name_ko": "LG유플러스",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "032640",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "003550",
+      "name_ko": "LG",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "003550",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "034730",
+      "name_ko": "SK",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "034730",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "000720",
+      "name_ko": "현대건설",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "000720",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
+    },
+    {
+      "ticker": "028050",
+      "name_ko": "삼성E&A",
+      "isin_hint": null,
+      "sector_window": "C08",
+      "bullish_cells": [
+        "C08-01",
+        "C08-02",
+        "C08-03",
+        "C08-04",
+        "C08-05",
+        "C08-06",
+        "C08-07",
+        "C08-08",
+        "C08-09",
+        "C08-10",
+        "C10-03",
+        "C10-04"
+      ],
+      "risk_cells": [
+        "C01-03",
+        "C09-06",
+        "C09-07"
+      ],
+      "dart_corp_code_hint": null,
+      "toss_symbol_hint": "028050",
+      "note": "KOSPI common stock. dart_corp_code_hint is null until a DART corp-code lookup is stored."
     }
   ],
-  "etfs_zero_commission_seed": [
-    {
-      "ticker": "091160",
-      "name_ko": "KODEX 반도체",
-      "isin_hint": "KR7091160002",
-      "sector_window": "C03",
-      "bullish_cells": ["C03-01", "C03-02", "C03-06", "C03-07", "C10-07"],
-      "risk_cells": ["C01-03", "C01-08", "C02-03", "C02-08", "C10-10"],
-      "dart_corp_code_hint": null,
-      "toss_symbol_hint": "KR7091160002 또는 단축코드 091160",
-      "note": "ISIN 실측(KR7091160002). 구성: 삼성전자/SK하이닉스/한미반도체/주성엔지니어링/이오테크닉스 등. 국내주식형 → 매매차익·증권거래세 0%(거래세 0% 섹터 ETF ROTATE 후보)."
-    },
-    {
-      "ticker": "471760",
-      "name_ko": "TIGER AI반도체핵심공정",
-      "isin_hint": "KR7471760009",
-      "sector_window": "C03",
-      "bullish_cells": ["C03-02", "C03-07", "C03-06", "C10-07", "C10-09"],
-      "risk_cells": ["C01-03", "C01-08", "C02-03", "C10-10"],
-      "dart_corp_code_hint": null,
-      "toss_symbol_hint": "KR7471760009 또는 단축코드 471760",
-      "note": "ISIN 실측(KR7471760009). HBM/후공정 중심 국내주식형."
-    },
-    {
-      "ticker": "487240",
-      "name_ko": "KODEX AI전력핵심설비",
-      "isin_hint": "KR7487240004",
-      "sector_window": "C04",
-      "bullish_cells": ["C04-01", "C04-07", "C03-04", "C09-02", "C10-07"],
-      "risk_cells": ["C01-03", "C02-04", "C04-08", "C10-10"],
-      "dart_corp_code_hint": null,
-      "toss_symbol_hint": "KR7487240004 또는 단축코드 487240",
-      "note": "ISIN 실측(KR7487240004). LS ELECTRIC/효성중공업/HD현대일렉트릭/LS/대한전선 중심 국내주식형."
-    },
-    {
-      "ticker": "449450",
-      "name_ko": "PLUS K방산",
-      "isin_hint": "KR7449450006",
-      "sector_window": "C02",
-      "bullish_cells": ["C02-06", "C02-02", "C02-05", "C09-02", "C10-07"],
-      "risk_cells": ["C01-03", "C01-08", "C02-03", "C10-10"],
-      "dart_corp_code_hint": null,
-      "toss_symbol_hint": "KR7449450006 또는 단축코드 449450",
-      "note": "단축코드 449450 실측(증권사 위탁증거금률 표: 449450 PLUS K방산). ISIN 은 국내 규칙(KR7+단축코드+00+Luhn) 계산값이며, 2026-11 기준 단축코드 존재가 확인된 규칙값이다."
-    },
-    {
-      "ticker": "466920",
-      "name_ko": "SOL 조선TOP3플러스",
-      "isin_hint": "KR7466920006",
-      "sector_window": "C05",
-      "bullish_cells": ["C05-01", "C05-02", "C05-03", "C05-04", "C10-09"],
-      "risk_cells": ["C01-03", "C02-01", "C02-04", "C10-10"],
-      "dart_corp_code_hint": null,
-      "toss_symbol_hint": "KR7466920006 또는 단축코드 466920",
-      "note": "단축코드 466920 실측(증권사 위탁증거금률 표·ETF 리서치 문서: 466920 SOL 조선TOP3플러스). HD한국조선해양/삼성중공업/한화오션 중심 국내주식형."
-    },
-    {
-      "ticker": "305540",
-      "name_ko": "TIGER 2차전지테마",
-      "isin_hint": "KR7305540007",
-      "sector_window": "C06",
-      "bullish_cells": ["C06-02", "C06-03", "C06-04", "C06-06", "C10-09"],
-      "risk_cells": ["C01-03", "C06-01", "C06-02", "C10-10"],
-      "dart_corp_code_hint": null,
-      "toss_symbol_hint": "KR7305540007 또는 단축코드 305540",
-      "note": "ISIN 실측(KR7305540007). WISE 2차전지 테마 지수, 국내주식형."
-    },
-    {
-      "ticker": "244580",
-      "name_ko": "KODEX 바이오",
-      "isin_hint": "KR7244580007",
-      "sector_window": "C07",
-      "bullish_cells": ["C07-01", "C07-02", "C07-05", "C09-09", "C10-09"],
-      "risk_cells": ["C01-03", "C01-07", "C07-01", "C10-10"],
-      "dart_corp_code_hint": null,
-      "toss_symbol_hint": "KR7244580007 또는 단축코드 244580",
-      "note": "ISIN 실측(KR7244580007). FnGuide 바이오 지수, 국내주식형."
-    },
-    {
-      "ticker": "466940",
-      "name_ko": "TIGER 은행고배당플러스TOP10",
-      "isin_hint": "KR7466940004",
-      "sector_window": "C08",
-      "bullish_cells": ["C08-01", "C08-04", "C08-05", "C09-09", "C10-09"],
-      "risk_cells": ["C01-02", "C01-08", "C08-06", "C08-07", "C10-10"],
-      "dart_corp_code_hint": null,
-      "toss_symbol_hint": "KR7466940004 또는 단축코드 466940",
-      "note": "ISIN 실측(KR7466940004). FnGuide 은행고배당플러스TOP10 지수(하나금융/우리금융/KB금융 등), 월배당 국내주식형."
-    },
-    {
-      "ticker": "069500",
-      "name_ko": "KODEX 200",
-      "isin_hint": "KR7069500007",
-      "sector_window": "C01",
-      "bullish_cells": ["C01-07", "C01-08", "C08-10", "C10-03", "C10-04"],
-      "risk_cells": ["C01-08", "C01-10", "C02-03", "C02-04", "C10-10"],
-      "dart_corp_code_hint": null,
-      "toss_symbol_hint": "KR7069500007 또는 단축코드 069500",
-      "note": "ISIN 실측(KR7069500007). RISK_OFF→RISK_ON 전환 시 1순위 대량 유동성 대형 ETF(ROTATE 안전 후보)."
-    },
-    {
-      "ticker": "305720",
-      "name_ko": "KODEX 2차전지산업",
-      "isin_hint": "KR7305720005",
-      "sector_window": "C06",
-      "bullish_cells": ["C06-01", "C06-04", "C06-08", "C10-07", "C10-09"],
-      "risk_cells": ["C01-03", "C06-01", "C06-02", "C10-10"],
-      "dart_corp_code_hint": null,
-      "toss_symbol_hint": "KR7305720005 또는 단축코드 305720",
-      "note": "단축코드 305720 실측(ETF 리서치 문서: A305720 Kodex 2차전지산업). ISIN 은 국내 규칙 계산값."
-    }
-  ]
+  "etfs_zero_commission_seed": []
 }

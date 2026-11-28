@@ -235,7 +235,7 @@ fn validate(briefing: &OpenBotBriefing) -> Result<(), EngineError> {
 }
 
 /// Synthesizes a fallback briefing from the live heatmap when OpenBot did
-/// not run (fail-open for *reading*, never for guards). The top 3 highest
+/// not run (fail-open for *reading*, never for guards). The top 2 highest
 /// attention bullish cells become candidates for the given tickers.
 ///
 /// The synthesized briefing is structurally valid and passes

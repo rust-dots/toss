@@ -518,11 +518,7 @@ pub fn validate_manual_order(
         TimeInForce::Day => "DAY",
     })?;
     let qty = parse_positive_int(&draft.quantity).ok_or(OrderError::InvalidQuantity)?;
-    let instrument = draft
-        .instrument
-        .as_ref()
-        .ok_or(OrderError::InstrumentUnverified)?;
-    let is_etf = classify_instrument(instrument)?;
+    let is_etf = classify_instrument(draft)?;
     let (price_wire, unit_krw) = match draft.order_type {
         OrderType::Limit => {
             let raw = draft.price.as_deref().ok_or(OrderError::InvalidPrice)?;
@@ -613,34 +609,52 @@ fn valid_symbol(symbol: &str) -> bool {
     bytes.len() == 6 && bytes.iter().all(u8::is_ascii_alphanumeric)
 }
 
-fn classify_instrument(inst: &InstrumentCheck) -> Result<bool, OrderError> {
+fn classify_instrument(draft: &ManualOrderDraft) -> Result<bool, OrderError> {
+    let inst = draft
+        .instrument
+        .as_ref()
+        .ok_or(OrderError::InstrumentUnverified)?;
     if inst.is_suspended {
         return Err(OrderError::SuspendedInstrument);
-    }
-    if !domestic_market(&inst.market) {
-        return Err(OrderError::UnsupportedInstrument);
     }
     if let Some(status) = inst.status.as_deref() {
         if !status.is_empty() && !status.eq_ignore_ascii_case("ACTIVE") {
             return Err(OrderError::UnsupportedInstrument);
         }
     }
-    is_etf_security(&inst.security_type)
-}
-
-fn domestic_market(market: &str) -> bool {
-    matches!(
-        market.trim().to_ascii_uppercase().as_str(),
-        "KRX" | "KOSPI" | "KOSDAQ" | "KR_ETC"
-    )
-}
-
-fn is_etf_security(security_type: &str) -> Result<bool, OrderError> {
-    match security_type.trim().to_ascii_uppercase().as_str() {
-        "EQ" | "STOCK" => Ok(false),
-        "EF" | "ETF" => Ok(true),
-        _ => Err(OrderError::UnsupportedInstrument),
+    let is_etf = match inst.security_type.trim().to_ascii_uppercase().as_str() {
+        "EQ" | "STOCK" => false,
+        "EF" | "ETF" => true,
+        _ => return Err(OrderError::UnsupportedInstrument),
+    };
+    let name = cockpit_core::Catalog::default_embedded()
+        .lookup_ticker(&draft.symbol)
+        .map(|meta| meta.name_ko.clone())
+        .unwrap_or_default();
+    let eligible =
+        cockpit_core::is_kospi_blue_chip_eligible(&cockpit_core::StockEligibilityInput {
+            ticker: &draft.symbol,
+            name_ko: &name,
+            market: &inst.market,
+            security_type: &inst.security_type,
+            leverage_factor: None,
+            is_common_share: None,
+            is_spac: false,
+            is_suspended: false,
+            mine_blocked: false,
+        })
+        .is_ok();
+    if !eligible {
+        let sellable = draft
+            .position
+            .as_ref()
+            .and_then(|position| position.sellable_quantity)
+            .unwrap_or(0);
+        if !(draft.side == OrderSide::Sell && sellable > 0) {
+            return Err(OrderError::UnsupportedInstrument);
+        }
     }
+    Ok(is_etf)
 }
 
 fn check_downside(
@@ -1308,13 +1322,20 @@ mod tests {
     }
 
     #[test]
-    fn etf_is_accepted_and_suspended_or_unknown_types_are_rejected() {
+    fn etf_buy_is_rejected_and_confirmed_holding_sell_uses_etf_tick() {
         let confirmation = witness(now());
         let mut draft = buy_limit("10005", "1", etf());
         draft.symbol = "091160".into();
-        assert!(validate_manual_order(&confirmation, &draft, now()).is_ok());
+        assert_eq!(
+            validate_manual_order(&confirmation, &draft, now()).unwrap_err(),
+            OrderError::UnsupportedInstrument
+        );
 
-        draft.instrument.as_mut().unwrap().security_type = "ETF".into();
+        draft.side = OrderSide::Sell;
+        draft.position = Some(PositionGuardInput {
+            cash_buying_power_krw: None,
+            sellable_quantity: Some(3),
+        });
         assert!(validate_manual_order(&confirmation, &draft, now()).is_ok());
 
         draft.instrument.as_mut().unwrap().is_suspended = true;

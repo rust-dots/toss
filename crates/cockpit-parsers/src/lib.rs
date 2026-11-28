@@ -74,7 +74,7 @@ pub struct ParsedSignal {
     /// Publication/observation timestamp as an ISO-8601-ish string
     /// (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`); empty when unknown.
     pub published_at: String,
-    /// Ticker hints (e.g. `KRW-BTC`, `NVDA`, `069500`) when derivable.
+    /// Ticker hints (e.g. `KRW-BTC`, `NVDA`, `005930`) when derivable.
     pub ticker_hints: Vec<String>,
     /// Directional polarity hint in `[-1.0, 1.0]`; `0.0` is neutral.
     pub polarity_hint: f64,

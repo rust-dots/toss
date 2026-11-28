@@ -1,0 +1,421 @@
+{
+  "schema": "kospi_blue_chip_catalog.v1",
+  "verified_at": "2026-11-28",
+  "verification": "naver m.stock basic stockEndType=stock and stockExchangeType.nameEng=KOSPI",
+  "names": [
+    {
+      "ticker": "015760",
+      "name_ko": "한국전력",
+      "primary_window": "C01",
+      "theme_ko": "금리·유틸리티"
+    },
+    {
+      "ticker": "028260",
+      "name_ko": "삼성물산",
+      "primary_window": "C01",
+      "theme_ko": "무역·지주"
+    },
+    {
+      "ticker": "012450",
+      "name_ko": "한화에어로스페이스",
+      "primary_window": "C02",
+      "theme_ko": "방산"
+    },
+    {
+      "ticker": "064350",
+      "name_ko": "현대로템",
+      "primary_window": "C02",
+      "theme_ko": "방산·철도"
+    },
+    {
+      "ticker": "047810",
+      "name_ko": "한국항공우주",
+      "primary_window": "C02",
+      "theme_ko": "항공·방산"
+    },
+    {
+      "ticker": "005930",
+      "name_ko": "삼성전자",
+      "primary_window": "C03",
+      "theme_ko": "반도체"
+    },
+    {
+      "ticker": "000660",
+      "name_ko": "SK하이닉스",
+      "primary_window": "C03",
+      "theme_ko": "HBM·메모리"
+    },
+    {
+      "ticker": "042700",
+      "name_ko": "한미반도체",
+      "primary_window": "C03",
+      "theme_ko": "후공정 장비"
+    },
+    {
+      "ticker": "000990",
+      "name_ko": "DB하이텍",
+      "primary_window": "C03",
+      "theme_ko": "파운드리"
+    },
+    {
+      "ticker": "009150",
+      "name_ko": "삼성전기",
+      "primary_window": "C03",
+      "theme_ko": "기판·MLCC"
+    },
+    {
+      "ticker": "011070",
+      "name_ko": "LG이노텍",
+      "primary_window": "C03",
+      "theme_ko": "광학·기판"
+    },
+    {
+      "ticker": "035420",
+      "name_ko": "NAVER",
+      "primary_window": "C03",
+      "theme_ko": "플랫폼"
+    },
+    {
+      "ticker": "035720",
+      "name_ko": "카카오",
+      "primary_window": "C03",
+      "theme_ko": "플랫폼"
+    },
+    {
+      "ticker": "018260",
+      "name_ko": "삼성에스디에스",
+      "primary_window": "C03",
+      "theme_ko": "클라우드"
+    },
+    {
+      "ticker": "267260",
+      "name_ko": "HD현대일렉트릭",
+      "primary_window": "C04",
+      "theme_ko": "전력기기"
+    },
+    {
+      "ticker": "034020",
+      "name_ko": "두산에너빌리티",
+      "primary_window": "C04",
+      "theme_ko": "원전·에너지"
+    },
+    {
+      "ticker": "298040",
+      "name_ko": "효성중공업",
+      "primary_window": "C04",
+      "theme_ko": "중공업·전력"
+    },
+    {
+      "ticker": "010120",
+      "name_ko": "LS ELECTRIC",
+      "primary_window": "C04",
+      "theme_ko": "전력기기"
+    },
+    {
+      "ticker": "006260",
+      "name_ko": "LS",
+      "primary_window": "C04",
+      "theme_ko": "전력·소재 지주"
+    },
+    {
+      "ticker": "001440",
+      "name_ko": "대한전선",
+      "primary_window": "C04",
+      "theme_ko": "전선"
+    },
+    {
+      "ticker": "005490",
+      "name_ko": "POSCO홀딩스",
+      "primary_window": "C04",
+      "theme_ko": "철강·리튬"
+    },
+    {
+      "ticker": "004020",
+      "name_ko": "현대제철",
+      "primary_window": "C04",
+      "theme_ko": "철강"
+    },
+    {
+      "ticker": "010130",
+      "name_ko": "고려아연",
+      "primary_window": "C04",
+      "theme_ko": "비철"
+    },
+    {
+      "ticker": "010950",
+      "name_ko": "S-Oil",
+      "primary_window": "C04",
+      "theme_ko": "정유"
+    },
+    {
+      "ticker": "009540",
+      "name_ko": "HD한국조선해양",
+      "primary_window": "C05",
+      "theme_ko": "조선"
+    },
+    {
+      "ticker": "329180",
+      "name_ko": "HD현대중공업",
+      "primary_window": "C05",
+      "theme_ko": "조선"
+    },
+    {
+      "ticker": "042660",
+      "name_ko": "한화오션",
+      "primary_window": "C05",
+      "theme_ko": "조선"
+    },
+    {
+      "ticker": "010140",
+      "name_ko": "삼성중공업",
+      "primary_window": "C05",
+      "theme_ko": "조선"
+    },
+    {
+      "ticker": "011200",
+      "name_ko": "HMM",
+      "primary_window": "C05",
+      "theme_ko": "해운"
+    },
+    {
+      "ticker": "005380",
+      "name_ko": "현대차",
+      "primary_window": "C05",
+      "theme_ko": "완성차"
+    },
+    {
+      "ticker": "000270",
+      "name_ko": "기아",
+      "primary_window": "C05",
+      "theme_ko": "완성차"
+    },
+    {
+      "ticker": "012330",
+      "name_ko": "현대모비스",
+      "primary_window": "C05",
+      "theme_ko": "전장"
+    },
+    {
+      "ticker": "161390",
+      "name_ko": "한국타이어앤테크놀로지",
+      "primary_window": "C05",
+      "theme_ko": "타이어"
+    },
+    {
+      "ticker": "241560",
+      "name_ko": "두산밥캣",
+      "primary_window": "C05",
+      "theme_ko": "기계"
+    },
+    {
+      "ticker": "003490",
+      "name_ko": "대한항공",
+      "primary_window": "C05",
+      "theme_ko": "항공"
+    },
+    {
+      "ticker": "047050",
+      "name_ko": "포스코인터내셔널",
+      "primary_window": "C05",
+      "theme_ko": "상사·에너지"
+    },
+    {
+      "ticker": "373220",
+      "name_ko": "LG에너지솔루션",
+      "primary_window": "C06",
+      "theme_ko": "배터리"
+    },
+    {
+      "ticker": "006400",
+      "name_ko": "삼성SDI",
+      "primary_window": "C06",
+      "theme_ko": "배터리"
+    },
+    {
+      "ticker": "051910",
+      "name_ko": "LG화학",
+      "primary_window": "C06",
+      "theme_ko": "화학·전지소재"
+    },
+    {
+      "ticker": "003670",
+      "name_ko": "포스코퓨처엠",
+      "primary_window": "C06",
+      "theme_ko": "양극재"
+    },
+    {
+      "ticker": "096770",
+      "name_ko": "SK이노베이션",
+      "primary_window": "C06",
+      "theme_ko": "정유·전지"
+    },
+    {
+      "ticker": "009830",
+      "name_ko": "한화솔루션",
+      "primary_window": "C06",
+      "theme_ko": "화학·태양광"
+    },
+    {
+      "ticker": "207940",
+      "name_ko": "삼성바이오로직스",
+      "primary_window": "C07",
+      "theme_ko": "바이오 CDMO"
+    },
+    {
+      "ticker": "068270",
+      "name_ko": "셀트리온",
+      "primary_window": "C07",
+      "theme_ko": "바이오시밀러"
+    },
+    {
+      "ticker": "090430",
+      "name_ko": "아모레퍼시픽",
+      "primary_window": "C07",
+      "theme_ko": "화장품"
+    },
+    {
+      "ticker": "051900",
+      "name_ko": "LG생활건강",
+      "primary_window": "C07",
+      "theme_ko": "화장품"
+    },
+    {
+      "ticker": "003230",
+      "name_ko": "삼양식품",
+      "primary_window": "C07",
+      "theme_ko": "식품"
+    },
+    {
+      "ticker": "097950",
+      "name_ko": "CJ제일제당",
+      "primary_window": "C07",
+      "theme_ko": "식품"
+    },
+    {
+      "ticker": "271560",
+      "name_ko": "오리온",
+      "primary_window": "C07",
+      "theme_ko": "식품"
+    },
+    {
+      "ticker": "259960",
+      "name_ko": "크래프톤",
+      "primary_window": "C07",
+      "theme_ko": "게임"
+    },
+    {
+      "ticker": "352820",
+      "name_ko": "하이브",
+      "primary_window": "C07",
+      "theme_ko": "엔터"
+    },
+    {
+      "ticker": "036570",
+      "name_ko": "엔씨소프트",
+      "primary_window": "C07",
+      "theme_ko": "게임"
+    },
+    {
+      "ticker": "251270",
+      "name_ko": "넷마블",
+      "primary_window": "C07",
+      "theme_ko": "게임"
+    },
+    {
+      "ticker": "105560",
+      "name_ko": "KB금융",
+      "primary_window": "C08",
+      "theme_ko": "은행지주"
+    },
+    {
+      "ticker": "055550",
+      "name_ko": "신한지주",
+      "primary_window": "C08",
+      "theme_ko": "은행지주"
+    },
+    {
+      "ticker": "086790",
+      "name_ko": "하나금융지주",
+      "primary_window": "C08",
+      "theme_ko": "은행지주"
+    },
+    {
+      "ticker": "316140",
+      "name_ko": "우리금융지주",
+      "primary_window": "C08",
+      "theme_ko": "은행지주"
+    },
+    {
+      "ticker": "138040",
+      "name_ko": "메리츠금융지주",
+      "primary_window": "C08",
+      "theme_ko": "금융지주"
+    },
+    {
+      "ticker": "032830",
+      "name_ko": "삼성생명",
+      "primary_window": "C08",
+      "theme_ko": "보험"
+    },
+    {
+      "ticker": "005940",
+      "name_ko": "NH투자증권",
+      "primary_window": "C08",
+      "theme_ko": "증권"
+    },
+    {
+      "ticker": "006800",
+      "name_ko": "미래에셋증권",
+      "primary_window": "C08",
+      "theme_ko": "증권"
+    },
+    {
+      "ticker": "071050",
+      "name_ko": "한국금융지주",
+      "primary_window": "C08",
+      "theme_ko": "증권지주"
+    },
+    {
+      "ticker": "017670",
+      "name_ko": "SK텔레콤",
+      "primary_window": "C08",
+      "theme_ko": "통신"
+    },
+    {
+      "ticker": "030200",
+      "name_ko": "KT",
+      "primary_window": "C08",
+      "theme_ko": "통신"
+    },
+    {
+      "ticker": "032640",
+      "name_ko": "LG유플러스",
+      "primary_window": "C08",
+      "theme_ko": "통신"
+    },
+    {
+      "ticker": "003550",
+      "name_ko": "LG",
+      "primary_window": "C08",
+      "theme_ko": "지주"
+    },
+    {
+      "ticker": "034730",
+      "name_ko": "SK",
+      "primary_window": "C08",
+      "theme_ko": "지주"
+    },
+    {
+      "ticker": "000720",
+      "name_ko": "현대건설",
+      "primary_window": "C08",
+      "theme_ko": "건설"
+    },
+    {
+      "ticker": "028050",
+      "name_ko": "삼성E&A",
+      "primary_window": "C08",
+      "theme_ko": "플랜트"
+    }
+  ]
+}

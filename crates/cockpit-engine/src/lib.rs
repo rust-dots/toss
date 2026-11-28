@@ -30,6 +30,7 @@
 //! `docs/reports/abuji_data_contracts.md` §7.0.
 
 pub mod breaking;
+pub mod flow;
 pub mod jev;
 pub mod openbot;
 pub mod playbook;
@@ -44,6 +45,10 @@ pub use breaking::{
     build_jarvis_command_briefing, evaluate_breaking_and_jarvis, evaluate_breaking_flashes,
     BreakingEngineInput, BreakingFlashVerdict, FlashStockSelection, JarvisCommandBriefing,
     JARVIS_READ_ONLY_NOTICE_KO, MAX_BREAKING_FLASHES, TICK_BREAKING_FLASHES_LIMIT,
+};
+pub use flow::{
+    build_global_money_flow, one_sentence, BlueChipPick, ConvergedSignalItem, FlowSectorSeed,
+    GlobalMoneyFlow, SectorFlowItem,
 };
 pub use jev::{GateMode, JevAction, JevGuardSnapshot, JevVerdict};
 pub use openbot::{BriefingCandidate, OpenBotBriefing, RejectedCandidate, SourceRef};
@@ -73,7 +78,7 @@ pub use situation::{
 };
 pub use timeline::{
     is_eod_alert_window, is_krx_trading_day_kst, is_pick_generation_allowed, kst_phase_at,
-    KstMarketPhase,
+    regular_session_open_at, KstMarketPhase,
 };
 pub use watchlist::{evaluate_holding_risks, WatchlistAlertEval};
 

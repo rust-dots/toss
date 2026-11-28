@@ -11,14 +11,19 @@
 
 pub mod catalog;
 pub mod cell;
+pub mod collection;
 pub mod db;
 pub mod dedup;
 pub mod gate;
 pub mod heatmap;
 pub mod quality;
 
-pub use catalog::{Catalog, CatalogError, CellMeta, PolarityRule, TickerMeta};
+pub use catalog::{
+    is_kospi_blue_chip_eligible, BlueChipReject, Catalog, CatalogError, CellMeta, PolarityRule,
+    StockEligibilityInput, TickerMeta, MAX_RECOMMENDATIONS,
+};
 pub use cell::{CellId, CellIdError};
+pub use collection::{collection_error_label, CellCollectionTruth, CollectionStatus};
 pub use db::{
     CellPinRow, CellStateRow, ConnectorHealthRow, Db, DbError, DirtyCellRow, FullCellStateRow,
     HourlySituationSnapshotRow, RawItem, RawItemSignalRow, RecommendedPick, RichRecommendedPick,
