@@ -1,10 +1,13 @@
+import { useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import { ApiClient, deriveJarvisBriefing, normalizeSnapshot, normalizeTick } from "../api/client";
+import { ApiClient, EMPTY_ACCOUNT, JARVIS_READ_ONLY_NOTICE, deriveJarvisBriefing, normalizeSnapshot, normalizeTick } from "../api/client";
 import type { BreakingFlashesResponse, BreakingFlashVerdict, FlashStockSelection, JarvisCommandBriefing, TickMessage, TraceResponse } from "../api/types";
 import { BreakingTab } from "../components/HubTabs";
-import { JarvisCommandBar } from "../components/JarvisCommandBar";
+import { HubModeSwitcher, type HubMode } from "../components/JarvisCommandBar";
+import { deriveGlobalMoneyFlow, GlobalMoneyFlowStrip } from "../components/GlobalMoneyFlowStrip";
+import { demoHourlySituation, demoSectorDesk } from "../api/demo";
 
 vi.mock("../components/FlowCanvas", () => ({
   FlowCanvas: ({ trace }: { trace?: TraceResponse | null }) => <canvas data-testid="flows" data-ticker={trace?.ticker} />,
@@ -17,7 +20,7 @@ const briefing: JarvisCommandBriefing = {
   regime: "CAUTION", world_headline_ko: "반도체 수요 강세와 환율 변동성 확대",
   buy_directive_ko: "삼성전자 70,000원 진입 참고", sell_directive_ko: "보유한 카카오 대응책 확인",
   top_buy_ticker: "005930", urgent_sell_tickers: ["035720"], active_flash_count: 3,
-  read_only_notice_ko: "100% 읽기 전용 · 실제 매매는 토스 앱/WTS에서 직접 수행",
+  read_only_notice_ko: JARVIS_READ_ONLY_NOTICE,
 };
 
 const buy: FlashStockSelection = {
@@ -49,41 +52,40 @@ const flashes: BreakingFlashVerdict[] = [
   { ...positive, flash_id: "info", title: "시장 참고 속보", urgency: "MEDIUM", buy_candidates: [] },
 ];
 
-describe("JARVIS 지휘 HUD", () => {
-  it("정세, 매수, 매도·보유 카드를 표시하고 읽기 전용 탐색을 제공한다", () => {
-    const onTrace = vi.fn();
-    const onViewPlaybooks = vi.fn();
-    render(<JarvisCommandBar briefing={briefing} onTrace={onTrace} onViewPlaybooks={onViewPlaybooks} />);
-    expect(screen.getByRole("article", { name: "WORLD & REGIME" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "지금 장세 · 앱 동작 상태" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "지금 뭘 사야 하나" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "뭘 안 사고 어떻게 지킬까" })).toBeInTheDocument();
-    expect(screen.getByText("선별 주의")).toBeInTheDocument();
-    expect(screen.getByText(briefing.world_headline_ko)).toBeInTheDocument();
-    expect(screen.getByText("속보 3건")).toBeInTheDocument();
-    expect(screen.getByText(briefing.buy_directive_ko)).toBeInTheDocument();
-    expect(screen.getByText(briefing.sell_directive_ko)).toBeInTheDocument();
-    expect(screen.getByText(briefing.read_only_notice_ko)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "[TRACE FLOW]" }));
-    fireEvent.click(screen.getByRole("button", { name: "[대응책 보기]" }));
-    expect(onTrace).toHaveBeenCalledWith("005930");
-    expect(onViewPlaybooks).toHaveBeenCalledOnce();
+describe("상시 정세와 모드 전환", () => {
+  it("국면과 헤드라인을 한 번만 표시하고 시그널과 순수급을 구분한다", () => {
+    const onOpenSituation = vi.fn();
+    const model = deriveGlobalMoneyFlow("20261127", demoSectorDesk(), demoHourlySituation("hourly_regime_shift").latest, briefing);
+    render(<GlobalMoneyFlowStrip model={model} onOpenSituation={onOpenSituation} />);
+    expect(screen.getByTestId("global-money-flow-strip")).toHaveAttribute("data-basis", "signal");
+    expect(screen.getAllByText(briefing.world_headline_ko)).toHaveLength(1);
+    expect(screen.getByText("경계")).toBeInTheDocument();
+    expect(screen.getByTestId("global-flow-inflow")).toHaveClass("signal-good");
+    expect(screen.getByTestId("global-flow-outflow")).toHaveClass("signal-risk");
+    expect(screen.getByText("오늘 수급 미확인")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("global-macro-regime"));
+    expect(onOpenSituation).toHaveBeenCalledOnce();
   });
 
-  it("실행 가능한 상한과 목표가를 보여 주고 차단 시 관망으로 전환한다", () => {
-    const props = { briefing, onTrace: vi.fn(), onViewPlaybooks: vi.fn() };
-    const defense = { operation: "실시간 감시", blocked: "지뢰종목", avoid: "급등종목", sell: "보유종목" };
-    const { rerender } = render(<JarvisCommandBar {...props} decisionModel={{
-      ...defense, buy: { ticker: "005930", name: "삼성전자", entry: 70000, target: 78500 },
-    }} />);
-    expect(screen.getByText("안전매수가 ≤ 70,000원 · 목표가 78,500원")).toBeInTheDocument();
-    expect(screen.getByText("절대 매수 금지 지뢰종목 · 추격금지 급등종목 · 보유 매도 보유종목")).toHaveClass("signal-risk");
-    expect(screen.getByText("안전매수가 이하 지정가 · -3% 칼손절 · 손익비 1.8배↑")).toBeInTheDocument();
-    const buyReason = "DART 공시 신선도 확인 대기 · 신규 진입 차단";
-    rerender(<JarvisCommandBar {...props} decisionModel={{ ...defense, buyReason }} />);
-    expect(screen.getByText("지금 신규 매수 중지 · 관망")).toBeInTheDocument();
-    expect(screen.getByText(buyReason)).toHaveClass("jarvis-reason");
-    expect(screen.queryByText("안전매수가 ≤ 70,000원 · 목표가 78,500원")).not.toBeInTheDocument();
+  it("여섯 모드에서 화살표, Home, End로 탭과 포커스를 이동한다", () => {
+    function Modes() {
+      const [mode, setMode] = useState<HubMode>("cockpit");
+      return <HubModeSwitcher mode={mode} onChange={setMode} />;
+    }
+    render(<Modes />);
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(6);
+    fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
+    const holdings = screen.getByTestId("hub-tab-holdings");
+    expect(holdings).toHaveFocus();
+    expect(holdings).toHaveAttribute("aria-selected", "true");
+    expect(holdings).toHaveAttribute("aria-controls", "hub-panel-holdings");
+    fireEvent.keyDown(holdings, { key: "Home" });
+    expect(tabs[0]).toHaveFocus();
+    fireEvent.keyDown(tabs[0], { key: "End" });
+    expect(holdings).toHaveFocus();
+    fireEvent.keyDown(holdings, { key: "ArrowRight" });
+    expect(tabs[0]).toHaveFocus();
   });
 });
 
@@ -117,15 +119,15 @@ describe("속보 대응", () => {
     expect(onTrace).toHaveBeenCalledWith(positive, buy, ["C03-01", "C03-02", "C03-03"]);
   });
 
-  it("지휘 HUD와 속보 판단에 주문 실행 버튼, 모달, 입력을 노출하지 않는다", () => {
+  it("모드 스위처와 속보 판단에 주문 실행 버튼, 모달, 입력을 노출하지 않는다", () => {
     const { container } = render(<>
-      <JarvisCommandBar briefing={briefing} onTrace={vi.fn()} onViewPlaybooks={vi.fn()} />
+      <HubModeSwitcher mode="breaking" onChange={vi.fn()} />
       <BreakingTab flashes={flashes} onTrace={vi.fn()} />
     </>);
     expect(within(container).queryByRole("button", { name: /매수하기|매도하기|주문 실행|체결|buy now|sell now/i })).toBeNull();
     expect(within(container).queryByRole("dialog")).toBeNull();
     expect(container.querySelector("form, input")).toBeNull();
-    expect(within(container).getAllByText(/100% 읽기 전용/)).toHaveLength(2);
+    expect(within(container).getByText(JARVIS_READ_ONLY_NOTICE)).toBeInTheDocument();
   });
 });
 
@@ -174,7 +176,7 @@ describe("JARVIS 데이터 계약", () => {
     });
   });
 
-  it("실시간 틱이 느린 HTTP 폴백에 덮이지 않고 캔버스 점등·대응책 포커스를 연결한다", async () => {
+  it("실시간 틱이 느린 HTTP 폴백에 덮이지 않고 캔버스 점등과 보유 모드 전환을 확인한다", async () => {
     let receiveTick!: (tick: TickMessage) => void;
     let resolveFallback!: (result: BreakingFlashesResponse) => void;
     vi.spyOn(ApiClient.prototype, "getInitialSnapshot").mockResolvedValue(normalizeSnapshot({ jarvis_briefing: briefing }));
@@ -184,12 +186,14 @@ describe("JARVIS 데이터 계약", () => {
     });
     vi.spyOn(ApiClient.prototype, "getBreakingFlashes").mockReturnValue(new Promise((resolve) => { resolveFallback = resolve; }));
     vi.spyOn(ApiClient.prototype, "getHoldingPlaybooks").mockResolvedValue([]);
+    vi.spyOn(ApiClient.prototype, "getAccountSummary").mockResolvedValue({ ...EMPTY_ACCOUNT, status: "unconfigured" });
+    vi.spyOn(ApiClient.prototype, "getSectorDesk").mockResolvedValue(demoSectorDesk());
     vi.spyOn(ApiClient.prototype, "getHourlySituation").mockResolvedValue({ ok: true, latest: null, history: [] });
     vi.spyOn(ApiClient.prototype, "getRecommendedPicks").mockResolvedValue({ ok: true, pick_date: "20261127", picks: [] });
     const tickerTrace = vi.spyOn(ApiClient.prototype, "traceTicker");
     const { container } = render(<App />);
     await screen.findByText(briefing.world_headline_ko);
-    fireEvent.click(screen.getByRole("tab", { name: /속보 대응/ }));
+    fireEvent.click(screen.getByTestId("hub-tab-breaking"));
     await act(async () => {
       const tick = normalizeTick({
         type: "cockpit:tick", breaking_flashes: [positive],
@@ -198,8 +202,8 @@ describe("JARVIS 데이터 계약", () => {
       receiveTick(tick!);
       resolveFallback({ ok: true, breaking_flashes: [flashes[1]] });
     });
-    expect(screen.getByRole("tab", { name: /속보 대응\s*1/ })).toBeInTheDocument();
-    expect(screen.getByText("속보 1건")).toBeInTheDocument();
+    expect(screen.getByTestId("hub-tab-breaking")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText(positive.title)).toBeInTheDocument();
     expect(screen.queryByText(flashes[1].title)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /삼성전자.*TRACE FLOW/ }));
     expect(screen.getByTestId("flows")).toHaveAttribute("data-ticker", buy.ticker);
@@ -207,7 +211,7 @@ describe("JARVIS 데이터 계약", () => {
       expect(container.querySelector(`[data-cell-id="${id}"]`)).toHaveClass("trace-lit");
     }
     expect(tickerTrace).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "[대응책 보기]" }));
-    expect(screen.getByRole("heading", { name: "보유·관리 종목 대응책" })).toHaveFocus();
+    fireEvent.click(screen.getByTestId("hub-tab-holdings"));
+    expect(screen.getByRole("heading", { name: "보유·관리 종목 대응책" })).toBeVisible();
   });
 });

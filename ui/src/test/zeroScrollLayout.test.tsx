@@ -15,7 +15,8 @@ describe("고정 높이 탭", () => {
     const css = readFileSync(join(__dirname, "../styles/glass.css"), "utf8");
     expect(css).not.toMatch(/\boverflow(?:-[xy])?\s*:\s*(?:auto|scroll)\b/);
     expect(css).toMatch(/\.fixed-overlay\s*\{[^}]*position:\s*fixed/);
-    expect(css).toMatch(/\.sector-workspace\s*\{[^}]*grid-template-columns:\s*minmax\(0, 55fr\) minmax\(0, 45fr\)/);
+    expect(css).toMatch(/\.decision-desk\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
+    expect(css).toMatch(/\.center-hub\s*\{[^}]*grid-template-rows:\s*var\(--overview-h\) var\(--convergence-h\) minmax\(0, 1fr\)/);
   });
 
   it("속보는 2×2 페이지로 제한되고 필터 변경 시 첫 페이지로 돌아간다", () => {

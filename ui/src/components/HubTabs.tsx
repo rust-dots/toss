@@ -1,10 +1,7 @@
-/**
- * 중앙 허브 4탭 — 추천&감시(Cockpit) / 정세 변화 1H(Situation) / 전진 채점(Scorecard) / 커넥터 헬스(Health).
- *
- * [매수 기록]은 토스 앱/WTS 체결 결과를 보유 목록에 기록한다.
- */
+/** 보유 감시·정세·채점·커넥터·속보 보기와 원천 근거 패널. */
 
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { createPortal } from "react-dom";
 import { JARVIS_READ_ONLY_NOTICE } from "../api/client";
 import type {
   BreakingFlashVerdict,
@@ -17,23 +14,17 @@ import type {
   HoldingPlaybook,
   HourlySituationResponse,
   PlaybookAction,
-  PromisingSectorDeskReport,
   RecommendedPickView,
   ScorecardResponse,
-  SessionOrder,
   TickMessage,
+  DeskSellAlertItem,
   WatchlistHoldingView,
 } from "../api/types";
 import { CELL_BY_ID } from "../data/cells";
-import type { OrderActions, OrderSessionLedger } from "./ManualOrderWindow";
-import { SectorOrderDeck } from "./SectorOrderDeck";
 import { CompactPager, ConnectorStatusRibbon, pageWindow, RegimeThermometer, SectorMomentumBars, WinRateDonut } from "./VizWidgets";
 
-interface CockpitTabProps {
+interface HoldingsTabProps {
   picks: RecommendedPickView[];
-  traceTicker: string | null;
-  traceError: string | null;
-  onToggleTrace: (ticker: string) => void;
   holdings: WatchlistHoldingView[];
   onSaveHolding: (holding: HoldingInput) => Promise<boolean>;
   onRemoveHolding: (id: string) => Promise<boolean>;
@@ -41,32 +32,16 @@ interface CockpitTabProps {
   holdingBusy: boolean;
   holdingError: string | null;
   watchAlert: TickMessage["watchlist_alert"];
-  offline: boolean;
   playbooks: HoldingPlaybook[];
-  selectedCell: string | null;
-  cellEvidence: EvidenceHeadline[];
-  evidenceStatus: string | null;
-  pinError: string | null;
+  sellAlerts?: readonly DeskSellAlertItem[];
   playbookHeadingRef?: Ref<HTMLHeadingElement>;
-  onCloseEvidence?: () => void;
-  sectorDesk?: PromisingSectorDeskReport;
-  selectedSectorId?: string;
-  onSelectSector?: (sector: string) => void;
-  sectorStatus?: string;
-  orderOffline?: boolean;
-  apiClient?: OrderActions;
-  sessionOrders?: SessionOrder[];
-  sessionLedger?: OrderSessionLedger;
-  onSessionOrdersChange?: (update: (previous: SessionOrder[]) => SessionOrder[]) => void;
+  onReviewSell: (ticker: string) => void;
 }
 
-export function CockpitTab(props: CockpitTabProps): JSX.Element {
-  const {
-    picks, traceTicker, traceError, onToggleTrace, holdings, onSaveHolding, onRemoveHolding,
-    onSetFocus, holdingBusy, holdingError, watchAlert, offline, playbooks, selectedCell,
-    cellEvidence, evidenceStatus, pinError, playbookHeadingRef, onCloseEvidence, sectorDesk,
-    selectedSectorId, onSelectSector, sectorStatus, orderOffline, apiClient, sessionOrders, sessionLedger, onSessionOrdersChange,
-  } = props;
+export function HoldingsTab({
+  picks, holdings, onSaveHolding, onRemoveHolding, onSetFocus, holdingBusy, holdingError, watchAlert,
+  playbooks, sellAlerts = [], playbookHeadingRef, onReviewSell,
+}: HoldingsTabProps): JSX.Element {
   const [ticker, setTicker] = useState("");
   const [nameKo, setNameKo] = useState("");
   const [overlay, setOverlay] = useState<{ id: string; anchor: HTMLElement }>();
@@ -103,45 +78,13 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
   }
 
   return (
-    <div className="cockpit-tab" data-testid="tab-cockpit">
-      <div className="cockpit-status">
+    <div className="cockpit-tab holdings-tab" data-testid="tab-holdings">
       {watchAlert && (
         <div className={`rotate-banner alert-${watchAlert.level}`} role="alert" data-testid="rotate-banner">
           {watchAlert.level} 경보 · {watchAlert.ticker}{watchAlert.message_ko && ` — ${watchAlert.message_ko}`}
         </div>
       )}
-      {offline && <div className="empty-hint">백엔드 미연결 · 내장 데모 추천 (읽기 전용)</div>}
-      {traceError && <div role="alert" className="empty-hint">{traceError}</div>}
-      {pinError && <div role="alert" className="empty-hint">{pinError}</div>}
       {holdingError && !overlay && <div role="alert" className="holding-error" title={holdingError}>{holdingError}</div>}
-      </div>
-      {selectedCell && <EvidenceStrip selectedCell={selectedCell} evidence={cellEvidence} status={evidenceStatus} onClose={onCloseEvidence} />}
-
-      <SectorOrderDeck desk={sectorDesk} selectedSectorId={selectedSectorId} status={sectorStatus}
-        onSelectSector={(sector) => { closeOverlay(); onSelectSector?.(sector); }}
-        offline={orderOffline ?? offline} actions={apiClient} orders={sessionOrders ?? []} ledger={sessionLedger}
-        onOrdersChange={onSessionOrdersChange ?? (() => undefined)} playbooks={playbooks}
-        renderPicks={(select) => <div className="picks-grid" aria-label="오늘의 추천 종목">
-          {picks.length === 0 ? (
-        <div className="empty-hint">오늘 지정된 추천 종목이 없습니다.</div>
-      ) : (
-        [...new Map(picks.map((pick) => [pick.ticker, pick])).values()].slice(0, 3).map((pick) => (
-          <PickCard
-            key={pick.ticker}
-            pick={pick}
-            traceMode={traceTicker === pick.ticker}
-            onToggleTrace={() => onToggleTrace(pick.ticker)}
-            onFocus={() => void onSetFocus(pick.ticker)}
-            onSaveHolding={onSaveHolding}
-            busy={holdingBusy}
-            onSelect={() => { closeOverlay(); select(pick); }}
-            overlay={overlay?.id === `pick-${pick.ticker}` ? overlay.anchor : undefined}
-            onOpen={(anchor) => toggleOverlay(`pick-${pick.ticker}`, anchor)}
-            onClose={closeOverlay}
-            error={holdingError}
-          />
-        ))
-      )}</div>} />
       <div className="cockpit-lower-grid">
       <section className="cockpit-col">
       <div className="holding-strip-head">
@@ -163,6 +106,14 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
       ) : (
         <div className="empty-hint">등록된 종목의 플레이북이 없습니다.</div>
       )}
+      {sellAlerts.some((alert) => playbooks.some((row) => row.ticker === alert.ticker && row.kind === "HOLDING")) &&
+        <section className="holding-sell-alerts" aria-label="보유 매도 알림">
+          {sellAlerts.filter((alert) => playbooks.some((row) => row.ticker === alert.ticker && row.kind === "HOLDING"))
+            .slice(0, 2).map((alert) => <div key={alert.ticker}>
+              <span title={alert.reason_ko}>{alert.urgency} · {alert.name_ko}</span>
+              <button type="button" className="tb-btn" onClick={() => onReviewSell(alert.ticker)}>수동 매도 검토</button>
+            </div>)}
+        </section>}
       </section>
       <section className="cockpit-col">
       <div className="holding-strip-head">
@@ -207,6 +158,22 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
           }}
         />
       </FixedOverlay>}
+      {picks.length > 0 && <div className="holding-record-shortcuts">
+        <span>토스 앱/WTS 매수 체결 수동 기록</span>
+        {[...new Map(picks.map((pick) => [pick.ticker, pick])).values()].slice(0, 3).map((pick) => (
+          <div key={pick.ticker}>
+            <button type="button" className="tb-btn" data-testid={`record-btn-${pick.ticker}`}
+              aria-expanded={overlay?.id === `pick-${pick.ticker}`}
+              onClick={(event) => toggleOverlay(`pick-${pick.ticker}`, event.currentTarget)}>{pick.name_ko} 매수 기록</button>
+            {overlay?.id === `pick-${pick.ticker}` && <FixedOverlay anchor={overlay.anchor} onClose={closeOverlay}>
+              <HoldingRecordForm busy={holdingBusy} testTicker={pick.ticker} submitLabel="보유 목록에 기록"
+                onCancel={closeOverlay} error={holdingError} onSave={async (values) => {
+                  if (await onSaveHolding({ ...values, ticker: pick.ticker, name_ko: pick.name_ko, kind: "HOLDING" })) closeOverlay();
+                }} />
+            </FixedOverlay>}
+          </div>
+        ))}
+      </div>}
       <div className="watch-list">
         {holdings.slice(watchPage.rangeStart - 1, watchPage.rangeEnd).map((holding) => (
           <div key={holding.id} data-testid={`watch-${holding.ticker}`}>
@@ -238,6 +205,9 @@ export function CockpitTab(props: CockpitTabProps): JSX.Element {
                 ✕
               </button>
             </div>
+            {holding.kind === "HOLDING" && !sellAlerts.some((alert) => alert.ticker === holding.ticker) &&
+              playbooks.some((row) => row.ticker === holding.ticker && row.kind === "HOLDING") &&
+              <button type="button" className="tb-btn" onClick={() => onReviewSell(holding.ticker)}>수동 매도 검토</button>}
             {overlay?.id === `watch-${holding.id}` && <FixedOverlay anchor={overlay.anchor} onClose={closeOverlay}>
               <HoldingRecordForm
                 key={holding.id}
@@ -502,108 +472,6 @@ function FlashSelections({ flash, selections, tone, compact, activeTrace, onTrac
   );
 }
 
-/** 정보 품질 배지 문구: "품질 A 85점 · U4 · 공식근거". */
-function qualityBadgeText(pick: RecommendedPickView): string | null {
-  if (pick.quality_score == null && pick.quality_grade == null) return null;
-  const grade = pick.quality_grade ?? (pick.quality_score != null ? gradeOf(pick.quality_score) : null);
-  const score = pick.quality_score != null ? ` ${Math.round(pick.quality_score)}점` : "";
-  const parts = [`품질 ${grade ?? "?"}${score}`];
-  if (pick.independent_sources_u != null) parts.push(`U${pick.independent_sources_u}`);
-  if (pick.cross_window_k != null) parts.push(`K${pick.cross_window_k}`);
-  if (pick.official_source_backed) parts.push("공식근거");
-  return parts.join(" · ");
-}
-
-function gradeOf(score: number): string {
-  if (score >= 85) return "A";
-  if (score >= 70) return "B";
-  if (score >= 55) return "C";
-  return "D";
-}
-
-function PickCard(props: {
-  pick: RecommendedPickView;
-  traceMode: boolean;
-  onToggleTrace: () => void;
-  onFocus: () => void;
-  onSaveHolding: (holding: HoldingInput) => Promise<boolean>;
-  onSelect: () => void;
-  overlay?: HTMLElement;
-  onOpen: (anchor: HTMLElement) => void;
-  onClose: () => void;
-  error: string | null;
-  busy: boolean;
-}): JSX.Element {
-  const { pick, traceMode, onToggleTrace, onFocus, onSaveHolding, busy, onSelect, overlay, onOpen, onClose, error } = props;
-  const badge = qualityBadgeText(pick);
-
-  return (
-    <article
-      className={`pick-card${traceMode ? " trace-mode" : ""}`}
-      data-testid={`pick-${pick.ticker}`}
-      data-jev={pick.jev_verdict}
-    >
-      <div className="pick-head">
-        <span className="pick-rank">#{pick.rank}</span>
-        <button type="button" className="pick-name pick-select" onClick={onSelect} aria-label={`${pick.name_ko} ${pick.ticker}`}
-          title={[`진입 ${won(pick.ref_entry)} · 목표 ${won(pick.ref_target)} · 손절 ${won(pick.ref_stop)}`, pick.reasoning_ko].filter(Boolean).join(" · ")}>
-          {pick.name_ko}
-        </button>
-        <span className="pick-ticker">{pick.ticker}</span>
-        {badge ? (
-          <span
-            className={`quality-badge grade-${pick.quality_grade ?? gradeOf(pick.quality_score ?? 0)}`}
-            data-testid={`quality-badge-${pick.ticker}`}
-            title="정보 품질: 독립 출처 수(U) · 교차 창 수(K) · 공식 출처 근거"
-          >
-            {badge}
-          </span>
-        ) : null}
-        <span className={`jev-badge jev-${pick.jev_verdict}`}>{pick.jev_verdict}</span>
-      </div>
-      <div className="guide-prices">
-        <span>진입 <b>{won(pick.ref_entry)}</b></span>
-        <span>목표 <b>{won(pick.ref_target)}</b></span>
-        <span>손절 <b>{won(pick.ref_stop)}</b></span>
-      </div>
-      <div className="guide-label">
-        참고 가이드 (실제 주문은 토스 앱/WTS에서 직접 수행)
-      </div>
-      <div className="record-row">
-        <button type="button" className={`trace-toggle${traceMode ? " on" : ""}`}
-          aria-pressed={traceMode} data-testid={`trace-toggle-${pick.ticker}`} onClick={onToggleTrace}>
-          [TRACE FLOW]
-        </button>
-        <button type="button" className="tb-btn" onClick={onFocus} disabled={busy}>포커스 감시</button>
-        <button
-          type="button"
-          className="record-btn"
-          data-testid={`record-btn-${pick.ticker}`}
-          aria-expanded={!!overlay}
-          onClick={(event) => onOpen(event.currentTarget)}
-        >
-          [매수 기록]
-        </button>
-      </div>
-      <span className="record-note">토스 앱/WTS 매수 체결 수동 기록 · 주문 기능 없음</span>
-      {overlay && <FixedOverlay anchor={overlay} onClose={onClose}>
-        <HoldingRecordForm
-          busy={busy}
-          testTicker={pick.ticker}
-          submitLabel="보유 목록에 기록"
-          onCancel={onClose}
-          error={error}
-          onSave={async (values) => {
-            if (await onSaveHolding({ ...values, ticker: pick.ticker, name_ko: pick.name_ko, kind: "HOLDING" })) {
-              onClose();
-            }
-          }}
-        />
-      </FixedOverlay>}
-    </article>
-  );
-}
-
 /** 액션 등급 → 한국어 배지 라벨. 백엔드 Rust enum 표기와 UI 별칭을 모두 지원. */
 function actionLabelKo(action: PlaybookAction | string): string {
   switch (action) {
@@ -715,6 +583,14 @@ function PlaybookDetails({ playbook: pb }: { playbook: HoldingPlaybook }): JSX.E
 }
 
 /** 선택 셀 원천 근거 스트립 (최대 3건). */
+export function EvidenceDrawer({ anchor, onClose, children }: {
+  anchor: HTMLElement;
+  onClose: () => void;
+  children: ReactNode;
+}): JSX.Element {
+  return createPortal(<FixedOverlay anchor={anchor} drawer onClose={onClose}>{children}</FixedOverlay>, document.body);
+}
+
 export function EvidenceStrip(props: {
   selectedCell: string | null;
   evidence: EvidenceHeadline[];

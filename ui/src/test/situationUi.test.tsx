@@ -6,7 +6,9 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { CockpitTab, SituationTab } from "../components/HubTabs";
+import { EvidenceStrip, HoldingsTab, SituationTab } from "../components/HubTabs";
+import { KospiPrimePicks } from "../components/KospiPrimePicks";
+import { demoSectorDesk } from "../api/demo";
 import type {
   EvidenceHeadline,
   HoldingPlaybook,
@@ -53,18 +55,15 @@ function mkPlaybook(over: Partial<HoldingPlaybook> = {}): HoldingPlaybook {
     action_steps_ko: ["추세 유지", "1차 익절 검토", "손절 라인 준수"],
     evidence_headlines: [],
     replace_candidate: null,
-    read_only_notice_ko: "토스 앱/WTS 매수 체결 수동 기록 · 주문 기능 없음",
+    read_only_notice_ko: "토스 앱/WTS 매수 체결 수동 기록",
     ...over,
   };
 }
 
-function renderCockpit(over: Partial<Parameters<typeof CockpitTab>[0]> = {}): void {
+function renderHoldings(over: Partial<Parameters<typeof HoldingsTab>[0]> = {}): void {
   render(
-    <CockpitTab
+    <HoldingsTab
       picks={[mkPick()]}
-      traceTicker={null}
-      traceError={null}
-      onToggleTrace={() => undefined}
       holdings={[]}
       onSaveHolding={async () => true}
       onRemoveHolding={async () => true}
@@ -72,22 +71,21 @@ function renderCockpit(over: Partial<Parameters<typeof CockpitTab>[0]> = {}): vo
       holdingBusy={false}
       holdingError={null}
       watchAlert={null}
-      offline={true}
       playbooks={[]}
-      selectedCell={null}
-      cellEvidence={[]}
-      evidenceStatus={null}
-      pinError={null}
+      onReviewSell={vi.fn()}
       {...over}
     />,
   );
 }
 
+function renderPicks(recommendation = mkPick()): void {
+  render(<KospiPrimePicks picks={[{ stock: demoSectorDesk().active_sector_stocks[0], recommendation, evidence: [] }]}
+    emptyReason="관망" onSelect={vi.fn()} onTrace={vi.fn()} onEvidence={vi.fn()} />);
+}
+
 describe("정보 품질 배지", () => {
   it("quality 메타가 있으면 품질 배지를 렌더링한다 (품질 A 85점 · U4 · 공식근거)", () => {
-    renderCockpit({
-      picks: [mkPick({ quality_score: 85, quality_grade: "A", independent_sources_u: 4, cross_window_k: 3, official_source_backed: true })],
-    });
+    renderPicks(mkPick({ quality_score: 85, quality_grade: "A", independent_sources_u: 4, cross_window_k: 3, official_source_backed: true }));
     const badge = screen.getByTestId("quality-badge-005930");
     expect(badge.textContent).toContain("품질 A 85점");
     expect(badge.textContent).toContain("U4");
@@ -96,21 +94,21 @@ describe("정보 품질 배지", () => {
   });
 
   it("quality 메타가 없으면 배지를 숨긴다", () => {
-    renderCockpit();
+    renderPicks();
     expect(screen.queryByTestId("quality-badge-005930")).toBeNull();
   });
 });
 
 describe("[매수 기록] 읽기 전용 기록 폼", () => {
-  it("기록 버튼에 '주문 기능 없음' 안내가 함께 표시된다", () => {
-    renderCockpit();
+  it("기록 버튼에 수동 체결 기록 안내가 함께 표시된다", () => {
+    renderHoldings();
     expect(screen.getByTestId("record-btn-005930").textContent).toContain("매수 기록");
-    expect(screen.getByText("토스 앱/WTS 매수 체결 수동 기록 · 주문 기능 없음")).toBeTruthy();
+    expect(screen.getByText("토스 앱/WTS 매수 체결 수동 기록")).toBeTruthy();
   });
 
   it("버튼 클릭 시 평균매수가/수량 폼이 열리고 기록을 제출한다", () => {
     const onSaveHolding = vi.fn(async () => false);
-    renderCockpit({ onSaveHolding });
+    renderHoldings({ onSaveHolding });
     fireEvent.click(screen.getByTestId("record-btn-005930"));
     const price = screen.getByLabelText("평균매수가(원)") as HTMLInputElement;
     const qty = screen.getByLabelText("수량") as HTMLInputElement;
@@ -125,7 +123,7 @@ describe("[매수 기록] 읽기 전용 기록 폼", () => {
 
 describe("보유·관리 종목 대응책 (플레이북)", () => {
   it("액션 배지·수익률·참고가·3단계·무효화 조건을 렌더링한다", () => {
-    renderCockpit({ playbooks: [mkPlaybook()] });
+    renderHoldings({ playbooks: [mkPlaybook()] });
     const card = screen.getByTestId("playbook-005930");
     expect(card.textContent).toContain("추세 유지");
     expect(card.textContent).toContain("+2.66%");
@@ -139,7 +137,7 @@ describe("보유·관리 종목 대응책 (플레이북)", () => {
   });
 
   it("교체 검토 플레이북은 교체 후보를 표시한다", () => {
-    renderCockpit({
+    renderHoldings({
       playbooks: [
         mkPlaybook({
           action: "REPLACE_REVIEW",
@@ -157,7 +155,7 @@ describe("보유·관리 종목 대응책 (플레이북)", () => {
 
 describe("선택 셀 원천 근거 스트립", () => {
   it("선택 셀이 없으면 렌더링하지 않는다", () => {
-    renderCockpit();
+    renderHoldings();
     expect(document.querySelector("[data-testid='evidence-strip']")).toBeNull();
   });
 
@@ -171,7 +169,7 @@ describe("선택 셀 원천 근거 스트립", () => {
       quality_score: 60 + i,
       polarity: 0.2,
     }));
-    renderCockpit({ selectedCell: "C03-02", cellEvidence: evidence });
+    render(<EvidenceStrip selectedCell="C03-02" evidence={evidence} />);
     const strip = document.querySelector("[data-testid='evidence-strip']")!;
     expect(strip.textContent).toContain("C03-02");
     expect(strip.textContent).toContain("헤드라인 0");
