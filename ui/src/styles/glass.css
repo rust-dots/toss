@@ -281,9 +281,29 @@ body {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22);
   pointer-events: none;
 }
-.center-hub:has([data-flow-tilt="bull"]) { border-color: rgb(0 230 118 / 0.72); }
-.center-hub:has([data-flow-tilt="bear"]) { border-color: rgb(255 82 82 / 0.72); }
-.center-hub[data-trace-active="true"] { border-color: var(--focus-blue); }
+@keyframes conduit-rim-bull {
+  0%, 100% { box-shadow: 0 0 24px rgb(0 230 118 / 0.62); }
+  50% { box-shadow: 0 0 40px rgb(0 230 118 / 0.9); }
+}
+@keyframes conduit-rim-bear {
+  0%, 100% { box-shadow: 0 0 24px rgb(255 82 82 / 0.62); }
+  50% { box-shadow: 0 0 40px rgb(255 82 82 / 0.9); }
+}
+@keyframes conduit-ring {
+  0%, 100% { opacity: 0.62; }
+  50% { opacity: 1; }
+}
+.center-hub:has([data-flow-tilt="bull"]) {
+  border-color: rgb(0 230 118 / 0.95);
+  box-shadow: 0 0 32px rgb(0 230 118 / 0.72);
+  animation: conduit-rim-bull 2.6s ease-in-out infinite;
+}
+.center-hub:has([data-flow-tilt="bear"]) {
+  border-color: rgb(255 82 82 / 0.95);
+  box-shadow: 0 0 32px rgb(255 82 82 / 0.72);
+  animation: conduit-rim-bear 2.6s ease-in-out infinite;
+}
+.center-hub[data-trace-active="true"] { border-color: var(--focus-blue); animation: none; }
 
 .hub-body {
   flex: 1;
@@ -1677,7 +1697,11 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .viz-gauge-marker.marker-current { animation: none; }
+  .viz-gauge-marker.marker-current,
+  .center-hub:has([data-flow-tilt="bull"]),
+  .center-hub:has([data-flow-tilt="bear"]),
+  .scc-orb-arc-bull,
+  .scc-orb-arc-bear { animation: none; }
 }
 
 /* Three-zone hub */
@@ -1930,8 +1954,10 @@ body {
 .scc-orb-svg { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; transform: rotate(-90deg); pointer-events: none; }
 .scc-orb-svg circle { fill: none; stroke-width: 5; }
 .scc-orb-track { stroke: var(--line); }
-.scc-orb-arc-bull { stroke: var(--signal-green); }
-.scc-orb-arc-bear { stroke: var(--signal-red); }
+.scc-orb-arc-bull { stroke: var(--signal-green); animation: conduit-ring 2.6s ease-in-out infinite; }
+.scc-orb-arc-bear { stroke: var(--signal-red); animation: conduit-ring 2.6s ease-in-out infinite; }
+.signal-convergence-core[data-flow-tilt="bull"] .scc-orb-shell { box-shadow: 0 0 28px rgb(0 230 118 / 0.9); }
+.signal-convergence-core[data-flow-tilt="bear"] .scc-orb-shell { box-shadow: 0 0 28px rgb(255 82 82 / 0.9); }
 .scc-orb-readout {
   position: relative;
   width: var(--orb-readout-d);
@@ -2101,7 +2127,7 @@ body {
 @media (min-width: 1200px) {
   .radial-root {
     --rail-width: 31.5vw;
-    --conduit-w: clamp(15px, 1vw, 28px);
+    --conduit-w: clamp(32px, 2.4vw, 48px);
     --edge: clamp(1px, calc(1vw - 14.8px), 8px);
     padding: 46px var(--edge) 8px;
     grid-template-columns: var(--rail-width) var(--conduit-w) minmax(0, 1fr)

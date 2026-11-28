@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "targets": {
+    "/": {
+      "targetKind": "existing-ui",
+      "projectId": "0b877239-5fb5-48dc-b024-319fe49b5a87",
+      "baselineDraftId": "2c13e4a6-417f-4cbf-aa42-0020a94eb252",
+      "activeDraftId": "c2918be6-0300-4b6a-bfa8-75774be1a001",
+      "designSystemPath": ".superdesign/design-system.md",
+      "contextFiles": [
+        ".superdesign/design-system.md",
+        ".superdesign/init/theme.md",
+        ".superdesign/init/layouts.md"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "ac90a136965d0b859c2177f6264e1815066ce603691dc1ddba9430618223e881",
+        ".superdesign/init/theme.md": "9f95877376a2f753ed14dad5ef4ccaeba0481ac1282c0ea6fc7dd075f1cfe629",
+        ".superdesign/init/layouts.md": "155396a1e6394600ad7d9c1d80073eda487e4774a06b76162ee8af1b9d91e55c"
+      },
+      "drafts": {
+        "2c13e4a6-417f-4cbf-aa42-0020a94eb252": {
+          "title": "Radial Intelligence Cockpit Desktop",
+          "visualDirection": "current glass cockpit reproduction",
+          "currentVersion": 1
+        },
+        "c2918be6-0300-4b6a-bfa8-75774be1a001": {
+          "title": "Radial Intelligence Cockpit - High Intensity Visualization",
+          "visualDirection": "thick green and red conduit streams into the center ring",
+          "parentDraftId": "2c13e4a6-417f-4cbf-aa42-0020a94eb252",
+          "currentVersion": 1
+        },
+        "39933d43-3847-414f-a03d-4d1fc52abde0": {
+          "title": "Radial Intelligence Cockpit - Spark Visualization",
+          "visualDirection": "cell sparks and a dense beam fan into a pulsing orb",
+          "parentDraftId": "2c13e4a6-417f-4cbf-aa42-0020a94eb252",
+          "currentVersion": 1
+        }
+      },
+      "updatedAt": "2026-11-28T23:10:00Z"
+    }
+  }
+}

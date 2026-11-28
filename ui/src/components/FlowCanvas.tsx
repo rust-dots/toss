@@ -150,8 +150,8 @@ export function buildConduits(geometry: Geometry, arcs: readonly FlowArc[], trac
   const allowedCorridors = [...gutters, cross, opening];
   const input = [...arcs.map((arc) => traceArcs.get(arc.fromCellId) ?? arc)].sort((a, b) =>
     Number(traceArcs.has(b.fromCellId)) - Number(traceArcs.has(a.fromCellId)) ||
-    Number(b.burst) - Number(a.burst) || b.attention - a.attention ||
-    b.weight - a.weight || a.fromCellId.localeCompare(b.fromCellId));
+    Number(b.burst) - Number(a.burst) || Math.abs(b.polarity) - Math.abs(a.polarity) ||
+    b.attention - a.attention || b.weight - a.weight || a.fromCellId.localeCompare(b.fromCellId));
   const conduits: Conduit[] = [];
 
   for (const [index, gutter] of gutters.entries()) {
@@ -169,10 +169,12 @@ export function buildConduits(geometry: Geometry, arcs: readonly FlowArc[], trac
     const crossStart = { x, y: crossY };
     const toOrb = roundedPath([crossStart, { x: portX, y: crossY }, { x: portX, y: portY }]);
     const taps: Tap[] = [];
-    const usedFrames = new Set<string>();
+    const usedSigns = new Map<string, Set<number>>();
     for (const arc of input) {
       const windowId = arc.fromCellId.split("-")[0];
-      if (usedFrames.has(windowId)) continue;
+      const sign = arc.polarity >= 0.25 ? 1 : arc.polarity <= -0.25 ? -1 : 0;
+      const signs = usedSigns.get(windowId) ?? new Set<number>();
+      if (signs.has(sign)) continue;
       const frame = frames.find((entry) => entry.id === windowId);
       if (!frame || (left ? frame.right > gutter.right : frame.left < gutter.left)) continue;
       const y = middleY(frame);
@@ -190,7 +192,8 @@ export function buildConduits(geometry: Geometry, arcs: readonly FlowArc[], trac
         arc, wire, travel, length, sharedAfter: wireTravel[wireTravel.length - 1].through,
         traced: traceArcs.has(arc.fromCellId),
       });
-      usedFrames.add(windowId);
+      signs.add(sign);
+      usedSigns.set(windowId, signs);
     }
     if (!taps.length) continue;
     const ys = [crossY, ...taps.map(({ wire }) => wire[wire.length - 1].end.y)];
@@ -216,9 +219,9 @@ function readGeometry(root: Element, origin: DOMRect): Geometry | null {
     return hasArea(box) ? box : null;
   });
   if (!left || !right || !hub || !crossbar || !aperture || !orb || !readout) return null;
-  if (!(left.right <= hub.left && hub.right <= right.left && left.right < right.left) ||
+  if (!(left.right <= hub.left + 1 && hub.right <= right.left + 1 && left.right < right.left) ||
       !contains(hub, middleX(crossbar), middleY(crossbar)) ||
-      Math.abs(aperture.top - crossbar.bottom) > 1 ||
+      Math.abs(aperture.top - crossbar.bottom) > 8 ||
       !contains(aperture, middleX(orb), middleY(orb)) ||
       !contains(orb, readout.left, readout.top) || !contains(orb, readout.right, readout.bottom)) return null;
   const frames = [...root.querySelectorAll<HTMLElement>("[data-window-id]")].map((element) => ({
@@ -229,7 +232,9 @@ function readGeometry(root: Element, origin: DOMRect): Geometry | null {
   return { gutters: [left, right], crossbar, aperture, orb, readout, frames };
 }
 
-function stroke(ctx: CanvasRenderingContext2D, path: Segment[], color: string, width: number, alpha: number): void {
+function stroke(ctx: CanvasRenderingContext2D, path: Segment[], color: string, width: number, alpha: number, blur = 0): void {
+  ctx.shadowColor = blur > 0 ? color : "transparent";
+  ctx.shadowBlur = blur;
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.globalAlpha = alpha;
@@ -242,6 +247,19 @@ function stroke(ctx: CanvasRenderingContext2D, path: Segment[], color: string, w
     previous = end;
   }
   ctx.stroke();
+  ctx.shadowBlur = 0;
+}
+
+function pour(ctx: CanvasRenderingContext2D, point: Point, color: string, radius: number, alpha: number): void {
+  ctx.shadowColor = color;
+  ctx.shadowBlur = radius;
+  ctx.fillStyle = color;
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, radius, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
 }
 
 function tapColor(tap: Tap): string {
@@ -250,28 +268,57 @@ function tapColor(tap: Tap): string {
   return tap.arc.polarity >= 0.25 ? "#00E676" : "#B7C8DD";
 }
 
+function moved(path: Segment[], dx: number): Segment[] {
+  if (dx === 0) return path;
+  return path.map((segment) => ({
+    start: { x: segment.start.x + dx, y: segment.start.y },
+    end: { x: segment.end.x + dx, y: segment.end.y },
+    ...("control" in segment ? { control: { x: segment.control.x + dx, y: segment.control.y } } : {}),
+  }));
+}
+
+function movedPoint(point: Point, dx: number): Point {
+  return dx === 0 ? point : { x: point.x + dx, y: point.y };
+}
+
 function drawConduits(ctx: CanvasRenderingContext2D, conduits: Conduit[], time: number, staticOnly: boolean): void {
-  for (const { trunk, taps, traced } of conduits) {
-    stroke(ctx, trunk, tapColor(taps[0]), traced ? 1.5 : 1, traced ? 0.85 : 0.53);
-    let sharedPulses = 0;
-    for (const [index, tap] of taps.entries()) {
+  for (const { trunk, taps } of conduits) {
+    const strong = taps.filter((tap) => tap.traced || tap.arc.polarity >= 0.25 || tap.arc.polarity <= -0.25);
+    const visible = strong.length ? strong : taps;
+    const byColor = new Map<string, Tap[]>();
+    for (const tap of visible) {
       const color = tapColor(tap);
-      stroke(ctx, tap.wire, color, 1.25, 1);
-      const port = tap.wire[0].start;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(port.x, port.y, 1.6, 0, 2 * Math.PI);
-      ctx.fill();
-      if (staticOnly) continue;
-      const offset = (time * tap.arc.speed / 1600 + index * 43) % tap.length;
-      const onShared = (tap.traced ? tap.length - offset : offset) >= tap.sharedAfter;
-      if (onShared && sharedPulses >= 2) continue;
-      if (onShared) sharedPulses++;
-      const point = pointAtDistance(tap, offset);
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, tap.traced ? 2 : 1.6, 0, 2 * Math.PI);
-      ctx.fill();
+      const group = byColor.get(color);
+      if (group) group.push(tap);
+      else byColor.set(color, [tap]);
     }
+    const groups = [...byColor.entries()];
+    const dim = strong.length === 0;
+    let sharedPulses = 0;
+    groups.forEach(([color, group], index) => {
+      const dx = groups.length < 2 || dim ? 0 : (index % 2 === 0 ? -6 : 6);
+      const beam = moved(trunk, dx);
+      const core = dim ? 2 : 16;
+      if (!dim) stroke(ctx, beam, color, core + 10, 0.5, 12);
+      stroke(ctx, beam, color, core, dim ? 0.28 : 0.96);
+      for (const [indexInGroup, tap] of group.entries()) {
+        const wire = moved(tap.wire, dx);
+        if (!dim) stroke(ctx, wire, color, 9, 0.55, 8);
+        stroke(ctx, wire, color, dim ? 2 : 6, 1);
+        pour(ctx, movedPoint(tap.wire[0].start, dx), color, dim ? 2 : 6, 1);
+        const beads = staticOnly ? [0.22, 0.55, 0.84] : [0, 1, 2];
+        for (const bead of beads) {
+          const offset = staticOnly
+            ? tap.length * bead
+            : (time * tap.arc.speed / 900 + indexInGroup * 43 + bead * tap.length / 3) % tap.length;
+          const onShared = (tap.traced ? tap.length - offset : offset) >= tap.sharedAfter;
+          if (onShared && sharedPulses >= 2) continue;
+          if (onShared) sharedPulses++;
+          pour(ctx, movedPoint(pointAtDistance(tap, offset), dx), color, dim ? 2 : 5.5, 1);
+        }
+      }
+      pour(ctx, movedPoint(pointAtDistance(group[0], group[0].length), dx), color, dim ? 3 : 14, dim ? 0.3 : 0.9);
+    });
   }
 }
 
