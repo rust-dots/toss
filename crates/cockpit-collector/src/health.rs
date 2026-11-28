@@ -24,12 +24,20 @@ pub const CIRCUIT_OPEN_THRESHOLD: u32 = 3;
 /// Cooldown after which an `Open` circuit is promoted to `HalfOpen`.
 pub const CIRCUIT_COOLDOWN_MS: u64 = 120_000;
 
+/// Official OpenDART list and financials routes (not the KIND HTML fallback).
+pub fn is_official_opendart(site_id: &str) -> bool {
+    matches!(site_id, "c09_opendart_list" | "c08_opendart_financials")
+}
+
+/// KRX KIND today-disclosure route.
+pub fn is_krx_kind_today(site_id: &str) -> bool {
+    site_id == "c09_krx_kind_today"
+}
+
 /// Site ids whose last success refreshes the DART freshness gate.
-const DART_SITES: [&str; 3] = [
-    "c09_opendart_list",
-    "c09_krx_kind_today",
-    "c08_opendart_financials",
-];
+fn refreshes_dart_gate(site_id: &str) -> bool {
+    is_official_opendart(site_id) || is_krx_kind_today(site_id)
+}
 
 /// Circuit breaker state. Serializes as `snake_case`
 /// (`closed` / `open` / `half_open`) and deserializes from snake, UPPER or
@@ -239,7 +247,7 @@ impl SiteHealthTracker {
         h.tokens_available = remaining_tokens;
         h.last_error = None;
         self.open_since_ms.remove(site_id);
-        if DART_SITES.contains(&site_id) {
+        if refreshes_dart_gate(site_id) {
             self.dart_last_ok_at = Some(now_iso.to_string());
         }
     }
@@ -391,6 +399,18 @@ mod tests {
             limitations: Vec::new(),
             probe_override_url: None,
         }
+    }
+
+    #[test]
+    fn official_opendart_is_separate_from_krx_kind() {
+        assert!(is_official_opendart("c09_opendart_list"));
+        assert!(is_official_opendart("c08_opendart_financials"));
+        assert!(!is_official_opendart("c09_krx_kind_today"));
+        assert!(is_krx_kind_today("c09_krx_kind_today"));
+        assert!(!is_krx_kind_today("c08_opendart_financials"));
+        assert!(refreshes_dart_gate("c09_opendart_list"));
+        assert!(refreshes_dart_gate("c09_krx_kind_today"));
+        assert!(!refreshes_dart_gate("c01_yahoo_macro"));
     }
 
     fn epoch_ms(iso: &str) -> u64 {

@@ -425,15 +425,55 @@ impl CollectorScheduler {
         Some(out)
     }
 
+    /// Symbols walked for Yahoo chart routes whose URL contains `{symbol}`.
+    pub fn yahoo_symbols_for(site_id: &str) -> &'static [&'static str] {
+        match site_id {
+            "c03_yahoo_semi" => &["SOXX", "NVDA", "TSM", "MU"],
+            "c04_yahoo_commodities" => &["CL=F", "NG=F", "HG=F", "GC=F", "SI=F"],
+            _ => &[],
+        }
+    }
+
+    /// Builds one request plan per Yahoo symbol, or a single plan otherwise.
+    ///
+    /// `c03_yahoo_semi` walks SOXX/NVDA/TSM/MU and `c04_yahoo_commodities`
+    /// walks CL=F/NG=F/HG=F/GC=F/SI=F. `{symbol}` is replaced in each URL.
+    pub fn build_requests(&self, spec: &ConnectorSpec) -> Result<Vec<RequestPlan>, String> {
+        let symbols = Self::yahoo_symbols_for(&spec.site_id);
+        if spec.url.contains("{symbol}") && !symbols.is_empty() {
+            let mut plans = Vec::with_capacity(symbols.len());
+            for symbol in symbols {
+                plans.push(self.build_request_inner(spec, Some(symbol))?);
+            }
+            return Ok(plans);
+        }
+        Ok(vec![self.build_request_inner(spec, None)?])
+    }
+
     /// Builds the resolved request plan for a spec.
     ///
     /// Returns the URL, resolved headers and optional POST body. `probe_
     /// override_url` is probe-only and ignored here: collection always uses
     /// `spec.url`. The three Yahoo-family routes declare bare base URLs and
-    /// get their legal default query strings appended. Secret `${ENV}`/
-    /// `{ENV}` header placeholders are resolved from the environment and
-    /// never appear in error strings.
+    /// get their legal default query strings appended. When the URL contains
+    /// `{symbol}`, the first symbol of [`Self::yahoo_symbols_for`] is
+    /// substituted so a single-fetch caller still hits a real chart.
+    /// Secret `${ENV}`/`{ENV}` header placeholders are resolved from the
+    /// environment and never appear in error strings.
     pub fn build_request(&self, spec: &ConnectorSpec) -> Result<RequestPlan, String> {
+        let symbol = if spec.url.contains("{symbol}") {
+            Self::yahoo_symbols_for(&spec.site_id).first().copied()
+        } else {
+            None
+        };
+        self.build_request_inner(spec, symbol)
+    }
+
+    fn build_request_inner(
+        &self,
+        spec: &ConnectorSpec,
+        symbol: Option<&str>,
+    ) -> Result<RequestPlan, String> {
         if spec.protocol == Protocol::ShadowLocal {
             return Err("shadow_local route is not fetched over the network".to_string());
         }
@@ -444,6 +484,9 @@ impl CollectorScheduler {
             ));
         }
         let mut url = spec.url.clone();
+        if let Some(symbol) = symbol {
+            url = url.replace("{symbol}", symbol);
+        }
         // Base-path Yahoo-family URLs: the spec URL carries no query, so
         // poll with the legal default (chart range/interval query). Only
         // appended when the URL has no query component yet.
@@ -670,6 +713,74 @@ impl CollectorScheduler {
                 Ok((bytes.to_vec(), elapsed_ms, fallback_url))
             }
         }
+    }
+
+    /// Fetches every symbol plan for a Yahoo multi-symbol route.
+    ///
+    /// Routes without a `{symbol}` list delegate to [`Self::fetch_live_bytes`]
+    /// and return that single body. Multi-symbol routes issue one GET/POST
+    /// per expanded URL so SOXX/NVDA/TSM/MU and the commodity symbols are
+    /// all collected in one pass.
+    pub async fn fetch_symbol_bytes(
+        &self,
+        http: &reqwest::Client,
+        spec: &ConnectorSpec,
+    ) -> Result<Vec<(Vec<u8>, u64, String)>, CollectorError> {
+        let symbols = Self::yahoo_symbols_for(&spec.site_id);
+        if !(spec.url.contains("{symbol}") && symbols.len() > 1) {
+            return Ok(vec![self.fetch_live_bytes(http, spec).await?]);
+        }
+        if spec.protocol == Protocol::ShadowLocal || spec.method.eq_ignore_ascii_case("LOCAL") {
+            return Err(CollectorError::NotCollectable {
+                site_id: spec.site_id.clone(),
+                reason: "shadow/local route".to_string(),
+            });
+        }
+        if !spec
+            .auth_env
+            .iter()
+            .all(|name| crate::health::env_satisfied(name))
+        {
+            return Err(CollectorError::WaitingKey {
+                site_id: spec.site_id.clone(),
+                reason: format!("missing auth_env: {}", spec.auth_env.join(", ")),
+            });
+        }
+        let plans = self
+            .build_requests(spec)
+            .map_err(|reason| CollectorError::BuildRequest {
+                site_id: spec.site_id.clone(),
+                reason,
+            })?;
+        let mut out = Vec::with_capacity(plans.len());
+        for (url, headers, body) in plans {
+            let started = std::time::Instant::now();
+            let mut request = match body.as_deref() {
+                Some(body) => http.post(&url).body(body.to_string()),
+                None => http.get(&url),
+            };
+            for (name, value) in &headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            let response = request.send().await.map_err(|e| CollectorError::Http {
+                site_id: spec.site_id.clone(),
+                reason: format!("http request failed: {e}"),
+            })?;
+            let status = response.status();
+            let bytes = response.bytes().await.map_err(|e| CollectorError::Body {
+                site_id: spec.site_id.clone(),
+                reason: e.to_string(),
+            })?;
+            if !status.is_success() {
+                return Err(CollectorError::Status {
+                    status: status.as_u16(),
+                    site_id: spec.site_id.clone(),
+                });
+            }
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            out.push((bytes.to_vec(), elapsed_ms, url));
+        }
+        Ok(out)
     }
 
     /// HTTP(S) `probe_override_url` usable as a one-shot safe fallback
@@ -992,6 +1103,35 @@ mod tests {
         let yahoo = s.spec("c01_yahoo_macro").unwrap();
         let (url, _, _) = s.build_request(yahoo).unwrap();
         assert!(url.contains("range=1d&interval=1d"), "{url}");
+
+        let semi = s.spec("c03_yahoo_semi").unwrap();
+        let semi_plans = s.build_requests(semi).unwrap();
+        assert_eq!(semi_plans.len(), 4);
+        for symbol in ["SOXX", "NVDA", "TSM", "MU"] {
+            assert!(
+                semi_plans
+                    .iter()
+                    .any(|(plan_url, _, _)| plan_url.contains(&format!("/{symbol}?"))),
+                "{symbol} missing in {semi_plans:?}"
+            );
+        }
+        assert!(semi_plans
+            .iter()
+            .all(|(plan_url, _, _)| !plan_url.contains("{symbol}")));
+        let (first, _, _) = s.build_request(semi).unwrap();
+        assert!(first.contains("/SOXX?"), "{first}");
+
+        let commodities = s.spec("c04_yahoo_commodities").unwrap();
+        let commodity_plans = s.build_requests(commodities).unwrap();
+        assert_eq!(commodity_plans.len(), 5);
+        for symbol in ["CL=F", "NG=F", "HG=F", "GC=F", "SI=F"] {
+            assert!(
+                commodity_plans
+                    .iter()
+                    .any(|(plan_url, _, _)| plan_url.contains(&format!("/{symbol}?"))),
+                "{symbol} missing"
+            );
+        }
 
         // WS and shadow routes are rejected for HTTP fetching.
         assert!(s.build_request(s.spec("c01_upbit_ws").unwrap()).is_err());

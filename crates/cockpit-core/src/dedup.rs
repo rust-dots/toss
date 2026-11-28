@@ -108,6 +108,8 @@ pub struct Registration {
 #[derive(Debug)]
 pub struct SyndicationDedup {
     clusters: VecDeque<Cluster>,
+    /// Arrival time (epoch ms) of each witness, parallel to `clusters`.
+    witness_seen_ms: VecDeque<Vec<u64>>,
     ttl: Duration,
     jaccard_threshold: f64,
     max_clusters: usize,
@@ -137,6 +139,7 @@ impl SyndicationDedup {
     pub fn with_options(options: DedupOptions) -> Self {
         Self {
             clusters: VecDeque::new(),
+            witness_seen_ms: VecDeque::new(),
             ttl: options.ttl,
             jaccard_threshold: options.jaccard_threshold,
             max_clusters: options.max_clusters,
@@ -172,7 +175,7 @@ impl SyndicationDedup {
         self.expire_before(now_ms);
 
         let matched = self.find_cluster(&witness);
-        let cluster_index = match matched {
+        let mut cluster_index = match matched {
             Some(m) => m.cluster_index,
             None => {
                 self.clusters.push_back(Cluster {
@@ -180,6 +183,7 @@ impl SyndicationDedup {
                     last_seen_ms: now_ms,
                     first_seen_ms: now_ms,
                 });
+                self.witness_seen_ms.push_back(Vec::new());
                 self.clusters.len() - 1
             }
         };
@@ -190,13 +194,30 @@ impl SyndicationDedup {
             let cluster = &mut self.clusters[cluster_index];
             cluster.witnesses.push(witness.clone());
             cluster.last_seen_ms = cluster.last_seen_ms.max(now_ms);
+            if cluster.witnesses.len() == 1 {
+                cluster.first_seen_ms = now_ms;
+            }
             witness_index = cluster.witnesses.len() - 1;
+            self.witness_seen_ms[cluster_index].push(now_ms);
         }
 
-        // Drop the oldest clusters when over capacity.
+        // Drop the oldest clusters when over capacity. `pop_front` shifts
+        // every later index, so the cluster we just wrote must be rebased.
+        let mut dropped = 0usize;
         while self.clusters.len() > self.max_clusters {
             self.clusters.pop_front();
+            self.witness_seen_ms.pop_front();
+            dropped += 1;
         }
+        if cluster_index < dropped {
+            return Registration {
+                is_new_event,
+                witness_index,
+                independent_sources: 0,
+                witness,
+            };
+        }
+        cluster_index -= dropped;
 
         let independent_sources = self.clusters[cluster_index].distinct_domains() as u32;
         Registration {
@@ -225,11 +246,44 @@ impl SyndicationDedup {
             .unwrap_or(0))
     }
 
-    /// Removes clusters whose last activity is older than the TTL.
+    /// Removes witnesses (and then clusters) older than the TTL.
+    ///
+    /// A cluster stays while any witness is still inside the window. Each
+    /// witness is dropped on its own arrival time, so a fresh syndication
+    /// does not keep an expired source in the `U` count.
     pub fn expire_before(&mut self, now_ms: u64) {
         let ttl_ms = self.ttl.as_millis() as u64;
-        self.clusters
-            .retain(|c| now_ms.saturating_sub(c.last_seen_ms) <= ttl_ms);
+        let mut i = 0usize;
+        while i < self.clusters.len() {
+            let times = &mut self.witness_seen_ms[i];
+            let witnesses = &mut self.clusters[i].witnesses;
+            let mut j = 0usize;
+            while j < times.len() && j < witnesses.len() {
+                if now_ms.saturating_sub(times[j]) > ttl_ms {
+                    times.remove(j);
+                    witnesses.remove(j);
+                } else {
+                    j += 1;
+                }
+            }
+            if witnesses.is_empty() {
+                self.clusters.remove(i);
+                self.witness_seen_ms.remove(i);
+                continue;
+            }
+            if let Some(&first) = times.iter().min() {
+                self.clusters[i].first_seen_ms = first;
+            }
+            if let Some(&last) = times.iter().max() {
+                self.clusters[i].last_seen_ms = last;
+            }
+            if now_ms.saturating_sub(self.clusters[i].last_seen_ms) > ttl_ms {
+                self.clusters.remove(i);
+                self.witness_seen_ms.remove(i);
+                continue;
+            }
+            i += 1;
+        }
     }
 
     /// Number of retained clusters.
@@ -266,9 +320,12 @@ impl SyndicationDedup {
             for existing in &cluster.witnesses {
                 let sim = jaccard_shingles(&existing.normalized_title, &witness.normalized_title);
                 let same_title = existing.normalized_title == witness.normalized_title;
-                let matched = same_title || sim >= self.jaccard_threshold;
+                let simhash_hit = hamming_distance(existing.simhash, witness.simhash)
+                    <= SIMHASH_HAMMING_TOLERANCE;
+                let matched = same_title || sim >= self.jaccard_threshold || simhash_hit;
                 if matched {
-                    best_in_cluster = Some(best_in_cluster.map_or(sim, |b| b.max(sim)));
+                    let score = if simhash_hit { sim.max(1.0) } else { sim };
+                    best_in_cluster = Some(best_in_cluster.map_or(score, |b| b.max(score)));
                 }
             }
             if let Some(sim) = best_in_cluster {
@@ -398,6 +455,9 @@ fn is_strippable_tag(tag: &str) -> bool {
 const WIRE_SERVICE_TAGS: &[&str] = &[
     "연합뉴스",
     "연합뉴스TV",
+    "조선일보",
+    "중앙일보",
+    "한겨레",
     "뉴시스",
     "이데일리",
     "머니투데이",
@@ -553,6 +613,22 @@ mod tests {
             "여러 칸 띄우기"
         );
         assert_eq!(strip_wire_prefixes("[연합뉴스]"), "");
+        assert_eq!(
+            strip_wire_prefixes("[조선일보] 반도체 수출 급증"),
+            "반도체 수출 급증"
+        );
+        assert_eq!(
+            strip_wire_prefixes("[중앙일보] 반도체 수출 급증"),
+            "반도체 수출 급증"
+        );
+        assert_eq!(
+            strip_wire_prefixes("[한겨레] 반도체 수출 급증"),
+            "반도체 수출 급증"
+        );
+        assert_eq!(
+            strip_wire_prefixes("[머니투데이] 반도체 수출 급증"),
+            "반도체 수출 급증"
+        );
     }
 
     #[test]
@@ -720,5 +796,67 @@ mod tests {
         assert_eq!(hamming_distance(0, 0), 0);
         assert_eq!(hamming_distance(0, u64::MAX), 64);
         assert_eq!(hamming_distance(0b1010, 0b0110), 2);
+    }
+
+    #[test]
+    fn simhash_within_three_bits_joins_a_cluster() {
+        let mut d = SyndicationDedup::new();
+        d.register_witness(
+            Witness {
+                domain: "a.com".into(),
+                normalized_title: "alpha one story".into(),
+                simhash: 0b1111,
+            },
+            0,
+        );
+        let near = d.register_witness(
+            Witness {
+                domain: "b.com".into(),
+                normalized_title: "zzzz unrelated title words".into(),
+                simhash: 0b1111 ^ 0b0111,
+            },
+            1,
+        );
+        assert!(!near.is_new_event, "hamming <= 3 must cluster");
+        assert_eq!(near.independent_sources, 2);
+        let far = d.register_witness(
+            Witness {
+                domain: "c.com".into(),
+                normalized_title: "qqqq different headline text".into(),
+                simhash: 0b1111 ^ 0x00FF_FFFF,
+            },
+            2,
+        );
+        assert!(far.is_new_event, "hamming above 3 stays a new event");
+    }
+
+    #[test]
+    fn expire_before_drops_individual_witnesses() {
+        let mut d = SyndicationDedup::new();
+        let title = "반도체 수출 급증";
+        d.register(title, "https://a.com/1", 0).unwrap();
+        let ttl = 30 * 60 * 1000;
+        d.register(title, "https://b.com/2", ttl).unwrap();
+        d.expire_before(ttl + 1);
+        let u = d
+            .query_independent_sources(title, "https://c.com/3", ttl + 1)
+            .unwrap();
+        assert_eq!(u, 1, "the witness from t=0 must have expired");
+        assert_eq!(d.cluster_count(), 1);
+    }
+
+    #[test]
+    fn pop_front_does_not_invalidate_the_new_cluster_index() {
+        let mut d = SyndicationDedup::with_options(DedupOptions {
+            max_clusters: 1,
+            ..DedupOptions::default()
+        });
+        d.register("첫번째 긴 이야기 제목", "https://a.com/1", 0)
+            .unwrap();
+        let second = d
+            .register("두번째 완전히 다른 기사", "https://b.com/2", 1)
+            .unwrap();
+        assert_eq!(second.independent_sources, 1);
+        assert_eq!(d.cluster_count(), 1);
     }
 }

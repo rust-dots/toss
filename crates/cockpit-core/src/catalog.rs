@@ -76,11 +76,15 @@ pub struct CellMeta {
 impl CellMeta {
     /// True when any Korean/English keyword of this cell appears in
     /// `lower_text` (already lowercased by the caller).
+    ///
+    /// Short keywords use a boundary so they do not fire inside a longer
+    /// word: `전환` skips `전환사채`/`교환사채`, `은` and `계약` need a
+    /// Hangul word break, and `IP` does not match inside `ship`.
     fn matches_text(&self, lower_text: &str) -> bool {
         self.keywords_ko
             .iter()
             .chain(self.keywords_en.iter())
-            .any(|k| lower_text.contains(&k.to_lowercase()))
+            .any(|k| keyword_matches(k, lower_text))
     }
 }
 
@@ -244,8 +248,13 @@ impl Catalog {
     }
 
     /// Metadata for one ticker.
+    ///
+    /// Accepts the canonical 6-digit code and the common feed spellings
+    /// `KRX-005930`, `A005930`, `005930.KS`, `005930.KQ`. The legacy SK
+    /// Telecom code `032350` resolves to `017670`.
     pub fn lookup_ticker(&self, ticker: &str) -> Option<&TickerMeta> {
-        self.tickers.iter().find(|t| t.ticker == ticker)
+        let key = normalize_ticker_code(ticker);
+        self.tickers.iter().find(|t| t.ticker == key)
     }
 
     /// All 41 tickers (31 equities + 10 ETFs), ordered by ticker code.
@@ -304,8 +313,124 @@ impl Catalog {
 fn count_hits(keywords: &[String], lower_text: &str) -> usize {
     keywords
         .iter()
-        .filter(|k| lower_text.contains(&k.to_lowercase()))
+        .filter(|k| keyword_matches(k, lower_text))
         .count()
+}
+
+/// Canonical 6-digit KRX code for a feed ticker spelling.
+pub fn normalize_ticker_code(raw: &str) -> String {
+    let s = raw.trim();
+    let s = s
+        .strip_prefix("KRX-")
+        .or_else(|| s.strip_prefix("krx-"))
+        .unwrap_or(s);
+    let s = strip_leading_a(s);
+    let s = strip_market_suffix(s);
+    match s {
+        "032350" => "017670".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// `A005930` / `a005930` is the legacy alpha-prefixed short code.
+fn strip_leading_a(s: &str) -> &str {
+    if let Some(rest) = s.strip_prefix('A').or_else(|| s.strip_prefix('a')) {
+        if is_six_digits(rest) {
+            return rest;
+        }
+    }
+    s
+}
+
+/// `005930.KS` / `005930.KQ` (and lowercase) drop the venue suffix.
+fn strip_market_suffix(s: &str) -> &str {
+    for suffix in [".KS", ".ks", ".KQ", ".kq"] {
+        if let Some(rest) = s.strip_suffix(suffix) {
+            if is_six_digits(rest) {
+                return rest;
+            }
+        }
+    }
+    s
+}
+
+fn is_six_digits(s: &str) -> bool {
+    s.len() == 6 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Keyword hit with the short-token guards described on [`CellMeta::matches_text`].
+fn keyword_matches(keyword: &str, lower_text: &str) -> bool {
+    let kw = keyword.to_lowercase();
+    match kw.as_str() {
+        "전환" => contains_jeonhwan_not_bond(lower_text),
+        "은" => hangul_bounded(lower_text, "은"),
+        "ip" => ascii_word_bounded(lower_text, "ip"),
+        "계약" => hangul_bounded(lower_text, "계약"),
+        _ => lower_text.contains(&kw),
+    }
+}
+
+/// `전환` matches a turnaround word, not the bond compounds `전환사채` /
+/// `교환사채` (the latter does not contain `전환` at all).
+fn contains_jeonhwan_not_bond(text: &str) -> bool {
+    let mut start = 0usize;
+    while let Some(pos) = text[start..].find("전환") {
+        let abs = start + pos;
+        let end = abs + "전환".len();
+        if !text[end..].starts_with("사채") {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
+fn is_hangul_syllable(c: char) -> bool {
+    ('\u{AC00}'..='\u{D7A3}').contains(&c)
+}
+
+/// True when `keyword` occurs with a non-Hangul neighbor on both sides.
+fn hangul_bounded(text: &str, keyword: &str) -> bool {
+    let mut start = 0usize;
+    while let Some(pos) = text[start..].find(keyword) {
+        let abs = start + pos;
+        let end = abs + keyword.len();
+        let before_ok = text[..abs]
+            .chars()
+            .next_back()
+            .map_or(true, |c| !is_hangul_syllable(c));
+        let after_ok = text[end..]
+            .chars()
+            .next()
+            .map_or(true, |c| !is_hangul_syllable(c));
+        if before_ok && after_ok {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
+/// ASCII word boundary: neighbors must not extend an alphanumeric token.
+fn ascii_word_bounded(lower_text: &str, word: &str) -> bool {
+    let mut start = 0usize;
+    while let Some(pos) = lower_text[start..].find(word) {
+        let abs = start + pos;
+        let end = abs + word.len();
+        let before_ok = lower_text[..abs]
+            .chars()
+            .next_back()
+            .map_or(true, |c| !c.is_ascii_alphanumeric());
+        let after_ok = lower_text[end..]
+            .chars()
+            .next()
+            .map_or(true, |c| !c.is_ascii_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -407,5 +532,82 @@ mod tests {
         // Missing directory surfaces as an io error.
         let err = Catalog::load_from_dir(Path::new("Z:/definitely/missing/dir"));
         assert!(matches!(err, Err(CatalogError::Io(_))));
+    }
+
+    #[test]
+    fn ticker_normalization_strips_venue_prefixes_and_legacy_alias() {
+        let cat = catalog();
+        for raw in [
+            "KRX-005930",
+            "A005930",
+            "005930.KS",
+            "005930.KQ",
+            "krx-005930",
+        ] {
+            let hit = cat.lookup_ticker(raw).expect(raw);
+            assert_eq!(hit.ticker, "005930", "{raw}");
+        }
+        let sk = cat.lookup_ticker("032350").expect("legacy sk telecom");
+        assert_eq!(sk.ticker, "017670");
+        assert_eq!(sk.name_ko, "SK텔레콤");
+        assert_eq!(cat.lookup_ticker("017670").unwrap().ticker, "017670");
+        assert_eq!(cat.lookup_ticker("KRX-032350").unwrap().ticker, "017670");
+    }
+
+    #[test]
+    fn every_equity_watches_both_mine_cells() {
+        let cat = catalog();
+        let equities: Vec<_> = cat
+            .all_tickers()
+            .iter()
+            .filter(|t| t.kind == "EQUITY")
+            .collect();
+        assert_eq!(equities.len(), 31);
+        for ticker in equities {
+            assert!(
+                ticker.risk_cells.iter().any(|c| c == "C09-06"),
+                "{} missing C09-06",
+                ticker.ticker
+            );
+            assert!(
+                ticker.risk_cells.iter().any(|c| c == "C09-07"),
+                "{} missing C09-07",
+                ticker.ticker
+            );
+        }
+    }
+
+    #[test]
+    fn short_keywords_do_not_partial_match() {
+        let cat = catalog();
+        let bonds = cat.match_cells_for_text(&[], "XX전자 전환사채 및 교환사채 발행");
+        assert!(bonds.iter().any(|id| id == "C09-06"), "{bonds:?}");
+        assert!(
+            !bonds.iter().any(|id| id == "C10-03"),
+            "전환 must not fire inside 전환사채: {bonds:?}"
+        );
+        let turn = cat.match_cells_for_text(&[], "외국인 순매수 전환");
+        assert!(turn.iter().any(|id| id == "C10-03"), "{turn:?}");
+
+        let silver_false = cat.match_cells_for_text(&[], "오늘은 은행이 문을 연다");
+        assert!(
+            !silver_false.iter().any(|id| id == "C04-09"),
+            "{silver_false:?}"
+        );
+        let silver = cat.match_cells_for_text(&[], "국제 은 가격이 올랐다");
+        assert!(silver.iter().any(|id| id == "C04-09"), "{silver:?}");
+
+        let ship = cat.match_cells_for_text(&[], "the ship sailed at dawn");
+        assert!(!ship.iter().any(|id| id == "C07-09"), "{ship:?}");
+        let ip = cat.match_cells_for_text(&[], "신작 IP 흥행 돌풍");
+        assert!(ip.iter().any(|id| id == "C07-09"), "{ip:?}");
+
+        let supply = cat.match_cells_for_text(&[], "삼성전자 대규모 공급계약 체결");
+        assert!(
+            !supply.iter().any(|id| id == "C07-05"),
+            "bare 계약 must not tag a supply contract as bio: {supply:?}"
+        );
+        let cdmo = cat.match_cells_for_text(&[], "삼성바이오로직스 CDMO 수주");
+        assert!(cdmo.iter().any(|id| id == "C07-05"), "{cdmo:?}");
     }
 }

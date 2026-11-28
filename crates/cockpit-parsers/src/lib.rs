@@ -31,9 +31,10 @@ pub use html_feeds::{
     parse_trendforce_news_html,
 };
 pub use json_feeds::{
-    compute_valuation, parse_clinicaltrials_v2, parse_naver_news, parse_opendart_financials,
-    parse_opendart_list, parse_openfda_drugs, parse_sec_edgar_submissions, parse_sse_scfi,
-    parse_yahoo_chart, ValuationMetrics,
+    compute_valuation, parse_bok_ecos, parse_clinicaltrials_v2, parse_eia_api, parse_fred_api,
+    parse_korea_exim_fx, parse_naver_news, parse_opendart_financials, parse_opendart_list,
+    parse_openfda_drugs, parse_sec_edgar_submissions, parse_sse_scfi, parse_yahoo_chart,
+    ValuationMetrics,
 };
 pub use krx_kind::{build_today_disclosure_body, decode_cp949, parse_kind_today_html};
 pub use quality::{estimate_polarity, extract_ticker_hints, is_noise_headline};
@@ -95,6 +96,8 @@ pub enum PayloadKind {
     BokEcos,
     /// Korea EXIM exchange-rate JSON (`c01_koreaexim_fx`).
     KoreaEximFx,
+    /// EIA Open Data v2 JSON (`c04_eia_api`, `response.data`).
+    EiaApi,
     /// GDELT bulk: lastupdate.txt then export zip (`c02_gdelt_v2_bulk`).
     GdeltBulk,
     /// KRX KIND today disclosure (`c09_krx_kind_today`).
@@ -149,9 +152,10 @@ impl PayloadKind {
     pub fn from_site_id(site_id: &str) -> Option<Self> {
         match site_id {
             "c01_fred_csv" => Some(Self::FredCsv),
-            "c04_eia_api" | "c01_koreaexim_fx" | "c01_bok_ecos" | "c01_fred_api" => {
-                Some(Self::FredApi)
-            }
+            "c01_fred_api" => Some(Self::FredApi),
+            "c01_bok_ecos" => Some(Self::BokEcos),
+            "c01_koreaexim_fx" => Some(Self::KoreaEximFx),
+            "c04_eia_api" => Some(Self::EiaApi),
             "c02_gdelt_v2_bulk" => Some(Self::GdeltBulk),
             "c09_krx_kind_today" => Some(Self::KrxKind),
             "c02_korea_gov_press" => Some(Self::KoreaGovPress),
@@ -286,14 +290,10 @@ pub fn parse_payload(
         }
         PayloadKind::UpbitTicker => json_feeds::parse_upbit_ticker(&decode_utf8_lossy(bytes)),
         PayloadKind::BinanceTicker => json_feeds::parse_binance_ticker(&decode_utf8_lossy(bytes)),
-        PayloadKind::FredApi | PayloadKind::BokEcos | PayloadKind::KoreaEximFx => {
-            // Official REST APIs in the route map that do not have a
-            // captured sample shape yet: fail-soft as Malformed so the
-            // collector records a failure instead of crashing.
-            Err(ParseError::Malformed(format!(
-                "no parser wired for {kind:?} payload"
-            )))
-        }
+        PayloadKind::FredApi => json_feeds::parse_fred_api(&decode_utf8_lossy(bytes)),
+        PayloadKind::BokEcos => json_feeds::parse_bok_ecos(&decode_utf8_lossy(bytes)),
+        PayloadKind::KoreaEximFx => json_feeds::parse_korea_exim_fx(&decode_utf8_lossy(bytes)),
+        PayloadKind::EiaApi => json_feeds::parse_eia_api(&decode_utf8_lossy(bytes)),
         PayloadKind::UsTradeHtmlFallback => {
             // The route normally serves RSS XML; when the poll lands on
             // the Drupal press page (or any HTML) extract its press
@@ -457,6 +457,54 @@ USTR Invites Public Comment on Proposed Modifications of the Section 301 Action 
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].ticker_hints, vec!["005930"]);
         assert!(out[0].polarity_hint > 0.4);
+    }
+
+    #[test]
+    fn official_macro_json_routes_are_wired() {
+        let cases = [
+            (
+                "c01_fred_api",
+                r#"{"observations":[{"date":"2026-11-26","value":"4.25"}]}"#,
+            ),
+            (
+                "c01_bok_ecos",
+                r#"{"StatisticSearch":{"row":[{"STAT_CODE":"722Y001","ITEM_CODE1":"0101000","TIME":"202511","DATA_VALUE":"2.5"}]}}"#,
+            ),
+            (
+                "c01_koreaexim_fx",
+                r#"[{"cur_unit":"USD","deal_bas_r":"1380.5","cur_nm":"달러"}]"#,
+            ),
+            (
+                "c04_eia_api",
+                r#"{"response":{"data":[{"period":"2026-10","value":"78.5","series":"PET.RWTC","units":"usd"}]}}"#,
+            ),
+        ];
+        for (site_id, body) in cases {
+            let out = parse_payload(site_id, "https://example.test", body.as_bytes())
+                .unwrap_or_else(|err| panic!("{site_id} parser failed: {err}"));
+            assert!(!out.is_empty(), "{site_id} produced no signals");
+            let rendered = format!("{out:?}");
+            assert!(
+                !rendered.contains("no parser wired"),
+                "{site_id} still unwired"
+            );
+        }
+        assert_eq!(
+            PayloadKind::from_site_id("c04_eia_api"),
+            Some(PayloadKind::EiaApi)
+        );
+        assert_eq!(
+            PayloadKind::from_site_id("c01_bok_ecos"),
+            Some(PayloadKind::BokEcos)
+        );
+        assert_eq!(
+            PayloadKind::from_site_id("c01_fred_api"),
+            Some(PayloadKind::FredApi)
+        );
+        assert_eq!(
+            PayloadKind::from_site_id("c01_koreaexim_fx"),
+            Some(PayloadKind::KoreaEximFx)
+        );
     }
 
     #[test]

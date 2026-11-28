@@ -13,8 +13,10 @@
 //! pin weight (`0.0` mute, `1.0` default, `2.0` focus).
 
 use crate::cell::CellId;
+use crate::db::{CellPinRow, FullCellStateRow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::str::FromStr;
 
 /// User pin weight applied multiplicatively to the attention score.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -122,6 +124,8 @@ impl CellState {
 pub struct Heatmap {
     cells: HashMap<CellId, CellState>,
     pins: HashMap<CellId, PinWeight>,
+    /// Last inputs per cell, so a pin change can recompute immediately.
+    last_inputs: HashMap<CellId, AttentionInputs>,
 }
 
 impl Default for Heatmap {
@@ -136,6 +140,7 @@ impl Heatmap {
         Self {
             cells: CellId::all().map(|id| (id, CellState::idle(id))).collect(),
             pins: HashMap::new(),
+            last_inputs: HashMap::new(),
         }
     }
 
@@ -147,10 +152,65 @@ impl Heatmap {
             .unwrap_or(PinWeight::DEFAULT)
     }
 
-    /// Sets the user pin weight; it is clamped to `[0.0, 2.0]` and applied on
-    /// the next [`Heatmap::update_cell`] call.
-    pub fn set_pin(&mut self, cell_id: CellId, weight: PinWeight) {
+    /// Sets the user pin weight, clamped to `[0.0, 2.0]`, and immediately
+    /// recomputes that cell's `attention_score` and `color` from the last
+    /// stored [`AttentionInputs`].
+    pub fn set_pin(&mut self, cell_id: CellId, weight: PinWeight) -> CellState {
         self.pins.insert(cell_id, weight.clamp_valid());
+        let inputs = self.last_inputs.get(&cell_id).copied().unwrap_or_else(|| {
+            self.cells
+                .get(&cell_id)
+                .map(|state| AttentionInputs {
+                    independent_sources: state.independent_sources,
+                    categories: state.categories,
+                    velocity_5m: state.velocity_5m,
+                    polarity: state.polarity,
+                })
+                .unwrap_or_default()
+        });
+        self.update_cell(cell_id, inputs)
+    }
+
+    /// Restores cell states and pin weights persisted in `Db`.
+    ///
+    /// State rows are applied first. Pin rows then overwrite `w_pin` and
+    /// recompute score and color from the restored inputs, so a restart
+    /// shows the same pin effect as a live [`Heatmap::set_pin`].
+    pub fn restore_from_rows(&mut self, states: &[FullCellStateRow], pins: &[CellPinRow]) {
+        for row in states {
+            let Ok(cell_id) = CellId::from_str(&row.cell_id) else {
+                continue;
+            };
+            let inputs = AttentionInputs {
+                independent_sources: u32::try_from(row.independent_sources).unwrap_or(0),
+                categories: u32::try_from(row.categories).unwrap_or(0),
+                velocity_5m: u32::try_from(row.velocity_5m).unwrap_or(0),
+                polarity: row.polarity,
+            };
+            self.last_inputs.insert(cell_id, inputs);
+            self.pins
+                .insert(cell_id, PinWeight(row.w_pin).clamp_valid());
+            let score = row.attention_score.clamp(0.0, 1.0);
+            let polarity = row.polarity.clamp(-1.0, 1.0);
+            self.cells.insert(
+                cell_id,
+                CellState {
+                    cell_id,
+                    attention_score: score,
+                    polarity,
+                    color: parse_color(&row.color),
+                    independent_sources: inputs.independent_sources,
+                    categories: inputs.categories,
+                    velocity_5m: inputs.velocity_5m,
+                },
+            );
+        }
+        for pin in pins {
+            let Ok(cell_id) = CellId::from_str(&pin.cell_id) else {
+                continue;
+            };
+            self.set_pin(cell_id, PinWeight(pin.weight));
+        }
     }
 
     /// Updates one cell from raw inputs, recomputing score and color.
@@ -158,6 +218,7 @@ impl Heatmap {
     /// The stored polarity comes from `inputs.polarity`; the pin weight is
     /// applied multiplicatively to the score.
     pub fn update_cell(&mut self, cell_id: CellId, inputs: AttentionInputs) -> CellState {
+        self.last_inputs.insert(cell_id, inputs);
         let w_pin = self.pin_weight(cell_id);
         let score = (inputs.raw_score() * w_pin.0).clamp(0.0, 1.0);
         let polarity = inputs.polarity.clamp(-1.0, 1.0);
@@ -183,6 +244,15 @@ impl Heatmap {
     /// All cell states (100 entries).
     pub fn cells(&self) -> impl Iterator<Item = &CellState> {
         self.cells.values()
+    }
+}
+
+fn parse_color(raw: &str) -> CellColor {
+    match raw {
+        "emerald" => CellColor::Emerald,
+        "crimson" => CellColor::Crimson,
+        "amber" => CellColor::Amber,
+        _ => CellColor::DarkGlass,
     }
 }
 
@@ -324,5 +394,57 @@ mod tests {
         assert!((s.polarity - 1.0).abs() < 1e-9);
         let s = hm.update_cell(id(2, 2), inputs(0, 0, 0, -5.0));
         assert!((s.polarity + 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn set_pin_recomputes_score_and_color_immediately() {
+        let mut hm = Heatmap::new();
+        let cell = id(3, 1);
+        hm.update_cell(cell, inputs(5, 0, 0, 0.8));
+        assert!((hm.cell(cell).unwrap().attention_score - 0.4).abs() < 1e-9);
+        let pinned = hm.set_pin(cell, PinWeight::PIN);
+        assert!((pinned.attention_score - 0.8).abs() < 1e-9);
+        assert_eq!(pinned.color, CellColor::Emerald);
+        assert_eq!(
+            hm.cell(cell).unwrap().attention_score,
+            pinned.attention_score
+        );
+        let muted = hm.set_pin(cell, PinWeight::MUTE);
+        assert_eq!(muted.attention_score, 0.0);
+        assert_eq!(muted.polarity, 0.8);
+        assert_eq!(muted.color, CellColor::Emerald);
+    }
+
+    #[test]
+    fn restore_from_rows_applies_state_then_pin() {
+        let mut hm = Heatmap::new();
+        let state = FullCellStateRow {
+            cell_id: "C03-01".into(),
+            attention_score: 0.4,
+            polarity: 0.8,
+            color: "emerald".into(),
+            independent_sources: 5,
+            categories: 0,
+            velocity_5m: 0,
+            updated_at: "2026-11-28T00:00:00Z".into(),
+            window_id: "C03".into(),
+            row_idx: 0,
+            col_idx: 0,
+            w_pin: 1.0,
+            dirty: 0,
+            is_mine: 0,
+            focus_tickers: "[]".into(),
+        };
+        let pin = CellPinRow {
+            cell_id: "C03-01".into(),
+            weight: 2.0,
+        };
+        hm.restore_from_rows(&[state], &[pin]);
+        let cell = hm.cell(id(3, 1)).unwrap();
+        assert!((cell.attention_score - 0.8).abs() < 1e-9);
+        assert_eq!(cell.color, CellColor::Emerald);
+        assert_eq!(cell.polarity, 0.8);
+        assert_eq!(hm.pin_weight(id(3, 1)).0, 2.0);
+        assert_eq!(hm.cells().count(), 100);
     }
 }

@@ -1059,6 +1059,189 @@ fn naver_title_polarity(title: &str) -> f64 {
     0.0
 }
 
+// ---------------------------------------------------------------------------
+// FRED observations JSON, BOK ECOS, Korea Exim FX, EIA v2
+// ---------------------------------------------------------------------------
+
+fn json_number(v: &Value) -> Option<f64> {
+    if let Some(n) = v.as_f64() {
+        return Some(n);
+    }
+    let raw = v.as_str()?.replace(',', "");
+    let raw = raw.trim();
+    if raw.is_empty() || raw == "." {
+        return None;
+    }
+    raw.parse().ok()
+}
+
+fn number_at(v: &Value, key: &str) -> Option<f64> {
+    v.get(key).and_then(json_number)
+}
+
+fn str_at<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Parses a FRED `series/observations` JSON document (`observations[]`).
+pub fn parse_fred_api(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError> {
+    let v: Value = serde_json::from_str(json_str)?;
+    let obs = v
+        .get("observations")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ParseError::Malformed("missing observations".into()))?;
+    let mut points: Vec<(String, f64)> = Vec::new();
+    for row in obs {
+        let Some(value) = number_at(row, "value") else {
+            continue;
+        };
+        points.push((str_at(row, "date").to_string(), value));
+    }
+    let Some((date, value)) = points.first() else {
+        return Ok(Vec::new());
+    };
+    let polarity = points.get(1).map_or(0.0, |(_, prev)| {
+        if prev.abs() > f64::EPSILON {
+            clamp1((value - prev) / prev.abs())
+        } else {
+            0.0
+        }
+    });
+    Ok(vec![ParsedSignal {
+        title: format!("FRED {value} ({date})"),
+        url: "https://api.stlouisfed.org/fred/series/observations".into(),
+        published_at: date.clone(),
+        ticker_hints: Vec::new(),
+        polarity_hint: polarity,
+        summary: format!("FRED observation {value} on {date}"),
+        payload_json: serde_json::json!({
+            "date": date,
+            "value": value,
+        })
+        .to_string(),
+    }])
+}
+
+fn ecos_rows(v: &Value) -> Result<Vec<&Value>, ParseError> {
+    let row = v
+        .get("StatisticSearch")
+        .and_then(|s| s.get("row"))
+        .ok_or_else(|| ParseError::Malformed("missing StatisticSearch.row".into()))?;
+    match row {
+        Value::Array(rows) => Ok(rows.iter().collect()),
+        other @ Value::Object(_) => Ok(vec![other]),
+        _ => Err(ParseError::Malformed(
+            "StatisticSearch.row is not a list".into(),
+        )),
+    }
+}
+
+/// Parses a Bank of Korea ECOS `StatisticSearch` document.
+pub fn parse_bok_ecos(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError> {
+    let v: Value = serde_json::from_str(json_str)?;
+    let rows = ecos_rows(&v)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(value) = number_at(row, "DATA_VALUE") else {
+            continue;
+        };
+        let stat = str_at(row, "STAT_CODE");
+        let item = str_at(row, "ITEM_CODE1");
+        let time = str_at(row, "TIME");
+        out.push(ParsedSignal {
+            title: format!("ECOS {stat} {item} {time} {value}"),
+            url: "https://ecos.bok.or.kr/api/StatisticSearch".into(),
+            published_at: time.to_string(),
+            ticker_hints: Vec::new(),
+            polarity_hint: 0.0,
+            summary: format!("BOK ECOS {stat}/{item} = {value} at {time}"),
+            payload_json: serde_json::json!({
+                "STAT_CODE": stat,
+                "ITEM_CODE1": item,
+                "TIME": time,
+                "DATA_VALUE": value,
+            })
+            .to_string(),
+        });
+    }
+    Ok(out)
+}
+
+/// Parses the Korea Exim exchange-rate JSON array.
+pub fn parse_korea_exim_fx(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError> {
+    let v: Value = serde_json::from_str(json_str)?;
+    let rows = v
+        .as_array()
+        .ok_or_else(|| ParseError::Malformed("korea exim payload is not an array".into()))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let unit = str_at(row, "cur_unit");
+        if unit.is_empty() {
+            continue;
+        }
+        let Some(rate) = number_at(row, "deal_bas_r") else {
+            continue;
+        };
+        let name = str_at(row, "cur_nm");
+        out.push(ParsedSignal {
+            title: format!("{unit} {rate}"),
+            url: "https://oapi.koreaexim.go.kr/site/program/financial/exchangeJSON".into(),
+            published_at: String::new(),
+            ticker_hints: vec![unit.to_string()],
+            polarity_hint: 0.0,
+            summary: format!("{name} {unit} base rate {rate}"),
+            payload_json: serde_json::json!({
+                "cur_unit": unit,
+                "cur_nm": name,
+                "deal_bas_r": rate,
+                "ttb": str_at(row, "ttb"),
+                "tts": str_at(row, "tts"),
+            })
+            .to_string(),
+        });
+    }
+    Ok(out)
+}
+
+/// Parses an EIA v2 `response.data` document.
+pub fn parse_eia_api(json_str: &str) -> Result<Vec<ParsedSignal>, ParseError> {
+    let v: Value = serde_json::from_str(json_str)?;
+    let data = v
+        .get("response")
+        .and_then(|r| r.get("data"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| ParseError::Malformed("missing response.data".into()))?;
+    let mut out = Vec::new();
+    for row in data {
+        let Some(value) = number_at(row, "value") else {
+            continue;
+        };
+        let period = str_at(row, "period");
+        let series = str_at(row, "series");
+        let units = str_at(row, "units");
+        out.push(ParsedSignal {
+            title: format!("EIA {series} {period} {value} {units}"),
+            url: "https://api.eia.gov/v2/".into(),
+            published_at: period.to_string(),
+            ticker_hints: if series.is_empty() {
+                Vec::new()
+            } else {
+                vec![series.to_string()]
+            },
+            polarity_hint: 0.0,
+            summary: format!("EIA {series} {value} {units} ({period})"),
+            payload_json: serde_json::json!({
+                "period": period,
+                "value": value,
+                "series": series,
+                "units": units,
+            })
+            .to_string(),
+        });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1289,5 +1472,42 @@ mod tests {
     #[test]
     fn naver_news_rejects_empty() {
         assert!(parse_naver_news("{\"items\":[]}").is_err());
+    }
+
+    #[test]
+    fn fred_bok_exim_and_eia_parse_real_shapes() {
+        let fred = parse_fred_api(
+            r#"{"observations":[{"date":"2026-11-26","value":"4.25"},{"date":"2026-11-25","value":"4.20"},{"date":"2026-11-24","value":"."}]}"#,
+        )
+        .expect("fred");
+        assert_eq!(fred.len(), 1);
+        assert!(fred[0].title.contains("4.25"));
+        assert_eq!(fred[0].published_at, "2026-11-26");
+        assert!(fred[0].polarity_hint > 0.0);
+
+        let bok = parse_bok_ecos(
+            r#"{"StatisticSearch":{"list_total_count":1,"row":[{"STAT_CODE":"722Y001","ITEM_CODE1":"0101000","TIME":"202511","DATA_VALUE":"2.50"}]}}"#,
+        )
+        .expect("bok");
+        assert_eq!(bok.len(), 1);
+        assert!(bok[0].title.contains("722Y001"));
+        assert_eq!(bok[0].published_at, "202511");
+
+        let fx = parse_korea_exim_fx(
+            r#"[{"cur_unit":"USD","cur_nm":"미국 달러","deal_bas_r":"1,380.50","ttb":"1,367.10","tts":"1,393.90"}]"#,
+        )
+        .expect("fx");
+        assert_eq!(fx.len(), 1);
+        assert_eq!(fx[0].ticker_hints, vec!["USD"]);
+        assert!(fx[0].title.contains("1380.5"));
+
+        let eia = parse_eia_api(
+            r#"{"response":{"total":"1","data":[{"period":"2026-10","value":78.5,"series":"PET.RWTC","units":"dollars per barrel"}]}}"#,
+        )
+        .expect("eia");
+        assert_eq!(eia.len(), 1);
+        assert_eq!(eia[0].ticker_hints, vec!["PET.RWTC"]);
+        assert_eq!(eia[0].published_at, "2026-10");
+        assert!(eia[0].summary.contains("78.5"));
     }
 }

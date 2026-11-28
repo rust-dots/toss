@@ -276,10 +276,16 @@ impl SpecLoader {
             path: path.to_path_buf(),
             source: e,
         })?;
-        let spec: ConnectorSpec = serde_json::from_str(&text).map_err(|e| SpecError::Parse {
-            path: path.to_path_buf(),
-            source: e,
-        })?;
+        Self::parse_spec_text(path, &text)
+    }
+
+    /// Parses spec JSON already in memory. `path` is only used in errors.
+    pub fn parse_spec_text(path: &Path, text: &str) -> Result<ConnectorSpec, SpecError> {
+        let spec: ConnectorSpec =
+            serde_json::from_str(text).map_err(|source| SpecError::Parse {
+                path: path.to_path_buf(),
+                source,
+            })?;
         spec.validate().map_err(|reason| SpecError::Invalid {
             path: path.to_path_buf(),
             reason,
@@ -299,7 +305,197 @@ impl SpecLoader {
         }
         Ok(specs)
     }
+
+    /// Loads the directory when it has specs, otherwise the 40 specs
+    /// compiled into the binary. A missing or empty `connectors/` folder
+    /// therefore still yields every connector instead of panicking.
+    ///
+    /// [`SpecLoader::load_all`] keeps its original contract: a missing
+    /// directory is an I/O error and an empty directory is
+    /// [`SpecError::Empty`].
+    pub fn load_all_or_embedded(&self) -> Result<Vec<ConnectorSpec>, SpecError> {
+        match self.load_all() {
+            Ok(specs) => Ok(specs),
+            Err(SpecError::Io { .. }) | Err(SpecError::Empty(_)) => Self::load_embedded(),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// The 40 connector specs embedded at compile time.
+    pub fn load_embedded() -> Result<Vec<ConnectorSpec>, SpecError> {
+        let mut specs = Vec::with_capacity(EMBEDDED_SPECS.len());
+        for (name, text) in EMBEDDED_SPECS {
+            let path = PathBuf::from(format!("embedded://{name}"));
+            specs.push(Self::parse_spec_text(&path, text)?);
+        }
+        Ok(specs)
+    }
 }
+
+/// `connectors/*.spec.json` compiled into the collector binary, in the
+/// same filename order `load_all` produces on disk.
+const EMBEDDED_SPECS: &[(&str, &str)] = &[
+    (
+        "c01_binance_ws.spec.json",
+        include_str!("../../../connectors/c01_binance_ws.spec.json"),
+    ),
+    (
+        "c01_bok_ecos.spec.json",
+        include_str!("../../../connectors/c01_bok_ecos.spec.json"),
+    ),
+    (
+        "c01_fred_api.spec.json",
+        include_str!("../../../connectors/c01_fred_api.spec.json"),
+    ),
+    (
+        "c01_fred_csv.spec.json",
+        include_str!("../../../connectors/c01_fred_csv.spec.json"),
+    ),
+    (
+        "c01_investing_kr_rss.spec.json",
+        include_str!("../../../connectors/c01_investing_kr_rss.spec.json"),
+    ),
+    (
+        "c01_koreaexim_fx.spec.json",
+        include_str!("../../../connectors/c01_koreaexim_fx.spec.json"),
+    ),
+    (
+        "c01_upbit_ws.spec.json",
+        include_str!("../../../connectors/c01_upbit_ws.spec.json"),
+    ),
+    (
+        "c01_yahoo_macro.spec.json",
+        include_str!("../../../connectors/c01_yahoo_macro.spec.json"),
+    ),
+    (
+        "c02_aljazeera_rss.spec.json",
+        include_str!("../../../connectors/c02_aljazeera_rss.spec.json"),
+    ),
+    (
+        "c02_bbc_world_rss.spec.json",
+        include_str!("../../../connectors/c02_bbc_world_rss.spec.json"),
+    ),
+    (
+        "c02_gdelt_v2_bulk.spec.json",
+        include_str!("../../../connectors/c02_gdelt_v2_bulk.spec.json"),
+    ),
+    (
+        "c02_google_news_geo_rss.spec.json",
+        include_str!("../../../connectors/c02_google_news_geo_rss.spec.json"),
+    ),
+    (
+        "c02_korea_gov_press.spec.json",
+        include_str!("../../../connectors/c02_korea_gov_press.spec.json"),
+    ),
+    (
+        "c02_naver_news_gov.spec.json",
+        include_str!("../../../connectors/c02_naver_news_gov.spec.json"),
+    ),
+    (
+        "c02_ustr_rss.spec.json",
+        include_str!("../../../connectors/c02_ustr_rss.spec.json"),
+    ),
+    (
+        "c02_whitehouse_rss.spec.json",
+        include_str!("../../../connectors/c02_whitehouse_rss.spec.json"),
+    ),
+    (
+        "c03_sec_edgar.spec.json",
+        include_str!("../../../connectors/c03_sec_edgar.spec.json"),
+    ),
+    (
+        "c03_trendforce.spec.json",
+        include_str!("../../../connectors/c03_trendforce.spec.json"),
+    ),
+    (
+        "c03_yahoo_semi.spec.json",
+        include_str!("../../../connectors/c03_yahoo_semi.spec.json"),
+    ),
+    (
+        "c04_eia_api.spec.json",
+        include_str!("../../../connectors/c04_eia_api.spec.json"),
+    ),
+    (
+        "c04_yahoo_commodities.spec.json",
+        include_str!("../../../connectors/c04_yahoo_commodities.spec.json"),
+    ),
+    (
+        "c05_customs_10d.spec.json",
+        include_str!("../../../connectors/c05_customs_10d.spec.json"),
+    ),
+    (
+        "c05_customs_hs_monthly.spec.json",
+        include_str!("../../../connectors/c05_customs_hs_monthly.spec.json"),
+    ),
+    (
+        "c05_sse_scfi.spec.json",
+        include_str!("../../../connectors/c05_sse_scfi.spec.json"),
+    ),
+    (
+        "c06_battery_materials.spec.json",
+        include_str!("../../../connectors/c06_battery_materials.spec.json"),
+    ),
+    (
+        "c07_clinicaltrials_v2.spec.json",
+        include_str!("../../../connectors/c07_clinicaltrials_v2.spec.json"),
+    ),
+    (
+        "c07_openfda.spec.json",
+        include_str!("../../../connectors/c07_openfda.spec.json"),
+    ),
+    (
+        "c08_fsc_stock_price.spec.json",
+        include_str!("../../../connectors/c08_fsc_stock_price.spec.json"),
+    ),
+    (
+        "c08_kr_policy_press.spec.json",
+        include_str!("../../../connectors/c08_kr_policy_press.spec.json"),
+    ),
+    (
+        "c08_opendart_financials.spec.json",
+        include_str!("../../../connectors/c08_opendart_financials.spec.json"),
+    ),
+    (
+        "c09_edaily_rss.spec.json",
+        include_str!("../../../connectors/c09_edaily_rss.spec.json"),
+    ),
+    (
+        "c09_einfomax_rss.spec.json",
+        include_str!("../../../connectors/c09_einfomax_rss.spec.json"),
+    ),
+    (
+        "c09_hankyung_rss.spec.json",
+        include_str!("../../../connectors/c09_hankyung_rss.spec.json"),
+    ),
+    (
+        "c09_krx_kind_today.spec.json",
+        include_str!("../../../connectors/c09_krx_kind_today.spec.json"),
+    ),
+    (
+        "c09_mk_rss.spec.json",
+        include_str!("../../../connectors/c09_mk_rss.spec.json"),
+    ),
+    (
+        "c09_naver_news_api.spec.json",
+        include_str!("../../../connectors/c09_naver_news_api.spec.json"),
+    ),
+    (
+        "c09_opendart_list.spec.json",
+        include_str!("../../../connectors/c09_opendart_list.spec.json"),
+    ),
+    (
+        "c10_shadow_feed.spec.json",
+        include_str!("../../../connectors/c10_shadow_feed.spec.json"),
+    ),
+    (
+        "c10_toss_openapi_rest.spec.json",
+        include_str!("../../../connectors/c10_toss_openapi_rest.spec.json"),
+    ),
+    (
+        "c10_toss_openapi_ws.spec.json",
+        include_str!("../../../connectors/c10_toss_openapi_ws.spec.json"),
+    ),
+];
 
 #[cfg(test)]
 mod tests {
@@ -448,5 +644,31 @@ mod tests {
         );
         let p: Protocol = serde_json::from_str("\"rss\"").unwrap();
         assert_eq!(p, Protocol::Rss);
+    }
+
+    #[test]
+    fn load_all_or_embedded_falls_back_when_directory_is_missing() {
+        let missing = SpecLoader::new("Z:/definitely/missing/connectors");
+        assert!(missing.load_all().is_err());
+        let embedded = missing.load_all_or_embedded().expect("embedded specs");
+        assert_eq!(embedded.len(), 40);
+        assert!(embedded.iter().any(|spec| spec.site_id == "c04_eia_api"));
+        assert!(embedded
+            .iter()
+            .any(|spec| spec.site_id == "c09_opendart_list"));
+        let real = SpecLoader::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../connectors"));
+        let from_disk = real.load_all().unwrap();
+        let from_either = real.load_all_or_embedded().unwrap();
+        assert_eq!(from_disk.len(), 40);
+        assert_eq!(
+            from_disk
+                .iter()
+                .map(|spec| spec.site_id.clone())
+                .collect::<Vec<_>>(),
+            from_either
+                .iter()
+                .map(|spec| spec.site_id.clone())
+                .collect::<Vec<_>>()
+        );
     }
 }
