@@ -39,6 +39,23 @@
  *   14. GET /api/snapshot 실데이터 유입·품질 계약 → live_items_ingested>=1 또는
  *       quality_summary 존재 + picks[] 각 항목에 quality_score/quality_grade
  *
+ *   --- Wave 6C 확장 (기본 실행에 포함, --phase3 선택 시 1~10만) ---
+ *   15. JARVIS 전술 브리핑 & 실시간 속보 매수·매도 선별 계약:
+ *       GET /api/snapshot → jarvis_briefing.{regime, world_headline_ko,
+ *       buy_directive_ko, sell_directive_ko, read_only_notice_ko} 비어 있지 않은 문자열,
+ *       Array.isArray(breaking_flashes).
+ *       GET /api/breaking → HTTP 200, ok===true, 동일 jarvis_briefing·breaking_flashes.
+ *       breaking_flashes[] 원소는 BreakingFlashVerdict:
+ *       flash_id/title/jarvis_verdict_ko 비어 있지 않은 문자열,
+ *       buy_candidates·sell_avoid_candidates 는 FlashStockSelection 배열.
+ *       각 후보 원소가 있으면 ticker/name_ko/action/reason_ko.
+ *       두 배열이 비어 있으면 통과. 안내는 읽기 전용이며 주문 API를 호출하지 않는다.
+ *   16. KRX 실시세/모드 & 스냅샷 w_pin 정합성:
+ *       snapshot.market_data_mode ∈ {LIVE_TOSS, PUBLIC_KRX, SHADOW},
+ *       cells 100개 전부 유한한 숫자 w_pin.
+ *       POST /api/pin {C03-02, 2.0} 후 GET /api/snapshot 재조회 시 C03-02.w_pin===2.0,
+ *       이어서 weight 1.0 으로 원복하고 재조회로 확인.
+ *
  * 서버 기동: docs/RUNBOOK_AND_QA.md 참조.
  *
  * Node 22 내장 모듈만 사용 (fetch 내장, WebSocket 은 Node 22 전역).
@@ -589,14 +606,195 @@ async function step14_qualityContract() {
   record(14, "GET /api/snapshot (품질 계약)", "PASS", r.ms, `${gradeSummary}, picks ${picks.length}건 모두 quality_score/quality_grade 보유`);
 }
 
+// ---------------------------------------------------------------- Wave 6C 확장 (단계 15~16)
+
+const JARVIS_FIELDS = [
+  "regime",
+  "world_headline_ko",
+  "buy_directive_ko",
+  "sell_directive_ko",
+  "read_only_notice_ko",
+];
+const FLASH_CANDIDATE_FIELDS = ["ticker", "name_ko", "action", "reason_ko"];
+const MARKET_DATA_MODES = ["LIVE_TOSS", "PUBLIC_KRX", "SHADOW"];
+
+function requireNonEmptyString(value, label, problems) {
+  if (typeof value !== "string" || value.length === 0) {
+    problems.push(`${label}=${JSON.stringify(value)}`);
+  }
+}
+
+/** jarvis_briefing 객체 5필드. 주문 페이로드가 아니라 읽기 전용 안내문이다. */
+function inspectJarvisBriefing(briefing, label, problems) {
+  if (!briefing || typeof briefing !== "object" || Array.isArray(briefing)) {
+    problems.push(`${label} 객체 없음`);
+    return;
+  }
+  for (const field of JARVIS_FIELDS) {
+    requireNonEmptyString(briefing[field], `${label}.${field}`, problems);
+  }
+}
+
+/** FlashStockSelection: 원소가 있으면 ticker/name_ko/action/reason_ko. 빈 배열은 통과. */
+function inspectFlashCandidates(candidates, label, problems) {
+  if (!Array.isArray(candidates)) {
+    problems.push(`${label} 가 배열이 아님 (${candidates === undefined ? "없음" : typeof candidates})`);
+    return;
+  }
+  for (const [i, candidate] of candidates.entries()) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      problems.push(`${label}[${i}] 객체 아님`);
+      continue;
+    }
+    for (const field of FLASH_CANDIDATE_FIELDS) {
+      requireNonEmptyString(candidate[field], `${label}[${i}].${field}`, problems);
+    }
+    if (problems.length >= 8) break;
+  }
+}
+
+/**
+ * breaking_flashes[] 원소는 BreakingFlashVerdict 다.
+ * flash_id/title/jarvis_verdict_ko 와 buy_candidates·sell_avoid_candidates 배열을 본다.
+ * 두 선별 배열이 비어 있으면 통과하고, 원소가 있으면 FlashStockSelection 4필드를 요구한다.
+ */
+function inspectBreakingFlashes(flashes, label, problems) {
+  if (!Array.isArray(flashes)) {
+    problems.push(`${label} 가 배열이 아님 (${flashes === undefined ? "없음" : typeof flashes})`);
+    return;
+  }
+  for (const [i, item] of flashes.entries()) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      problems.push(`${label}[${i}] 객체 아님`);
+      continue;
+    }
+    const itemLabel = `${label}[${i}]`;
+    requireNonEmptyString(item.flash_id, `${itemLabel}.flash_id`, problems);
+    requireNonEmptyString(item.title, `${itemLabel}.title`, problems);
+    requireNonEmptyString(item.jarvis_verdict_ko, `${itemLabel}.jarvis_verdict_ko`, problems);
+    inspectFlashCandidates(item.buy_candidates, `${itemLabel}.buy_candidates`, problems);
+    inspectFlashCandidates(item.sell_avoid_candidates, `${itemLabel}.sell_avoid_candidates`, problems);
+    if (problems.length >= 8) break;
+  }
+}
+
+/** 15. JARVIS 전술 브리핑 + 속보 매수·매도 선별 계약 (읽기 전용) */
+async function step15_jarvisBreaking() {
+  const name = "JARVIS 브리핑 & 속보 선별";
+  const snap = await api("GET", "/api/snapshot");
+  if (snap.error) return record(15, name, "FAIL", snap.ms, `snapshot 연결 실패: ${snap.error}`);
+  if (snap.status !== 200) return record(15, name, "FAIL", snap.ms, `snapshot HTTP ${snap.status}`);
+  const problems = [];
+  const snapshot = snap.json ?? {};
+  inspectJarvisBriefing(snapshot.jarvis_briefing, "snapshot.jarvis_briefing", problems);
+  inspectBreakingFlashes(snapshot.breaking_flashes, "snapshot.breaking_flashes", problems);
+  const snapFlashes = Array.isArray(snapshot.breaking_flashes) ? snapshot.breaking_flashes.length : null;
+
+  const breaking = await api("GET", "/api/breaking");
+  let breakFlashes = null;
+  if (breaking.error) {
+    problems.push(`GET /api/breaking 연결 실패: ${breaking.error}`);
+  } else if (breaking.status === 404) {
+    problems.push("GET /api/breaking 404 — JARVIS 속보 엔드포인트 미구현");
+  } else if (breaking.status !== 200) {
+    problems.push(`GET /api/breaking HTTP ${breaking.status}`);
+  } else {
+    const body = breaking.json ?? {};
+    if (body.ok !== true) problems.push(`breaking.ok=${JSON.stringify(body.ok)} (기대 true)`);
+    inspectJarvisBriefing(body.jarvis_briefing, "breaking.jarvis_briefing", problems);
+    inspectBreakingFlashes(body.breaking_flashes, "breaking.breaking_flashes", problems);
+    if (Array.isArray(body.breaking_flashes)) breakFlashes = body.breaking_flashes.length;
+  }
+
+  const ms = snap.ms + (breaking.ms ?? 0);
+  if (problems.length > 0) return record(15, name, "FAIL", ms, problems.join(", "));
+  const regime = snapshot.jarvis_briefing?.regime;
+  record(
+    15,
+    name,
+    "PASS",
+    ms,
+    `regime=${regime}, snapshot 속보 ${snapFlashes}건, /api/breaking 속보 ${breakFlashes}건, 후보 4필드·읽기전용 안내 충족`
+  );
+}
+
+/** 16. 시세 모드 + 100셀 w_pin + C03-02 핀이 스냅샷에 남고 1.0 으로 원복 */
+async function step16_marketModeAndPin() {
+  const name = "KRX 모드 & w_pin 정합성";
+  const started = performance.now();
+  const problems = [];
+  const first = await api("GET", "/api/snapshot");
+  if (first.error || first.status !== 200) {
+    return record(16, name, "FAIL", first.ms, `snapshot HTTP ${first.status} ${first.error ?? ""}`);
+  }
+  const snapshot = first.json ?? {};
+  const mode = snapshot.market_data_mode;
+  if (!MARKET_DATA_MODES.includes(mode)) {
+    problems.push(`market_data_mode=${JSON.stringify(mode)} (기대 ${MARKET_DATA_MODES.join("/")})`);
+  }
+  const cells = Array.isArray(snapshot.cells) ? snapshot.cells : [];
+  if (cells.length !== 100) problems.push(`cells.length=${cells.length} (기대 100)`);
+  const badPins = [];
+  for (const cell of cells) {
+    const weight = cell?.w_pin;
+    if (typeof weight !== "number" || !Number.isFinite(weight)) {
+      if (badPins.length < 3) badPins.push(`${cell?.cell_id ?? cell?.id ?? "?"}=${JSON.stringify(weight)}`);
+      else if (badPins.length === 3) badPins.push("…");
+    }
+  }
+  if (badPins.length > 0) {
+    const finiteCount = cells.filter((cell) => typeof cell?.w_pin === "number" && Number.isFinite(cell.w_pin)).length;
+    problems.push(`유한한 숫자 w_pin ${finiteCount}/${cells.length} (예: ${badPins.filter((item) => item !== "…").join(", ")}${badPins.includes("…") ? " …" : ""})`);
+  }
+
+  const pin = await api("POST", "/api/pin", { cell_id: "C03-02", weight: 2.0 });
+  const pinned = !pin.error && pin.status === 200 && pin.json?.ok === true && Number(pin.json?.w_pin) === 2.0;
+  if (!pinned) {
+    problems.push(`POST /api/pin 2.0 실패: HTTP ${pin.status} ${pin.error ?? ""} ok=${JSON.stringify(pin.json?.ok)} w_pin=${JSON.stringify(pin.json?.w_pin)}`);
+  } else {
+    const again = await api("GET", "/api/snapshot");
+    if (again.error || again.status !== 200) {
+      problems.push(`핀 후 재조회 실패: HTTP ${again.status} ${again.error ?? ""}`);
+    } else {
+      const againCells = Array.isArray(again.json?.cells) ? again.json.cells : [];
+      const cell = againCells.find((item) => (item.cell_id ?? item.id) === "C03-02");
+      if (!cell) problems.push("재조회 cells 에 C03-02 없음");
+      else if (Number(cell.w_pin) !== 2.0) problems.push(`재조회 C03-02.w_pin=${JSON.stringify(cell.w_pin)} (기대 2.0)`);
+    }
+  }
+
+  if (pinned) {
+    const restore = await api("POST", "/api/pin", { cell_id: "C03-02", weight: 1.0 });
+    const restored = !restore.error && restore.status === 200 && restore.json?.ok === true && Number(restore.json?.w_pin) === 1.0;
+    if (!restored) {
+      problems.push(`w_pin 1.0 원복 실패: HTTP ${restore.status} ${restore.error ?? ""} w_pin=${JSON.stringify(restore.json?.w_pin)}`);
+    } else {
+      const back = await api("GET", "/api/snapshot");
+      if (back.error || back.status !== 200) {
+        problems.push(`원복 후 재조회 실패: HTTP ${back.status} ${back.error ?? ""}`);
+      } else {
+        const backCells = Array.isArray(back.json?.cells) ? back.json.cells : [];
+        const cell = backCells.find((item) => (item.cell_id ?? item.id) === "C03-02");
+        if (!cell || Number(cell.w_pin) !== 1.0) {
+          problems.push(`원복 후 C03-02.w_pin=${JSON.stringify(cell?.w_pin)} (기대 1.0)`);
+        }
+      }
+    }
+  }
+
+  const ms = Math.round(performance.now() - started);
+  if (problems.length > 0) return record(16, name, "FAIL", ms, problems.join(", "));
+  record(16, name, "PASS", ms, `market_data_mode=${mode}, 100셀 w_pin 유한, C03-02 pin 2.0 스냅샷 보존 후 1.0 원복`);
+}
+
 // ---------------------------------------------------------------- 메인
 
 async function main() {
-  // --phase3: 기존 Phase 3 (1~10단계)만 실행. 기본은 14단계 전부.
+  // --phase3: 기존 Phase 3 (1~10단계)만 실행. 기본은 16단계 전부.
   const PHASE3_ONLY = process.argv.includes("--phase3");
   const line = "─".repeat(88);
   console.log(line);
-  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "14단계 (Wave 4 확장)"}`);
+  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "16단계 (Wave 6C 확장)"}`);
   console.log(line);
   console.log(`  대상 REST : ${BASE_URL}`);
   console.log(`  대상 WS   : ${WS_URL}`);
@@ -618,6 +816,8 @@ async function main() {
     await step12_playbooks();
     await step13_cellEvidence();
     await step14_qualityContract();
+    await step15_jarvisBreaking();
+    await step16_marketModeAndPin();
   }
   const totalMs = Math.round(performance.now() - started);
 
@@ -632,7 +832,7 @@ async function main() {
     console.log(`  ${String(r.no).padEnd(4)} ${r.name.padEnd(34)} ${r.status.padEnd(6)} ${String(r.ms + "ms").padStart(8)}  ${r.detail}`);
   }
   console.log(line);
-  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " (14단계 전체)"}`);
+  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " (16단계 전체)"}`);
   console.log(line);
 
   if (fail > 0) {
