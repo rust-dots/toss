@@ -431,7 +431,14 @@ async fn fred_csv_via_curl(spec: &ConnectorSpec) -> Option<Vec<(Vec<u8>, u64, St
 /// status is not successful, so the caller can keep the reqwest path.
 fn curl_http1_get(url: &str, user_agent: &str) -> Option<(Vec<u8>, u64)> {
     let started = std::time::Instant::now();
-    let output = std::process::Command::new("curl.exe")
+    let mut command = std::process::Command::new("curl.exe");
+    // Hide the transient console the windows subsystem GUI would otherwise flash.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command
         .arg("--http1.1")
         .arg("--silent")
         .arg("--show-error")
