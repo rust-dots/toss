@@ -11,12 +11,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use cockpit_core::db::DirtyCellRow;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
@@ -34,6 +35,12 @@ pub struct AppState {
     pub tick_seq: Arc<AtomicU64>,
 }
 
+/// Optional query params for `GET /api/picks`.
+#[derive(Debug, Deserialize, Default)]
+struct PicksQuery {
+    date: Option<String>,
+}
+
 /// One `cockpit:tick` WS message payload.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TickMessage {
@@ -46,11 +53,23 @@ pub struct TickMessage {
     pub ts_ms: i64,
     /// KST market phase (`active`/...).
     pub kst_phase: &'static str,
+    /// Market quote mode (`"LIVE_TOSS"` | `"PUBLIC_KRX"` | `"SHADOW"`).
+    pub market_data_mode: String,
+    /// Whether DART freshness gate currently permits new `BUY` picks.
+    pub dart_fresh: bool,
+    /// Age of last DART/KIND success in seconds (when known).
+    pub dart_age_sec: Option<i64>,
     /// DART fail-closed switch state.
     pub dart_fail_closed: bool,
+    /// Monotonic revision of recommended picks.
+    pub picks_revision: u64,
+    /// Total ingested evidence signals (`raw_item_signals`).
+    pub ingested_count: i64,
+    /// Active picks count for today.
+    pub picks_count: usize,
     /// Dirty cell ids drained this tick (the diff).
     pub dirty_cells: Vec<DirtyCellDto>,
-    /// Watchlist alert summary (may be empty).
+    /// Watchlist alert summary (object when active, `[]` when calm).
     pub watchlist_alert: Value,
     /// Picks reference (`{ date, count }`).
     pub picks_ref: Value,
@@ -89,6 +108,7 @@ pub fn spawn_broadcaster(state: AppState) {
             tokio::time::interval(std::time::Duration::from_millis(BROADCAST_INTERVAL_MS));
         loop {
             interval.tick().await;
+            let _ = service.sync_pick_lifecycle();
             let dtos: Vec<DirtyCellDto> = {
                 let db = service.db.lock().unwrap();
                 let dirty = match db.take_dirty_cells() {
@@ -113,22 +133,38 @@ pub fn spawn_broadcaster(state: AppState) {
                     .collect()
             };
             let (age, fresh) = service.dart_state();
+            let watchlist_alert = service.evaluate_and_persist_watchlist_alerts();
+            let today = service.today_compact();
+            let (picks_count, ingested_count) = {
+                let db = service.db.lock().unwrap();
+                let picks_count = db
+                    .list_rich_picks_for_date(&today)
+                    .map(|p| p.len())
+                    .unwrap_or(0);
+                let ingested_count = db.count_raw_item_signals().unwrap_or(0);
+                (picks_count, ingested_count)
+            };
+            let market_data_mode = service.market_data_mode.lock().unwrap().clone();
+            let picks_revision = service.picks_revision.load(Ordering::SeqCst);
             let msg = TickMessage {
                 msg_type: "cockpit:tick".to_string(),
                 tick_seq: seq.fetch_add(1, Ordering::SeqCst),
-                ts_ms: chrono::Utc::now().timestamp_millis(),
+                ts_ms: service.now_utc().timestamp_millis(),
                 kst_phase: service.kst_phase_name(),
+                market_data_mode,
+                dart_fresh: fresh,
+                dart_age_sec: age,
                 dart_fail_closed: !fresh,
+                picks_revision,
+                ingested_count,
+                picks_count,
                 dirty_cells: dtos,
-                watchlist_alert: json!([]),
+                watchlist_alert,
                 picks_ref: json!({
-                    "date": crate::service::kst_today_compact(),
-                    "count": service.db.lock().unwrap().list_rich_picks_for_date(&crate::service::kst_today_compact())
-                        .map(|p| p.len())
-                        .unwrap_or(0),
+                    "date": today,
+                    "count": picks_count,
                 }),
             };
-            let _ = age;
             let _ = tx.send(msg);
         }
     });
@@ -176,9 +212,57 @@ async fn snapshot(State(state): State<AppState>) -> Response {
 }
 
 /// `GET /api/picks`.
-async fn picks(State(state): State<AppState>) -> Response {
-    let date = crate::service::kst_today_compact();
-    let picks = state.service.picks_json_value();
+async fn picks(State(state): State<AppState>, Query(query): Query<PicksQuery>) -> Response {
+    let _ = state.service.sync_pick_lifecycle();
+    let today = state.service.today_compact();
+    let date = query
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&today);
+    if date == today {
+        let picks = state.service.picks_json_value();
+        return Json(json!({ "ok": true, "pick_date": today, "picks": picks })).into_response();
+    }
+    let rows = state
+        .service
+        .db
+        .lock()
+        .unwrap()
+        .list_rich_picks_for_date(date)
+        .unwrap_or_default();
+    let picks: Vec<Value> = rows
+        .into_iter()
+        .map(|p| {
+            let trace_cells: Vec<&str> = p
+                .evidence_cells
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .collect();
+            json!({
+                "id": p.id,
+                "pick_date": p.pick_date,
+                "rank_no": p.rank,
+                "ticker": p.ticker,
+                "name_ko": p.company_name,
+                "jev_action": p.verdict,
+                "trace_cells": trace_cells,
+                "catalyst_summary_ko": p.catalyst_summary_ko,
+                "entry_price_guide": p.reference_price_low,
+                "take_profit_guide": p.take_profit_guide,
+                "stop_loss_guide": p.stop_loss_guide,
+                "confidence": p.confidence,
+                "dart_fresh": p.dart_fresh,
+                "gate_ok": p.gate_ok,
+                "mine_cells_clear": p.mine_cells_clear,
+                "status": p.status,
+                "forward_score": p.forward_score,
+                "scored_at": p.scored_at,
+                "scored_result": p.scored_result,
+            })
+        })
+        .collect();
     Json(json!({ "ok": true, "pick_date": date, "picks": picks })).into_response()
 }
 
@@ -240,41 +324,13 @@ async fn pin(State(state): State<AppState>, Json(body): Json<Value>) -> Response
     let Some(weight) = body.get("weight").and_then(Value::as_f64) else {
         return error_json(StatusCode::BAD_REQUEST, "invalid_weight");
     };
-    if !matches!(weight, w if (w - 0.0).abs() < f64::EPSILON || (w - 1.0).abs() < f64::EPSILON || (w - 2.0).abs() < f64::EPSILON)
-    {
-        return error_json(StatusCode::BAD_REQUEST, "invalid_weight");
+    match state.service.apply_cell_pin(cell_id, weight) {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) if matches!(e.as_str(), "cell_not_found" | "invalid_weight") => {
+            error_json(StatusCode::BAD_REQUEST, &e)
+        }
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
-    let known = state
-        .service
-        .db
-        .lock()
-        .unwrap()
-        .get_cell_state(cell_id)
-        .ok()
-        .flatten()
-        .is_some();
-    if !known {
-        return error_json(StatusCode::BAD_REQUEST, "cell_not_found");
-    }
-    let now = chrono::Utc::now();
-    if state
-        .service
-        .db
-        .lock()
-        .unwrap()
-        .set_cell_pin(cell_id, weight, now)
-        .is_err()
-    {
-        return error_json(StatusCode::INTERNAL_SERVER_ERROR, "pin_failed");
-    }
-    let picks = state.service.recalculate_picks().unwrap_or(0);
-    Json(json!({
-        "ok": true,
-        "cell_id": cell_id,
-        "w_pin": weight,
-        "recalculated_picks_count": picks,
-    }))
-    .into_response()
 }
 
 /// `POST /api/focus-holding`.
@@ -284,236 +340,55 @@ async fn focus_holding(State(state): State<AppState>, Json(body): Json<Value>) -
         .or_else(|| body.get("ticker"))
         .or_else(|| body.get("tickers").and_then(|v| v.as_array()?.first()))
         .and_then(Value::as_str);
-    let risk_cells: Vec<String> = code
-        .and_then(|c| state.service.ticker_entries.iter().find(|t| t.ticker == c))
-        .map(|t| t.risk_cells.clone())
-        .unwrap_or_default();
-    if let Some(code) = code {
-        let now_iso = chrono::Utc::now().to_rfc3339();
-        let _ =
-            state
-                .service
-                .db
-                .lock()
-                .unwrap()
-                .set_focus_tickers(Some(code), &risk_cells, &now_iso);
+    match state.service.set_focus_holding_json(code) {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
-    let ticker = code.unwrap_or("");
-    Json(json!({
-        "ok": true,
-        "ticker": ticker,
-        "risk_cells": risk_cells,
-    }))
-    .into_response()
 }
 
 /// `GET /api/watchlist`.
 async fn watchlist_get(State(state): State<AppState>) -> Response {
-    let rows = state
-        .service
-        .db
-        .lock()
-        .unwrap()
-        .list_active_watchlist()
-        .unwrap_or_default();
-    Json(json!({ "ok": true, "holdings": crate::service::holdings_json_rows(&rows) }))
-        .into_response()
+    match state.service.watchlist_json() {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
 }
 
 /// `POST /api/watchlist`.
 async fn watchlist_post(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    let Some(ticker) = body.get("ticker").and_then(Value::as_str) else {
-        return error_json(StatusCode::BAD_REQUEST, "ticker_required");
-    };
-    let name_ko = body
-        .get("name_ko")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .or_else(|| {
-            state
-                .service
-                .ticker_entries
-                .iter()
-                .find(|t| t.ticker == ticker)
-                .map(|t| t.name_ko.clone())
-        })
-        .unwrap_or_else(|| ticker.to_string());
-    let kind = body
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or("WATCH")
-        .to_uppercase();
-    if kind != "HOLDING" && kind != "WATCH" {
-        return error_json(StatusCode::BAD_REQUEST, "invalid_kind");
-    }
-    let quantity = body.get("quantity").and_then(Value::as_i64);
-    let avg_price = body.get("avg_price").and_then(Value::as_f64);
-    let notes = body.get("notes").and_then(Value::as_str);
-    let risk_cells: Vec<String> = state
-        .service
-        .ticker_entries
-        .iter()
-        .find(|t| t.ticker == ticker)
-        .map(|t| t.risk_cells.clone())
-        .unwrap_or_default();
-    let now_iso = chrono::Utc::now().to_rfc3339();
-    let holding = state.service.db.lock().unwrap().upsert_watchlist_holding(
-        ticker,
-        &name_ko,
-        &kind,
-        quantity,
-        avg_price,
-        &risk_cells,
-        notes,
-        &now_iso,
-    );
-    match holding {
-        Ok(h) => Json(json!({
-            "ok": true,
-            "id": h.id,
-            "ticker": h.ticker,
-            "risk_cells": risk_cells,
-            "alert_level": h.alert_level,
-        }))
-        .into_response(),
-        Err(_) => error_json(StatusCode::INTERNAL_SERVER_ERROR, "upsert_failed"),
+    match state.service.upsert_holding_json(&body) {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) if matches!(e.as_str(), "ticker_required" | "invalid_kind") => {
+            error_json(StatusCode::BAD_REQUEST, &e)
+        }
+        Err(e) if e == "holding_not_found" => error_json(StatusCode::NOT_FOUND, &e),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
 }
 
 /// `DELETE /api/watchlist/:id`.
 async fn watchlist_delete(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
-    let now_iso = chrono::Utc::now().to_rfc3339();
-    match state
-        .service
-        .db
-        .lock()
-        .unwrap()
-        .remove_watchlist_holding(id, &now_iso)
-    {
-        Ok(true) => Json(json!({ "ok": true, "id": id, "active": 0 })).into_response(),
-        Ok(false) => error_json(StatusCode::NOT_FOUND, "holding_not_found"),
-        Err(_) => error_json(StatusCode::INTERNAL_SERVER_ERROR, "remove_failed"),
+    match state.service.remove_holding_json(id) {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) if e == "holding_not_found" => error_json(StatusCode::NOT_FOUND, &e),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
 }
 
 /// `GET /api/health/connectors`.
 async fn health_connectors(State(state): State<AppState>) -> Response {
-    let rows = state
-        .service
-        .db
-        .lock()
-        .unwrap()
-        .list_connector_health()
-        .unwrap_or_default();
-    let connectors: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            json!({
-                "site_id": r.site_id,
-                "category": r.category,
-                "route_tier": r.route_tier,
-                "feasibility": r.feasibility,
-                "circuit_state": r.circuit_state,
-                "consecutive_failures": r.consecutive_failures,
-                "last_success_at": r.last_success_at,
-                "last_failure_at": r.last_failure_at,
-                "last_latency_ms": r.last_latency_ms,
-                "tokens_available": r.tokens_available,
-                "bucket_per_min": r.bucket_per_min,
-                "key_configured": r.key_configured,
-                "fallback_site_id": r.fallback_site_id,
-            })
-        })
-        .collect();
-    let dart_last_ok_at = rows.iter().filter_map(|r| r.dart_last_ok_at.clone()).max();
-    let dart_fail_closed = rows.iter().any(|r| r.dart_fail_closed == 1);
-    Json(json!({
-        "ok": true,
-        "dart_last_ok_at": dart_last_ok_at,
-        "dart_fail_closed": dart_fail_closed,
-        "connectors": connectors,
-    }))
-    .into_response()
+    match state.service.connector_health_json() {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
 }
 
 /// `GET /api/scorecard`.
 async fn scorecard(State(state): State<AppState>) -> Response {
-    let rows = state
-        .service
-        .db
-        .lock()
-        .unwrap()
-        .list_scored_picks()
-        .unwrap_or_default();
-    let mut total_scored = 0usize;
-    let mut hits = 0usize;
-    let mut misses = 0usize;
-    let mut sum_return = 0.0f64;
-    let mut daily_records: Vec<Value> = Vec::new();
-    for p in &rows {
-        let scored_result = p.scored_result.clone().unwrap_or_default();
-        let parsed: Option<Value> = if scored_result.is_empty() {
-            None
-        } else {
-            serde_json::from_str(&scored_result).ok()
-        };
-        let (ret, hit, close) = parsed
-            .map(|v| {
-                (
-                    v.get("forward_return_pct")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(0.0),
-                    v.get("hit").and_then(Value::as_bool).unwrap_or(false),
-                    v.get("close_price").and_then(Value::as_f64).unwrap_or(0.0),
-                )
-            })
-            .unwrap_or((0.0, false, 0.0));
-        if scored_result.contains("SCORED") {
-            total_scored += 1;
-            sum_return += ret;
-            if hit {
-                hits += 1;
-            } else if matches!(p.verdict.as_str(), "BUY" | "ROTATE") {
-                misses += 1;
-            }
-        }
-        daily_records.push(json!({
-            "pick_date": p.pick_date,
-            "rank_no": p.rank,
-            "ticker": p.ticker,
-            "name_ko": p.company_name,
-            "jev_action": p.verdict,
-            "status": p.status,
-            "entry_price_guide": p.reference_price_low,
-            "close_price_ref": close,
-            "forward_return_pct": ret,
-            "forward_score": p.forward_score,
-            "hit": hit,
-        }));
+    match state.service.forward_scorecard_json() {
+        Ok(payload) => Json(payload).into_response(),
+        Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
-    let hit_rate_pct = if total_scored > 0 {
-        hits as f64 / total_scored as f64 * 100.0
-    } else {
-        0.0
-    };
-    let avg_return_pct = if total_scored > 0 {
-        sum_return / total_scored as f64
-    } else {
-        0.0
-    };
-    Json(json!({
-        "ok": true,
-        "summary": {
-            "total_scored": total_scored,
-            "hits": hits,
-            "misses": misses,
-            "hit_rate_pct": hit_rate_pct,
-            "avg_return_pct": avg_return_pct,
-            "cumulative_return_pct": sum_return,
-        },
-        "daily_records": daily_records,
-    }))
-    .into_response()
 }
 
 /// `POST /api/replay/trigger`.

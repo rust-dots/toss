@@ -1,37 +1,42 @@
 //! `CockpitService`: the integration runtime that boots the 40-connector
 //! collector, the 100-cell heatmap state, the Jev recommender and the Toss
-//! read-only shadow loop, and feeds the 4Hz dirty-cell diff broadcaster.
+//! read-only live/public/shadow loop, and feeds the 4Hz dirty-cell diff broadcaster.
 //!
 //! **Zero order surface**: this service collects, dedups, gates and scores
 //! signals, and records recommendations only. Nothing here places, routes or
 //! executes an order.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chrono::{FixedOffset, Utc};
-use cockpit_collector::spec::RouteTier;
+use chrono::{DateTime, Datelike, FixedOffset, Utc};
+use cockpit_collector::health::env_satisfied;
+use cockpit_collector::spec::{Feasibility, Protocol, RouteTier};
 use cockpit_collector::{load_dotenv_if_present, SpecLoader};
 use cockpit_core::catalog::Catalog;
-use cockpit_core::db::{ConnectorHealthRow, RawItem};
+use cockpit_core::db::{CellPinRow, ConnectorHealthRow, RawItem};
 use cockpit_core::dedup::SyndicationDedup;
 use cockpit_core::gate::{FreshnessGate, LexiconFilter};
-use cockpit_core::heatmap::Heatmap;
+use cockpit_core::heatmap::{Heatmap, PinWeight};
 use cockpit_core::{
     evaluate_signal_quality, AttentionInputs, CellId, Db, HourlySituationSnapshotRow,
     RawItemSignalRow, SignalQualityInput,
 };
+use cockpit_engine::jev::GateMode;
 use cockpit_engine::openbot::{read_briefing_verified, OpenBotBriefing};
-use cockpit_engine::playbook::build_holding_playbook;
-use cockpit_engine::recommender::{generate_recommended_picks, trace_ticker, TickerMapEntry};
+use cockpit_engine::playbook::build_holding_playbook_v2;
+use cockpit_engine::recommender::{
+    generate_recommended_picks_v2, trace_ticker, PickPricingMeta, PickStatus, TickerMapEntry,
+};
 use cockpit_engine::scoring::{score_picks, PickScoreInput};
 use cockpit_engine::situation::{
     compute_hourly_situation, CellSnapshotEntry, EvidenceHeadline, HourlySituationReport,
     MarketRegime,
 };
-use cockpit_engine::timeline::{kst_phase_at, KstMarketPhase, KST_OFFSET_SEC};
+use cockpit_engine::timeline::{is_eod_alert_window, kst_phase_at, KstMarketPhase, KST_OFFSET_SEC};
+use cockpit_engine::watchlist::evaluate_holding_risks;
 use cockpit_toss::cells::{C10CellEvaluator, C10Signals};
 use cockpit_toss::shadow::{ShadowFeed, ShadowSnapshot};
 use serde_json::{json, Value};
@@ -39,10 +44,39 @@ use serde_json::{json, Value};
 /// Poll tick of the dirty-cell diff broadcaster (4Hz).
 pub const BROADCAST_INTERVAL_MS: u64 = 250;
 
+/// Embedded-safe boot path configuration separating read-only resources from
+/// writable data/database directories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootPaths {
+    /// Directory containing read-only resources (`connectors/`, `config/`, `ui/dist/`).
+    pub resource_root: PathBuf,
+    /// Writable directory for `.env`, `cockpit.db`, and `openbot/` briefings.
+    pub data_root: PathBuf,
+}
+
+/// One time-stamped signal observation used for 30m/15m/5m sliding window decay.
+#[derive(Debug, Clone)]
+pub struct CellWindowEvent {
+    /// UTC ingestion timestamp.
+    pub seen_at: DateTime<Utc>,
+    /// Independent source key (eTLD+1 domain or `site_id`).
+    pub source_key: String,
+    /// Connector category (`C01`..`C09`).
+    pub category: String,
+    /// Estimated polarity in `[-1.0, 1.0]`.
+    pub polarity: f64,
+    /// Trust weight in `[0.2, 1.0]`.
+    pub weight: f64,
+    /// Syndication dedup cluster `U` at ingest time.
+    pub cluster_u: u32,
+}
+
 /// The shared cockpit runtime state.
 pub struct CockpitService {
-    /// Root directory containing `connectors/`, `config/`, `ui/dist/`, `data/`.
+    /// Root directory containing `connectors/`, `config/`, `ui/dist/`.
     pub root: PathBuf,
+    /// Writable data directory containing `.env`, SQLite DB, and `openbot/`.
+    pub data_root: PathBuf,
     /// Single-writer SQLite database (rusqlite is not `Sync`; every access
     /// goes through this lock).
     pub db: Mutex<Db>,
@@ -56,22 +90,39 @@ pub struct CockpitService {
     pub dedup: Mutex<SyndicationDedup>,
     /// Korean negation lexicon filter.
     pub lexicon: LexiconFilter,
-    /// Active scenario (`normal`/...), purely informational.
+    /// Active scenario (`normal`/...), informational.
     pub scenario: Mutex<String>,
     /// Last shadow tick sequence.
     pub tick_seq: AtomicU64,
     /// Catalog tickers as engine `TickerMapEntry`s (41).
     pub ticker_entries: Vec<TickerMapEntry>,
-    /// Last loaded OpenBot briefing (fallback synthesized when absent).
-    pub briefing: Option<OpenBotBriefing>,
-    /// Last reference close/last prices per ticker (shadow or live).
+    /// Last loaded OpenBot briefing (hot-reloaded when `briefing_*.json` updates).
+    pub briefing: Mutex<Option<OpenBotBriefing>>,
+    /// Last reference close/last prices per ticker (`LIVE_TOSS` / `PUBLIC_KRX` / `SHADOW`).
     pub prices: Mutex<HashMap<String, f64>>,
+    /// 14-day ATR ratio per ticker (e.g. `0.025` for 2.5%).
+    pub atr_pcts: Mutex<HashMap<String, f64>>,
+    /// Current market quote source mode (`"LIVE_TOSS"` | `"PUBLIC_KRX"` | `"SHADOW"`).
+    pub market_data_mode: Mutex<String>,
+    /// Persistent `ShadowFeed` instance (advances monotonically rather than resetting tick=0).
+    pub shadow_feed: Mutex<ShadowFeed>,
+    /// Monotonic revision bumped whenever picks or pick lifecycles change.
+    pub picks_revision: AtomicU64,
+    /// KST date (`YYYYMMDD`) already forward-scored today (prevents duplicate EOD scoring).
+    pub eod_scored_date: Mutex<Option<String>>,
+    /// Active Jev convergence-gate mode (`Shadow` for keyless/replay, `Live` when official DART collects).
+    pub gate_mode: Mutex<GateMode>,
+    /// Currently focused watchlist/holding ticker.
+    pub focus_ticker: Mutex<Option<String>>,
+    /// Sliding window events for live `C01..C09` collector decay (`30m`/`15m`/`5m`).
+    pub cell_window_events: Mutex<HashMap<CellId, Vec<CellWindowEvent>>>,
+    /// Optional deterministic clock override for testing timeline & freshness gates.
+    pub clock_override: Mutex<Option<DateTime<Utc>>>,
 }
 
 /// Resolves the cockpit root directory.
 ///
-/// Order: `COCKPIT_ROOT` env var ??`current_dir()` ??/// `CARGO_MANIFEST_DIR/../..`. A candidate qualifies when it contains
-/// `connectors/` or `config/`.
+/// Order: `COCKPIT_ROOT` env var -> `current_dir()` -> `CARGO_MANIFEST_DIR/../..`.
 pub fn resolve_root() -> PathBuf {
     if let Ok(root) = std::env::var("COCKPIT_ROOT") {
         let p = PathBuf::from(root);
@@ -88,17 +139,39 @@ pub fn resolve_root() -> PathBuf {
 }
 
 impl CockpitService {
-    /// Boots the service from `root`: loads `.env`, 40 connector specs,
-    /// the embedded catalog, OpenBot briefings, seeds `connector_health`,
-    /// runs one shadow cycle + Jev recommendation pass and clears the
-    /// initial dirty flags.
-    pub fn boot(root: PathBuf, db: Db) -> Result<Arc<Self>, String> {
-        // 1) .env (keys unset is a fully supported mode).
-        let _ = load_dotenv_if_present(&root.join(".env"));
+    /// Boots the service with separated `resource_root` and `data_root` paths,
+    /// using embedded 40 connector specs when `connectors/` is absent on disk
+    /// and restoring persisted `Heatmap` cell states and pin weights from DB.
+    pub fn boot_with_paths(paths: BootPaths) -> Result<Arc<Self>, String> {
+        let db_path = resolve_db_path(&paths.data_root);
+        let db = Db::open(&db_path).map_err(|e| format!("db open failed: {e}"))?;
+        Self::boot_with_paths_and_db(paths, db)
+    }
 
-        // 2) 40 connector specs.
-        let specs = SpecLoader::new(root.join("connectors"))
-            .load_all()
+    /// Boots the service from `root` and an existing `Db` handle.
+    pub fn boot(root: PathBuf, db: Db) -> Result<Arc<Self>, String> {
+        let paths = BootPaths {
+            resource_root: root.clone(),
+            data_root: root,
+        };
+        Self::boot_with_paths_and_db(paths, db)
+    }
+
+    /// Core boot sequence shared by `boot_with_paths`, `boot`, and `boot_in_memory`.
+    fn boot_with_paths_and_db(paths: BootPaths, db: Db) -> Result<Arc<Self>, String> {
+        // 1) .env: prioritize writable `data_root/.env`, then fallback `resource_root/.env`.
+        for candidate in [
+            paths.data_root.join(".env"),
+            paths.resource_root.join(".env"),
+        ] {
+            if candidate.is_file() {
+                let _ = load_dotenv_if_present(&candidate);
+            }
+        }
+
+        // 2) 40 connector specs (filesystem if present, otherwise compiled-in embedded specs).
+        let specs = SpecLoader::new(paths.resource_root.join("connectors"))
+            .load_all_or_embedded()
             .map_err(|e| format!("spec load failed: {e}"))?;
 
         // 3) Catalog: 100 cells + 41 tickers.
@@ -116,30 +189,83 @@ impl CockpitService {
             })
             .collect();
 
-        // 4) Seed connector_health (40 rows).
-        let now_iso = Utc::now().to_rfc3339();
+        // 4) Seed connector_health (40 rows), preserving prior telemetry across restarts
+        //    while resetting token buckets to `bucket_per_min` and recomputing `key_configured`.
+        let now = Utc::now();
+        let now_iso = now.to_rfc3339();
+        let existing_health: HashMap<String, ConnectorHealthRow> = db
+            .list_connector_health()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| (r.site_id.clone(), r))
+            .collect();
         for spec in &specs {
+            let prev = existing_health.get(&spec.site_id);
+            let key_ok = spec.auth_env.iter().all(|name| env_satisfied(name)) as i64;
             let row = ConnectorHealthRow {
                 site_id: spec.site_id.clone(),
                 category: spec.category.clone(),
                 route_tier: Self::route_tier_str(spec.route_tier).to_string(),
-                feasibility: format!("{:?}", spec.feasibility),
+                feasibility: Self::feasibility_str(spec.feasibility).to_string(),
+                circuit_state: prev
+                    .map(|p| p.circuit_state.clone())
+                    .unwrap_or_else(|| "CLOSED".to_string()),
+                consecutive_failures: prev.map(|p| p.consecutive_failures).unwrap_or(0),
+                last_success_at: prev.and_then(|p| p.last_success_at.clone()),
+                last_failure_at: prev.and_then(|p| p.last_failure_at.clone()),
+                last_latency_ms: prev.and_then(|p| p.last_latency_ms),
                 tokens_available: spec.token_bucket_per_min,
                 bucket_per_min: spec.token_bucket_per_min,
-                key_configured: spec
-                    .auth_env
-                    .iter()
-                    .all(|name| cockpit_collector::health::env_satisfied(name))
-                    as i64,
+                key_configured: key_ok,
+                fallback_site_id: prev.and_then(|p| p.fallback_site_id.clone()),
+                dart_last_ok_at: prev.and_then(|p| p.dart_last_ok_at.clone()),
+                dart_fail_closed: prev.map(|p| p.dart_fail_closed).unwrap_or(0),
                 updated_at: now_iso.clone(),
-                ..Default::default()
             };
             db.upsert_connector_health(&row)
                 .map_err(|e| format!("connector health seed failed: {e}"))?;
         }
 
-        // 5) OpenBot briefings (data/openbot/briefing_*.json).
-        let briefing = load_latest_briefing(&root.join("data/openbot"));
+        // 5) Restore persisted heatmap cell states & cell pins from DB.
+        let existing_states = db.list_all_cell_states().unwrap_or_default();
+        let mut existing_pins: Vec<CellPinRow> = Vec::new();
+        let mut restored_focus: Option<String> = None;
+        for st in &existing_states {
+            let pin_w = db.get_cell_pin(&st.cell_id).unwrap_or(1.0);
+            let effective_w = if (pin_w - 1.0).abs() > f64::EPSILON {
+                pin_w
+            } else {
+                st.w_pin
+            };
+            if (effective_w - 1.0).abs() > f64::EPSILON {
+                existing_pins.push(CellPinRow {
+                    cell_id: st.cell_id.clone(),
+                    weight: effective_w,
+                });
+            }
+            if restored_focus.is_none() {
+                restored_focus = parse_focus_ticker_field(&st.focus_tickers);
+            }
+        }
+        let has_restored_state = existing_states.iter().any(|s| {
+            s.attention_score > 0.0
+                || s.independent_sources > 0
+                || s.categories > 0
+                || s.velocity_5m > 0
+                || s.polarity.abs() > f64::EPSILON
+        }) || !existing_pins.is_empty();
+
+        let mut heatmap = Heatmap::new();
+        if has_restored_state {
+            heatmap.restore_from_rows(&existing_states, &existing_pins);
+        }
+
+        // 6) OpenBot briefings (prioritize writable data_root, then resource_root).
+        let briefing = load_latest_briefing_across(&[
+            paths.data_root.join("openbot"),
+            paths.data_root.join("data/openbot"),
+            paths.resource_root.join("data/openbot"),
+        ]);
         if let Some(b) = &briefing {
             let _ = db.insert_openbot_briefing(
                 &format!("briefing_{}", b.briefing_date),
@@ -148,34 +274,65 @@ impl CockpitService {
             );
         }
 
+        let today_compact = kst_date_compact_at(now);
+        let existing_today_picks = db
+            .list_rich_picks_for_date(&today_compact)
+            .unwrap_or_default();
+        let has_existing_picks = !existing_today_picks.is_empty();
+        let restored_eod_date = if existing_today_picks.iter().any(|p| p.status == "SCORED") {
+            Some(today_compact)
+        } else {
+            None
+        };
+
+        let shadow_feed = ShadowFeed::new();
+        let initial_prices = shadow_feed.latest_prices_map();
+
         let service = Self {
-            root,
+            root: paths.resource_root,
+            data_root: paths.data_root,
             db: Mutex::new(db),
             specs,
-            heatmap: Mutex::new(Heatmap::new()),
+            heatmap: Mutex::new(heatmap),
             freshness: Mutex::new(FreshnessGate::new()),
             dedup: Mutex::new(SyndicationDedup::new()),
             lexicon: LexiconFilter::new(),
             scenario: Mutex::new("normal".to_string()),
             tick_seq: AtomicU64::new(0),
             ticker_entries,
-            briefing,
-            prices: Mutex::new(HashMap::new()),
+            briefing: Mutex::new(briefing),
+            prices: Mutex::new(initial_prices),
+            atr_pcts: Mutex::new(HashMap::new()),
+            market_data_mode: Mutex::new("SHADOW".to_string()),
+            shadow_feed: Mutex::new(shadow_feed),
+            picks_revision: AtomicU64::new(0),
+            eod_scored_date: Mutex::new(restored_eod_date),
+            gate_mode: Mutex::new(GateMode::Shadow),
+            focus_ticker: Mutex::new(restored_focus),
+            cell_window_events: Mutex::new(HashMap::new()),
+            clock_override: Mutex::new(None),
         };
 
-        // 6) Initial shadow cycle + Jev recommendation, then clear the
-        //    initial dirty flags so the first E2E replay tick is a clean
-        //    `0 < dirty < 100` diff.
-        let _ = service.run_shadow_tick(&["normal"]);
-        let picks = service.recalculate_picks().unwrap_or(0);
-        if picks == 0 {
-            // Off-hours boot (KST lock rule blocks new picks): seed today's
-            // #1~#3 from the live heatmap so the API contract holds from the
-            // first request. This is a one-time bootstrap, not a bypass of
-            // the 15:10 lock for *refreshes*.
-            let _ = service.bootstrap_picks_force();
+        if has_restored_state || has_existing_picks {
+            // Preserve restored C01..C09 & pin states across restart without wiping them.
+            service.persist_heatmap_dirty()?;
+            let _ = service.db.lock().unwrap().take_dirty_cells();
+            let _ = service.sync_pick_lifecycle();
+            if !env_satisfied("DART_API_KEY") {
+                service.freshness.lock().unwrap().record_success(now);
+            }
+        } else {
+            // Initial fresh boot: seed one shadow tick and initial picks so the
+            // 13-endpoint API contract is populated immediately, then clear initial dirty flags.
+            service.freshness.lock().unwrap().record_success(now);
+            let _ = service.run_shadow_tick(&["normal"]);
+            let picks = service.recalculate_picks().unwrap_or(0);
+            if picks == 0 {
+                let _ = service.bootstrap_picks_force();
+            }
+            let _ = service.db.lock().unwrap().take_dirty_cells();
         }
-        let _ = service.db.lock().unwrap().take_dirty_cells();
+
         Ok(Arc::new(service))
     }
 
@@ -187,9 +344,25 @@ impl CockpitService {
 
     /// Boots with a file DB under `root/data/cockpit.db`.
     pub fn boot_with_file_db(root: PathBuf) -> Result<Arc<Self>, String> {
-        let db = Db::open(&root.join("data").join("cockpit.db"))
-            .map_err(|e| format!("db open failed: {e}"))?;
-        Self::boot(root, db)
+        Self::boot_with_paths(BootPaths {
+            resource_root: root.clone(),
+            data_root: root,
+        })
+    }
+
+    /// Current UTC timestamp (respecting `clock_override` when set in tests).
+    pub fn now_utc(&self) -> DateTime<Utc> {
+        self.clock_override.lock().unwrap().unwrap_or_else(Utc::now)
+    }
+
+    /// Overrides the internal clock for deterministic lifecycle and freshness tests.
+    pub fn set_clock_override(&self, at: Option<DateTime<Utc>>) {
+        *self.clock_override.lock().unwrap() = at;
+    }
+
+    /// Compact KST `YYYYMMDD` date for `self.now_utc()`.
+    pub fn today_compact(&self) -> String {
+        kst_date_compact_at(self.now_utc())
     }
 
     /// Canonical SCREAMING_SNAKE_CASE name for a connector `RouteTier`.
@@ -203,36 +376,59 @@ impl CockpitService {
         }
     }
 
+    /// Canonical SCREAMING_SNAKE_CASE name for a connector `Feasibility`.
+    pub fn feasibility_str(feasibility: Feasibility) -> &'static str {
+        match feasibility {
+            Feasibility::ReadyNoKey => "READY_NO_KEY",
+            Feasibility::ReadyWithFreeKey => "READY_WITH_FREE_KEY",
+            Feasibility::ReadyWithTossKey => "READY_WITH_TOSS_KEY",
+            Feasibility::Conditional => "CONDITIONAL",
+        }
+    }
+
+    /// Canonical `snake_case` name for a connector `Protocol`.
+    pub fn protocol_str(protocol: Protocol) -> &'static str {
+        match protocol {
+            Protocol::RestJson => "rest_json",
+            Protocol::RestXml => "rest_xml",
+            Protocol::Rss => "rss",
+            Protocol::Atom => "atom",
+            Protocol::Csv => "csv",
+            Protocol::WsJson => "ws_json",
+            Protocol::HtmlXhr => "html_xhr",
+            Protocol::HtmlTable => "html_table",
+            Protocol::ShadowLocal => "shadow_local",
+        }
+    }
+
     /// Current KST market phase.
     pub fn kst_phase(&self) -> KstMarketPhase {
-        kst_phase_at(Utc::now())
+        kst_phase_at(self.now_utc())
     }
 
     /// KST clock string for display (`kst_phase` JSON field).
     pub fn kst_phase_name(&self) -> &'static str {
-        match self.kst_phase() {
-            KstMarketPhase::PreOpen => "pre_open",
-            KstMarketPhase::Active => "active",
-            KstMarketPhase::Locked => "locked",
-            KstMarketPhase::EodFlat => "eod_flat",
-            KstMarketPhase::Scored => "scored",
-        }
+        kst_phase_name_pub(self.kst_phase())
     }
 
     /// DART freshness state (fail-closed; age in seconds when known).
     pub fn dart_state(&self) -> (Option<i64>, bool) {
         let gate = self.freshness.lock().unwrap();
-        let now = Utc::now();
+        let now = self.now_utc();
         (gate.last_dart_ok_age_sec(now), gate.check(now).allowed)
     }
 
-    /// Runs one shadow feed tick: evaluates C10 cells for all 41 tickers,
-    /// updates the heatmap and marks changed cells dirty.
+    /// Runs one shadow feed tick using the persistent `ShadowFeed` instance:
+    /// evaluates C10 cells for all 41 tickers, updates the heatmap and marks
+    /// changed cells dirty.
     pub fn run_shadow_tick(&self, scenarios: &[&str]) -> Result<usize, String> {
         let scenario = scenarios.first().copied().unwrap_or("normal");
-        let mut feed = ShadowFeed::with_scenario(scenario)
-            .ok_or_else(|| format!("unknown scenario: {scenario}"))?;
-        let snaps = feed.next_tick();
+        let snaps = {
+            let mut feed = self.shadow_feed.lock().unwrap();
+            feed.tick_scenario(scenario)?;
+            feed.next_tick()
+        };
+        self.tick_seq.fetch_add(1, Ordering::SeqCst);
         *self.scenario.lock().unwrap() = scenario.to_string();
         if scenario == "macro_shock" {
             let mut heatmap = self.heatmap.lock().unwrap();
@@ -268,10 +464,16 @@ impl CockpitService {
         self.apply_shadow_snapshots(&snaps)
     }
 
-    /// Applies shadow snapshots to the heatmap and DB cell state.
+    /// Applies shadow snapshots to the C10 cells on the heatmap and DB cell state.
+    ///
+    /// Preserves `C01..C09` live cells (`row() == 10` guard) and never overwrites
+    /// real `PUBLIC_KRX` / `LIVE_TOSS` prices with shadow dummy prices.
     pub fn apply_shadow_snapshots(&self, snaps: &[ShadowSnapshot]) -> Result<usize, String> {
         let evaluator = C10CellEvaluator::new();
+        let mode = self.market_data_mode.lock().unwrap().clone();
+        let allow_shadow_price = mode != "PUBLIC_KRX" && mode != "LIVE_TOSS";
         let mut heatmap = self.heatmap.lock().unwrap();
+        let mut prices = self.prices.lock().unwrap();
         let mut updated = 0usize;
         for snap in snaps {
             let signals: C10Signals = evaluator.evaluate_shadow(snap);
@@ -280,14 +482,14 @@ impl CockpitService {
                 continue;
             };
             for cell in ticker.bullish_cells.iter().chain(ticker.risk_cells.iter()) {
-                let Ok(id) = cell.parse::<cockpit_core::CellId>() else {
+                let Ok(id) = cell.parse::<CellId>() else {
                     continue;
                 };
                 if id.row() != 10 {
                     continue;
                 }
                 let per_cell = signals.is_active(&id);
-                let scaled = cockpit_core::AttentionInputs {
+                let scaled = AttentionInputs {
                     independent_sources: if per_cell {
                         inputs.independent_sources
                     } else {
@@ -300,50 +502,54 @@ impl CockpitService {
                 heatmap.update_cell(id, scaled);
                 updated += 1;
             }
-            self.prices
-                .lock()
-                .unwrap()
-                .insert(snap.symbol.clone(), snap.last_price as f64);
+            if allow_shadow_price {
+                prices.insert(snap.symbol.clone(), snap.last_price as f64);
+            } else {
+                prices
+                    .entry(snap.symbol.clone())
+                    .or_insert(snap.last_price as f64);
+            }
         }
+        drop(prices);
         drop(heatmap);
         self.persist_heatmap_dirty()?;
         Ok(updated)
     }
 
     /// Persists every heatmap cell state to `cell_state`, flagging changed
-    /// cells dirty.
+    /// cells dirty while preserving undrained `dirty = 1` markers.
     pub fn persist_heatmap_dirty(&self) -> Result<(), String> {
-        let prev_map: std::collections::HashMap<String, cockpit_core::FullCellStateRow> = self
-            .db
-            .lock()
-            .unwrap()
+        let now_iso = self.now_utc().to_rfc3339();
+        let db = self.db.lock().unwrap();
+        let prev_map: HashMap<String, cockpit_core::FullCellStateRow> = db
             .list_all_cell_states()
             .unwrap_or_default()
             .into_iter()
             .map(|c| (c.cell_id.clone(), c))
             .collect();
         let heatmap = self.heatmap.lock().unwrap();
-        let now_iso = Utc::now().to_rfc3339();
-        let mut rows: Vec<cockpit_core::FullCellStateRow> = Vec::new();
+        let mut rows: Vec<cockpit_core::FullCellStateRow> = Vec::with_capacity(100);
         for meta in Catalog::default_embedded().all_cells() {
-            let Ok(id) = meta.cell_id.parse::<cockpit_core::CellId>() else {
+            let Ok(id) = meta.cell_id.parse::<CellId>() else {
                 continue;
             };
             let state = heatmap
                 .cell(id)
                 .cloned()
                 .unwrap_or_else(|| cockpit_core::CellState::idle(id));
+            let w_pin = heatmap.pin_weight(id).0;
             let prev_row = prev_map.get(&meta.cell_id);
             let changed = prev_row
                 .map(|prev| {
-                    prev.attention_score != state.attention_score
-                        || prev.polarity != state.polarity
+                    (prev.attention_score - state.attention_score).abs() > 1e-12
+                        || (prev.polarity - state.polarity).abs() > 1e-12
+                        || (prev.w_pin - w_pin).abs() > 1e-12
                         || prev.independent_sources != state.independent_sources as i64
                         || prev.categories != state.categories as i64
                         || prev.velocity_5m != state.velocity_5m as i64
                 })
                 .unwrap_or(true);
-            let w_pin = prev_row.map(|p| p.w_pin).unwrap_or(1.0);
+            let dirty = changed || prev_row.is_some_and(|p| p.dirty != 0);
             let focus_tickers = prev_row
                 .map(|p| p.focus_tickers.clone())
                 .unwrap_or_else(|| "[]".to_string());
@@ -360,38 +566,159 @@ impl CockpitService {
                 row_idx: meta.row_idx,
                 col_idx: meta.col_idx,
                 w_pin,
-                dirty: changed as i64,
+                dirty: dirty as i64,
                 is_mine: meta.is_mine_shield as i64,
                 focus_tickers,
             });
         }
+        drop(heatmap);
         for row in rows {
-            self.db
-                .lock()
-                .unwrap()
-                .upsert_cell_state_full(&row)
+            db.upsert_cell_state_full(&row)
                 .map_err(|e| format!("cell state persist failed: {e}"))?;
         }
         Ok(())
     }
 
-    /// Recomputes Jev recommendations (#1~#3) for today (KST) and upserts
-    /// them into `recommended_picks`. Returns the pick count.
-    ///
-    /// Outside the `Active` phase (KST lock rule) no *new* picks are
-    /// generated; existing rows are preserved so the scorecard keeps its
-    /// `SCORED` history intact.
-    pub fn recalculate_picks(&self) -> Result<usize, String> {
-        // Shadow-mode DART: record a fresh success so the fail-closed gate
-        // allows recommendations (the collector loop refreshes it live when
-        // DART keys exist).
-        {
-            let mut gate = self.freshness.lock().unwrap();
-            gate.record_success(Utc::now());
+    /// Recomputes `U/K/V5m` and polarity over `30m/15m/5m` sliding windows for
+    /// live `C01..C09` collector cells, decaying expired signals down to idle `0`.
+    pub fn recompute_sliding_window_cells(&self, now: DateTime<Utc>) -> Result<usize, String> {
+        let now_ms = now.timestamp_millis().max(0) as u64;
+        self.dedup.lock().unwrap().expire_before(now_ms);
+
+        let cutoff_30m = now - chrono::Duration::minutes(30);
+        let cutoff_15m = now - chrono::Duration::minutes(15);
+        let cutoff_5m = now - chrono::Duration::minutes(5);
+
+        let mut events_map = self.cell_window_events.lock().unwrap();
+        if events_map.is_empty() {
+            return Ok(0);
         }
-        let phase = kst_phase_at(Utc::now());
+
+        let mut heatmap = self.heatmap.lock().unwrap();
+        let mut updated = 0usize;
+        let mut empty_cells = Vec::new();
+
+        for (cid, events) in events_map.iter_mut() {
+            events.retain(|e| e.seen_at >= cutoff_30m);
+            if events.is_empty() {
+                heatmap.update_cell(*cid, AttentionInputs::default());
+                empty_cells.push(*cid);
+                updated += 1;
+                continue;
+            }
+            let mut sites_30m: HashSet<&str> = HashSet::new();
+            let mut max_cluster_u = 0u32;
+            let mut cats_15m: HashSet<&str> = HashSet::new();
+            let mut sites_5m: HashSet<&str> = HashSet::new();
+            let mut count_5m = 0u32;
+            let mut weighted_pol = 0.0f64;
+            let mut weight_sum = 0.0f64;
+
+            for ev in events.iter() {
+                sites_30m.insert(ev.source_key.as_str());
+                max_cluster_u = max_cluster_u.max(ev.cluster_u);
+                if ev.seen_at >= cutoff_15m {
+                    cats_15m.insert(ev.category.as_str());
+                }
+                if ev.seen_at >= cutoff_5m {
+                    sites_5m.insert(ev.source_key.as_str());
+                    count_5m = count_5m.saturating_add(1);
+                }
+                weighted_pol += ev.polarity * ev.weight;
+                weight_sum += ev.weight;
+            }
+
+            let u = (sites_30m.len() as u32).max(max_cluster_u).min(6);
+            let k = cats_15m.len() as u32;
+            let v5m = (sites_5m.len() as u32).max(count_5m.min(3)).min(20);
+            let polarity = if weight_sum > 0.0 {
+                (weighted_pol / weight_sum).clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+
+            heatmap.update_cell(
+                *cid,
+                AttentionInputs {
+                    independent_sources: u,
+                    categories: k,
+                    velocity_5m: v5m,
+                    polarity,
+                },
+            );
+            updated += 1;
+        }
+
+        for cid in empty_cells {
+            events_map.remove(&cid);
+        }
+        drop(heatmap);
+        drop(events_map);
+
+        if updated > 0 {
+            self.persist_heatmap_dirty()?;
+            let _ = self.recalculate_picks();
+        }
+        Ok(updated)
+    }
+
+    /// Applies the 15:10 (`LOCKED`) and 15:20 (`EXPIRED`) KST pick lifecycle
+    /// transitions to existing picks for today (never overwriting `SCORED`).
+    pub fn sync_pick_lifecycle(&self) -> Result<usize, String> {
+        let now = self.now_utc();
+        let phase = kst_phase_at(now);
+        let target_status = match phase {
+            KstMarketPhase::Locked => Some("LOCKED"),
+            KstMarketPhase::EodFlat | KstMarketPhase::Scored => Some("EXPIRED"),
+            KstMarketPhase::PreOpen | KstMarketPhase::Active => None,
+        };
+        let Some(target) = target_status else {
+            return Ok(0);
+        };
+        let pick_date = kst_date_compact_at(now);
+        let db = self.db.lock().unwrap();
+        let picks = db
+            .list_rich_picks_for_date(&pick_date)
+            .map_err(|e| e.to_string())?;
+        let mut transitioned = 0usize;
+        for p in picks {
+            if p.status == "SCORED" || p.status == target {
+                continue;
+            }
+            let should_transition = match target {
+                "LOCKED" => matches!(p.status.as_str(), "ACTIVE" | "PROPOSED"),
+                "EXPIRED" => matches!(p.status.as_str(), "ACTIVE" | "LOCKED" | "PROPOSED"),
+                _ => false,
+            };
+            if should_transition {
+                db.update_pick_status_and_score(
+                    &p.id,
+                    target,
+                    p.forward_score,
+                    p.scored_at.as_deref(),
+                    p.scored_result.as_deref(),
+                )
+                .map_err(|e| e.to_string())?;
+                transitioned += 1;
+            }
+        }
+        drop(db);
+        if transitioned > 0 {
+            self.picks_revision.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(transitioned)
+    }
+
+    /// Recomputes Jev recommendations (#1~#3) for today (KST) using
+    /// `generate_recommended_picks_v2` (with 14d ATR%, per-ticker quality score,
+    /// real DART 60s fail-closed check, and 1H `RiskOff` block) and upserts
+    /// them into `recommended_picks` while purging stale rank ghosts.
+    pub fn recalculate_picks(&self) -> Result<usize, String> {
+        let now = self.now_utc();
+        self.sync_pick_lifecycle()?;
+        let phase = kst_phase_at(now);
+        let pick_date = kst_date_compact_at(now);
         if !phase.allows_pick_generation() {
-            let pick_date = kst_today_compact();
             let existing = self
                 .db
                 .lock()
@@ -400,35 +727,48 @@ impl CockpitService {
                 .map_err(|e| e.to_string())?;
             return Ok(existing.len());
         }
-        let heatmap = self.heatmap.lock().unwrap();
-        let prices = self.prices.lock().unwrap();
-        let pick_date = kst_today_compact();
-        let dart_check = self.freshness.lock().unwrap().check(Utc::now());
-        let drafts = generate_recommended_picks(
-            &heatmap,
-            &self.ticker_entries,
-            &prices,
-            self.briefing.as_ref(),
-            &dart_check,
-            phase,
-            cockpit_engine::jev::GateMode::Shadow,
-            &pick_date,
-        );
-        drop(prices);
-        drop(heatmap);
 
-        // Preserve SCORED status/forward_score/scored_at/scored_result when
-        // refreshing an already-scored pick (upsert would reset them).
-        let existing_scored: HashMap<String, cockpit_core::RichRecommendedPick> = self
-            .db
-            .lock()
-            .unwrap()
+        let risk_off_active = {
+            let db = self.db.lock().unwrap();
+            db.latest_hourly_snapshot()
+                .ok()
+                .flatten()
+                .is_some_and(|s| s.regime == "RISK_OFF")
+        };
+
+        let dart_check = self.freshness.lock().unwrap().check(now);
+        let pricing = self.build_pricing_meta_map();
+
+        let drafts = if risk_off_active || !dart_check.allowed {
+            Vec::new()
+        } else {
+            let heatmap = self.heatmap.lock().unwrap();
+            let briefing = self.briefing.lock().unwrap();
+            let gate_mode = *self.gate_mode.lock().unwrap();
+            generate_recommended_picks_v2(
+                &heatmap,
+                &self.ticker_entries,
+                &pricing,
+                briefing.as_ref(),
+                &dart_check,
+                phase,
+                gate_mode,
+                &pick_date,
+            )
+        };
+
+        let db = self.db.lock().unwrap();
+        let existing_scored: HashMap<String, cockpit_core::RichRecommendedPick> = db
             .list_rich_picks_for_date(&pick_date)
             .unwrap_or_default()
             .into_iter()
             .filter(|p| p.status == "SCORED")
             .map(|p| (p.id.clone(), p))
             .collect();
+        let scored_tickers: Vec<String> =
+            existing_scored.values().map(|p| p.ticker.clone()).collect();
+        db.delete_stale_picks_for_date(&pick_date, &scored_tickers)
+            .map_err(|e| e.to_string())?;
 
         for d in &drafts {
             let pick = cockpit_core::RecommendedPick {
@@ -466,7 +806,6 @@ impl CockpitService {
                 scored_at: None,
                 scored_result: None,
             };
-            // Never clobber an already-SCORED pick's forward-scoring history.
             let rich = match existing_scored.get(&rich.id) {
                 Some(prev) => cockpit_core::RichRecommendedPick {
                     status: prev.status.clone(),
@@ -477,44 +816,130 @@ impl CockpitService {
                 },
                 None => rich,
             };
-            self.db
-                .lock()
-                .unwrap()
-                .upsert_recommended_pick(&pick)
+            db.upsert_recommended_pick(&pick)
                 .map_err(|e| format!("pick upsert failed: {e}"))?;
-            self.db
-                .lock()
-                .unwrap()
-                .upsert_rich_recommended_pick(&rich)
+            db.upsert_rich_recommended_pick(&rich)
                 .map_err(|e| format!("rich pick upsert failed: {e}"))?;
         }
+        drop(db);
+
+        self.picks_revision.fetch_add(1, Ordering::SeqCst);
         Ok(drafts.len())
     }
 
-    /// One-time boot bootstrap: generates today's picks ignoring the KST
-    /// phase lock (E2E contract requires 1..=3 picks at any hour). Refreshes
-    /// after boot keep using `recalculate_picks` with the lock intact.
-    pub fn bootstrap_picks_force(&self) -> Result<usize, String> {
-        {
-            let mut gate = self.freshness.lock().unwrap();
-            gate.record_success(Utc::now());
+    /// Builds `PickPricingMeta` map from current `prices`, `atr_pcts`, and recent
+    /// DB `raw_item_signals` quality scores per ticker.
+    fn build_pricing_meta_map(&self) -> HashMap<String, PickPricingMeta> {
+        let prices = self.prices.lock().unwrap().clone();
+        let atrs = self.atr_pcts.lock().unwrap().clone();
+        let all_cells: Vec<String> = self
+            .ticker_entries
+            .iter()
+            .flat_map(|t| t.bullish_cells.iter().cloned())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let cell_refs: Vec<&str> = all_cells.iter().map(String::as_str).collect();
+        let evidence_rows = if cell_refs.is_empty() {
+            Vec::new()
+        } else {
+            self.db
+                .lock()
+                .unwrap()
+                .list_recent_evidence_for_cells(&cell_refs, 120)
+                .unwrap_or_default()
+        };
+
+        let mut ticker_scores: HashMap<String, f64> = HashMap::new();
+        for row in &evidence_rows {
+            let hints: Vec<String> =
+                serde_json::from_str(&row.ticker_hints_json).unwrap_or_default();
+            let q = row.quality_score.clamp(0, 100) as f64;
+            for h in hints {
+                ticker_scores
+                    .entry(h)
+                    .and_modify(|cur| *cur = cur.max(q))
+                    .or_insert(q);
+            }
         }
-        let heatmap = self.heatmap.lock().unwrap();
-        let prices = self.prices.lock().unwrap();
-        let pick_date = kst_today_compact();
-        let dart_check = self.freshness.lock().unwrap().check(Utc::now());
-        let drafts = generate_recommended_picks(
-            &heatmap,
-            &self.ticker_entries,
-            &prices,
-            self.briefing.as_ref(),
-            &dart_check,
-            cockpit_engine::timeline::KstMarketPhase::Active,
-            cockpit_engine::jev::GateMode::Shadow,
-            &pick_date,
-        );
-        drop(prices);
-        drop(heatmap);
+
+        let mut out = HashMap::with_capacity(self.ticker_entries.len());
+        for entry in &self.ticker_entries {
+            let Some(&last_price) = prices.get(&entry.ticker) else {
+                continue;
+            };
+            if !last_price.is_finite() || last_price <= 0.0 {
+                continue;
+            }
+            let atr_pct = atrs
+                .get(&entry.ticker)
+                .copied()
+                .filter(|a| a.is_finite() && *a > 0.0)
+                .unwrap_or(0.025);
+            let quality_score = ticker_scores.get(&entry.ticker).copied().or_else(|| {
+                let cells_score = evidence_rows
+                    .iter()
+                    .filter(|r| {
+                        entry
+                            .bullish_cells
+                            .iter()
+                            .any(|c| r.cell_ids_json.contains(&format!("\"{c}\"")))
+                    })
+                    .map(|r| r.quality_score.clamp(0, 100) as f64)
+                    .fold(0.0_f64, f64::max);
+                (cells_score > 0.0).then_some(cells_score)
+            });
+            out.insert(
+                entry.ticker.clone(),
+                PickPricingMeta {
+                    last_price,
+                    atr_pct,
+                    quality_score,
+                },
+            );
+        }
+        out
+    }
+
+    /// One-time boot/replay bootstrap: generates today's picks ignoring the KST
+    /// phase lock (E2E contract requires 1..=3 picks at off-hours boot or explicit
+    /// replay). Respects the `FreshnessGate` — callers must ensure freshness is
+    /// recorded when invoking explicitly.
+    pub fn bootstrap_picks_force(&self) -> Result<usize, String> {
+        let now = self.now_utc();
+        let dart_check = self.freshness.lock().unwrap().check(now);
+        if !dart_check.allowed {
+            return Ok(0);
+        }
+        let pick_date = kst_date_compact_at(now);
+        let pricing = self.build_pricing_meta_map();
+        let drafts = {
+            let heatmap = self.heatmap.lock().unwrap();
+            let briefing = self.briefing.lock().unwrap();
+            generate_recommended_picks_v2(
+                &heatmap,
+                &self.ticker_entries,
+                &pricing,
+                briefing.as_ref(),
+                &dart_check,
+                KstMarketPhase::Active,
+                GateMode::Shadow,
+                &pick_date,
+            )
+        };
+        let db = self.db.lock().unwrap();
+        let existing_scored: HashMap<String, cockpit_core::RichRecommendedPick> = db
+            .list_rich_picks_for_date(&pick_date)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.status == "SCORED")
+            .map(|p| (p.id.clone(), p))
+            .collect();
+        let scored_tickers: Vec<String> =
+            existing_scored.values().map(|p| p.ticker.clone()).collect();
+        db.delete_stale_picks_for_date(&pick_date, &scored_tickers)
+            .map_err(|e| e.to_string())?;
+
         for d in &drafts {
             let rich = cockpit_core::RichRecommendedPick {
                 id: d.id.clone(),
@@ -534,7 +959,7 @@ impl CockpitService {
                 dart_fresh: d.dart_fresh as i64,
                 gate_ok: d.gate_ok as i64,
                 mine_cells_clear: d.mine_cells_clear as i64,
-                status: d.status.as_str().to_string(),
+                status: PickStatus::Active.as_str().to_string(),
                 forward_score: None,
                 scored_at: None,
                 scored_result: None,
@@ -551,18 +976,73 @@ impl CockpitService {
                 reference_price_high: Some(d.entry_price_guide),
                 score_history_json: "[]".to_string(),
             };
-            self.db
-                .lock()
-                .unwrap()
-                .upsert_recommended_pick(&pick)
+            let rich = match existing_scored.get(&rich.id) {
+                Some(prev) => cockpit_core::RichRecommendedPick {
+                    status: prev.status.clone(),
+                    forward_score: prev.forward_score,
+                    scored_at: prev.scored_at.clone(),
+                    scored_result: prev.scored_result.clone(),
+                    ..rich
+                },
+                None => rich,
+            };
+            db.upsert_recommended_pick(&pick)
                 .map_err(|e| format!("pick upsert failed: {e}"))?;
-            self.db
-                .lock()
-                .unwrap()
-                .upsert_rich_recommended_pick(&rich)
+            db.upsert_rich_recommended_pick(&rich)
                 .map_err(|e| format!("rich pick upsert failed: {e}"))?;
         }
+        drop(db);
+        self.picks_revision.fetch_add(1, Ordering::SeqCst);
         Ok(drafts.len())
+    }
+
+    /// Validates and persists a user cell pin weight (`0.0` | `1.0` | `2.0`),
+    /// immediately updates the in-memory `Heatmap`, recalculates picks, and
+    /// returns the full response payload.
+    pub fn apply_cell_pin(&self, cell_id: &str, weight: f64) -> Result<Value, String> {
+        let Ok(parsed_id) = cell_id.parse::<CellId>() else {
+            return Err("cell_not_found".to_string());
+        };
+        if !weight.is_finite()
+            || !((weight - 0.0).abs() < f64::EPSILON
+                || (weight - 1.0).abs() < f64::EPSILON
+                || (weight - 2.0).abs() < f64::EPSILON)
+        {
+            return Err("invalid_weight".to_string());
+        }
+        let known = self
+            .db
+            .lock()
+            .unwrap()
+            .get_cell_state(cell_id)
+            .ok()
+            .flatten()
+            .is_some();
+        if !known {
+            return Err("cell_not_found".to_string());
+        }
+
+        let now = self.now_utc();
+        self.db
+            .lock()
+            .unwrap()
+            .set_cell_pin(cell_id, weight, now)
+            .map_err(|_| "pin_failed".to_string())?;
+        self.heatmap
+            .lock()
+            .unwrap()
+            .set_pin(parsed_id, PinWeight(weight));
+        self.persist_heatmap_dirty()?;
+        let recalculated_picks_count = self.recalculate_picks()?;
+
+        Ok(json!({
+            "ok": true,
+            "cell_id": cell_id,
+            "w_pin": weight,
+            "recalculated_picks_count": recalculated_picks_count,
+            "cells": self.cells_json_value(),
+            "picks": self.picks_json_value(),
+        }))
     }
 
     /// Counts dirty cells without draining them (the 4Hz broadcaster owns
@@ -579,15 +1059,29 @@ impl CockpitService {
             .count())
     }
 
-    /// Trigger entry: replays a scenario and returns the E2E trigger
-    /// payload (`ingested_items`, `dirty_count`, `picks_count`).
-    ///
-    /// Dirty cells are **counted, not drained**: the 4Hz broadcaster owns
-    /// `take_dirty_cells`, so WS subscribers receive the diff within 5s.
+    /// Trigger entry: replays an explicit scenario (1-shot) and returns the E2E
+    /// trigger payload (`ingested_items`, `dirty_count`, `picks_count`).
     pub fn trigger_shadow_cycle(&self, scenario: Option<&str>) -> Result<TriggerResult, String> {
         let scenario = scenario.unwrap_or("normal");
+        let now = self.now_utc();
         let ingested = match scenario {
             "eod_score" => {
+                // E2E Step 8 compatibility: only this explicit replay trigger seeds
+                // picks if none exist yet on an empty DB.
+                let pick_date = kst_date_compact_at(now);
+                let existing = self
+                    .db
+                    .lock()
+                    .unwrap()
+                    .list_rich_picks_for_date(&pick_date)
+                    .map_err(|e| e.to_string())?;
+                if existing.is_empty() {
+                    self.freshness.lock().unwrap().record_success(now);
+                    self.bootstrap_picks_force()?;
+                }
+                if existing.iter().any(|p| p.status != "SCORED") || existing.is_empty() {
+                    *self.eod_scored_date.lock().unwrap() = None;
+                }
                 self.run_eod_scoring()?;
                 0
             }
@@ -597,6 +1091,8 @@ impl CockpitService {
             | "mine_dilution_alert"
             | "hourly_regime_shift"
             | "macro_shock" => {
+                *self.gate_mode.lock().unwrap() = GateMode::Shadow;
+                self.freshness.lock().unwrap().record_success(now);
                 let count = self.run_shadow_tick(&[scenario])?;
                 if matches!(scenario, "hourly_regime_shift" | "macro_shock") {
                     let _ = self.run_hourly_situation_check();
@@ -605,10 +1101,20 @@ impl CockpitService {
             }
             other => return Err(format!("unknown scenario: {other}")),
         };
-        let mut picks = self.recalculate_picks()?;
-        if picks == 0 {
-            picks = self.bootstrap_picks_force()?;
-        }
+        let picks = if scenario == "eod_score" {
+            self.db
+                .lock()
+                .unwrap()
+                .list_rich_picks_for_date(&kst_date_compact_at(now))
+                .map(|rows| rows.len())
+                .unwrap_or(0)
+        } else {
+            let mut count = self.recalculate_picks()?;
+            if count == 0 && !matches!(scenario, "geopolitical_risk_off" | "macro_shock") {
+                count = self.bootstrap_picks_force()?;
+            }
+            count
+        };
         let dirty_count = self.count_dirty_cells()?;
         Ok(TriggerResult {
             ingested_items: ingested,
@@ -639,14 +1145,14 @@ impl CockpitService {
                 continue;
             };
             for cell in ticker.bullish_cells.iter().chain(ticker.risk_cells.iter()) {
-                let Ok(id) = cell.parse::<cockpit_core::CellId>() else {
+                let Ok(id) = cell.parse::<CellId>() else {
                     continue;
                 };
                 if id.row() < 3 || id.row() > 10 {
                     continue;
                 }
                 let per_cell = signals.is_active(&id);
-                let scaled = cockpit_core::AttentionInputs {
+                let scaled = AttentionInputs {
                     independent_sources: if per_cell {
                         inputs.independent_sources
                     } else {
@@ -665,22 +1171,17 @@ impl CockpitService {
         Ok(touched)
     }
 
-    /// EOD forward scoring (15:35 KST job / `eod_score` scenario): scores
-    /// today's picks against shadow close prices and records
-    /// `status = "SCORED"`, `forward_score`, `scored_at`, `scored_result`.
+    /// EOD forward scoring (15:35 KST job): idempotently scores today's picks
+    /// once per KST date. Never fabricates picks when 0 picks exist in DB.
     pub fn run_eod_scoring(&self) -> Result<usize, String> {
-        let pick_date = kst_today_compact();
-        // Ensure today's picks exist (boot bootstrap may not have run in
-        // this process).
-        let existing = self
-            .db
-            .lock()
-            .unwrap()
-            .list_rich_picks_for_date(&pick_date)
-            .map_err(|e| e.to_string())?;
-        if existing.is_empty() {
-            self.bootstrap_picks_force()?;
+        let pick_date = self.today_compact();
+        {
+            let scored_guard = self.eod_scored_date.lock().unwrap();
+            if scored_guard.as_deref() == Some(pick_date.as_str()) {
+                return Ok(0);
+            }
         }
+
         let picks = self
             .db
             .lock()
@@ -688,10 +1189,14 @@ impl CockpitService {
             .list_rich_picks_for_date(&pick_date)
             .map_err(|e| e.to_string())?;
         if picks.is_empty() {
+            *self.eod_scored_date.lock().unwrap() = Some(pick_date);
             return Ok(0);
         }
-        // Shadow close prices: last known price 짹 small deterministic drift
-        // so scoring is deterministic per pick.
+        if picks.iter().all(|p| p.status == "SCORED") {
+            *self.eod_scored_date.lock().unwrap() = Some(pick_date);
+            return Ok(0);
+        }
+
         let prices = self.prices.lock().unwrap();
         let mut close_prices: HashMap<String, f64> = HashMap::new();
         for p in &picks {
@@ -717,35 +1222,74 @@ impl CockpitService {
             })
             .collect();
         let (records, _summary) = score_picks(&inputs, &close_prices);
-        let now_iso = Utc::now().to_rfc3339();
+        let now_iso = self.now_utc().to_rfc3339();
+        let db = self.db.lock().unwrap();
         for r in &records {
-            let result = serde_json::json!({
+            let result = json!({
                 "close_price": r.close_price,
                 "forward_return_pct": r.forward_return_pct,
                 "hit": r.hit,
                 "scored_result": r.scored_result,
             });
-            self.db
-                .lock()
-                .unwrap()
-                .update_pick_status_and_score(
-                    &pick_id(&pick_date, r.rank_no),
-                    "SCORED",
-                    Some(r.forward_score),
-                    Some(&now_iso),
-                    Some(&result.to_string()),
-                )
-                .map_err(|e| e.to_string())?;
+            db.update_pick_status_and_score(
+                &pick_id(&pick_date, r.rank_no),
+                "SCORED",
+                Some(r.forward_score),
+                Some(&now_iso),
+                Some(&result.to_string()),
+            )
+            .map_err(|e| e.to_string())?;
         }
+        drop(db);
+
+        *self.eod_scored_date.lock().unwrap() = Some(pick_date);
+        self.picks_revision.fetch_add(1, Ordering::SeqCst);
         Ok(records
             .iter()
             .filter(|r| r.scored_result == "SCORED")
             .count())
     }
 
+    /// Scans OpenBot directories for new verified `briefing_YYYYMMDD.json`
+    /// payloads, hot-reloads `self.briefing`, persists to DB, and recalculates
+    /// recommendations when updated.
+    pub fn reload_openbot_briefings(&self) -> Result<bool, String> {
+        let dirs = [
+            self.data_root.join("openbot"),
+            self.data_root.join("data").join("openbot"),
+            self.root.join("data").join("openbot"),
+        ];
+        let Some(latest) = load_latest_briefing_across(&dirs) else {
+            return Ok(false);
+        };
+        let changed = {
+            let mut guard = self.briefing.lock().unwrap();
+            let same = guard.as_ref().is_some_and(|cur| {
+                cur.briefing_date == latest.briefing_date
+                    && cur.generated_seq == latest.generated_seq
+                    && cur.payload_sha256 == latest.payload_sha256
+            });
+            if same {
+                false
+            } else {
+                *guard = Some(latest.clone());
+                true
+            }
+        };
+        if changed {
+            let _ = self.db.lock().unwrap().insert_openbot_briefing(
+                &format!("briefing_{}", latest.briefing_date),
+                &latest.briefing_date,
+                &serde_json::to_string(&latest).unwrap_or_default(),
+            );
+            let _ = self.recalculate_picks();
+        }
+        Ok(changed)
+    }
+
     /// Ingests one parsed signal into the dedup pipeline and DB.
     pub fn ingest_signal(&self, item: &RawItem) -> Result<bool, String> {
-        let now_ms = Utc::now().timestamp_millis() as u64;
+        let now_ms = self.now_utc().timestamp_millis() as u64;
         let registration = self
             .dedup
             .lock()
@@ -774,9 +1318,12 @@ impl CockpitService {
         trace_ticker(code, entry.as_ref(), &heatmap)
     }
 
-    /// Runs a 1-hour market situation check against the previous snapshot,
-    /// computes regime transitions and persists a new `HourlySituationSnapshotRow`.
+    /// Runs a 1-hour market situation check comparing against the prior
+    /// `kst_hour_bucket` snapshot (preventing same-hour duplicate clicks from
+    /// diluting cell deltas), persists a new snapshot and returns `"history"`.
     pub fn run_hourly_situation_check(&self) -> Result<Value, String> {
+        let now = self.now_utc();
+        let curr_bucket = kst_hour_bucket_at(now);
         let catalog = Catalog::default_embedded();
         let all_cells = catalog.all_cells();
         let cell_titles: HashMap<String, String> = all_cells
@@ -788,7 +1335,12 @@ impl CockpitService {
 
         let (prev_row, watchlist, avg_score, evidence_rows) = {
             let db = self.db.lock().unwrap();
-            let prev_row = db.latest_hourly_snapshot().map_err(|e| e.to_string())?;
+            let recent_rows = db.list_hourly_snapshots(24).map_err(|e| e.to_string())?;
+            let prev_row = recent_rows
+                .iter()
+                .find(|r| r.kst_hour_bucket != curr_bucket)
+                .cloned()
+                .or_else(|| recent_rows.into_iter().next());
             let watchlist = db.list_active_watchlist().map_err(|e| e.to_string())?;
             let (_, _, _, avg_score) = db.raw_item_quality_breakdown().unwrap_or((0, 0, 0, 0.0));
             let evidence_rows = db
@@ -825,7 +1377,7 @@ impl CockpitService {
                 top_evidence.clone(),
                 &holding_tickers,
                 avg_score,
-                Utc::now(),
+                now,
             )
         };
 
@@ -837,11 +1389,11 @@ impl CockpitService {
                 .get("checked_at")
                 .and_then(Value::as_str)
                 .map(str::to_string)
-                .unwrap_or_else(|| Utc::now().to_rfc3339()),
+                .unwrap_or_else(|| now.to_rfc3339()),
             kst_hour_bucket: rv
                 .get("kst_hour_bucket")
                 .and_then(Value::as_str)
-                .unwrap_or_default()
+                .unwrap_or(&curr_bucket)
                 .to_string(),
             regime: rv
                 .get("regime")
@@ -898,6 +1450,10 @@ impl CockpitService {
             format_hourly_history(&rows)
         };
 
+        if report.regime == MarketRegime::RiskOff || report.regime_changed {
+            let _ = self.recalculate_picks();
+        }
+
         Ok(json!({
             "ok": true,
             "situation": report,
@@ -926,14 +1482,19 @@ impl CockpitService {
         }))
     }
 
-    /// Computes advisory playbooks for every active watchlist/holding entry.
+    /// Computes advisory playbooks for every active watchlist/holding entry,
+    /// without fabricating a `0.0%` P&L when no market price is available, and
+    /// passing real 14-day ATR% plus the 15:18 KST EOD alert window flag.
     pub fn holding_playbooks_json(&self) -> Result<Value, String> {
+        let now = self.now_utc();
+        let eod_window = is_eod_alert_window(now);
+        let pick_date = kst_date_compact_at(now);
         let (latest_snap, watchlist, mut picks) = {
             let db = self.db.lock().unwrap();
             let latest_snap = db.latest_hourly_snapshot().map_err(|e| e.to_string())?;
             let watchlist = db.list_active_watchlist().map_err(|e| e.to_string())?;
             let picks = db
-                .list_rich_picks_for_date(&kst_today_compact())
+                .list_rich_picks_for_date(&pick_date)
                 .map_err(|e| e.to_string())?;
             (latest_snap, watchlist, picks)
         };
@@ -968,6 +1529,7 @@ impl CockpitService {
 
         let catalog = Catalog::default_embedded();
         let prices_map = self.prices.lock().unwrap().clone();
+        let atr_map = self.atr_pcts.lock().unwrap().clone();
         let mut playbooks = Vec::with_capacity(watchlist.len());
 
         for h in &watchlist {
@@ -976,11 +1538,18 @@ impl CockpitService {
                 .lookup_ticker(&h.ticker)
                 .map(|t| t.bullish_cells.clone())
                 .unwrap_or_default();
-            let current_price_ref = prices_map.get(&h.ticker).copied().or(h.avg_price);
+            let current_price_ref = prices_map
+                .get(&h.ticker)
+                .copied()
+                .filter(|p| p.is_finite() && *p > 0.0);
             let pnl_pct = match (h.avg_price, current_price_ref) {
                 (Some(avg), Some(cur)) if avg > 0.0 => Some((cur - avg) / avg * 100.0),
                 _ => None,
             };
+            let atr_pct = atr_map
+                .get(&h.ticker)
+                .copied()
+                .filter(|a| a.is_finite() && *a > 0.0);
 
             let mut combined_cells: Vec<String> = Vec::new();
             for c in bullish_cells.iter().chain(risk_cells.iter()) {
@@ -1009,7 +1578,7 @@ impl CockpitService {
 
             let playbook = {
                 let heatmap = self.heatmap.lock().unwrap();
-                build_holding_playbook(
+                build_holding_playbook_v2(
                     h.id,
                     &h.ticker,
                     &h.name_ko,
@@ -1025,6 +1594,8 @@ impl CockpitService {
                     situation_flip_ko.as_deref(),
                     evidence_headlines,
                     replace_hint,
+                    atr_pct,
+                    eod_window,
                 )
             };
             playbooks.push(playbook);
@@ -1034,6 +1605,568 @@ impl CockpitService {
             "ok": true,
             "playbooks": playbooks,
         }))
+    }
+
+    /// Upserts or updates a watchlist/holding entry:
+    /// - When `id` is present, updates via `db.update_watchlist_holding_fields` (preserving unset fields).
+    /// - Adding `WATCH` never clobbers an existing `HOLDING`'s `avg_price`/`quantity`.
+    /// - Accepts `notes` and evaluates risk alerts immediately.
+    pub fn upsert_holding_json(&self, body: &Value) -> Result<Value, String> {
+        let quantity = body
+            .get("quantity")
+            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)));
+        let avg_price = body.get("avg_price").and_then(Value::as_f64);
+        let notes = body.get("notes").and_then(Value::as_str);
+
+        if let Some(id_val) = body.get("id") {
+            let id = id_val
+                .as_i64()
+                .or_else(|| id_val.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                .ok_or_else(|| "holding_not_found".to_string())?;
+            let found = self
+                .db
+                .lock()
+                .unwrap()
+                .update_watchlist_holding_fields(id, quantity, avg_price, notes)
+                .map_err(|_| "upsert_failed".to_string())?;
+            if !found {
+                return Err("holding_not_found".to_string());
+            }
+            let _ = self.evaluate_and_persist_watchlist_alerts();
+            let updated = self
+                .db
+                .lock()
+                .unwrap()
+                .list_active_watchlist()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|h| h.id == id);
+            return match updated {
+                Some(h) => {
+                    let risk_cells: Vec<String> =
+                        serde_json::from_str(&h.risk_cells).unwrap_or_default();
+                    Ok(json!({
+                        "ok": true,
+                        "id": h.id,
+                        "ticker": h.ticker,
+                        "name_ko": h.name_ko,
+                        "kind": h.kind,
+                        "quantity": h.quantity,
+                        "avg_price": h.avg_price,
+                        "notes": h.notes,
+                        "risk_cells": risk_cells,
+                        "alert_level": h.alert_level,
+                    }))
+                }
+                None => Ok(json!({ "ok": true, "id": id })),
+            };
+        }
+
+        let Some(ticker) = body
+            .get("ticker")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Err("ticker_required".to_string());
+        };
+        let name_ko = body
+            .get("name_ko")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                self.ticker_entries
+                    .iter()
+                    .find(|t| t.ticker == ticker)
+                    .map(|t| t.name_ko.clone())
+            })
+            .unwrap_or_else(|| ticker.to_string());
+        let kind = body
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("WATCH")
+            .to_uppercase();
+        if kind != "HOLDING" && kind != "WATCH" {
+            return Err("invalid_kind".to_string());
+        }
+
+        let risk_cells: Vec<String> = self
+            .ticker_entries
+            .iter()
+            .find(|t| t.ticker == ticker)
+            .map(|t| t.risk_cells.clone())
+            .unwrap_or_default();
+
+        let (eff_qty, eff_avg, eff_notes) = if kind == "WATCH" {
+            (None, None, notes.map(str::to_string))
+        } else {
+            let existing = self
+                .db
+                .lock()
+                .unwrap()
+                .list_active_watchlist()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|h| h.ticker == ticker && h.kind == "HOLDING");
+            match existing {
+                Some(prev) => (
+                    quantity.or(prev.quantity),
+                    avg_price.or(prev.avg_price),
+                    notes.map(str::to_string).or(prev.notes),
+                ),
+                None => (quantity, avg_price, notes.map(str::to_string)),
+            }
+        };
+
+        let now_iso = self.now_utc().to_rfc3339();
+        let h = self
+            .db
+            .lock()
+            .unwrap()
+            .upsert_watchlist_holding(
+                ticker,
+                &name_ko,
+                &kind,
+                eff_qty,
+                eff_avg,
+                &risk_cells,
+                eff_notes.as_deref(),
+                &now_iso,
+            )
+            .map_err(|_| "upsert_failed".to_string())?;
+
+        let _ = self.evaluate_and_persist_watchlist_alerts();
+        let refreshed = self
+            .db
+            .lock()
+            .unwrap()
+            .list_active_watchlist()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|row| row.id == h.id)
+            .unwrap_or(h);
+
+        Ok(json!({
+            "ok": true,
+            "id": refreshed.id,
+            "ticker": refreshed.ticker,
+            "name_ko": refreshed.name_ko,
+            "kind": refreshed.kind,
+            "quantity": refreshed.quantity,
+            "avg_price": refreshed.avg_price,
+            "notes": refreshed.notes,
+            "risk_cells": risk_cells,
+            "alert_level": refreshed.alert_level,
+        }))
+    }
+
+    /// Soft-removes a watchlist/holding row by id.
+    pub fn remove_holding_json(&self, id: i64) -> Result<Value, String> {
+        let now_iso = self.now_utc().to_rfc3339();
+        let removed = self
+            .db
+            .lock()
+            .unwrap()
+            .remove_watchlist_holding(id, &now_iso)
+            .map_err(|_| "remove_failed".to_string())?;
+        if !removed {
+            return Err("holding_not_found".to_string());
+        }
+        Ok(json!({ "ok": true, "id": id, "active": 0 }))
+    }
+
+    /// Returns active holdings/watchlist rows with `is_focus`, `kind`, `avg_price`,
+    /// `quantity`, `notes`, and parsed `risk_cells`.
+    pub fn watchlist_json(&self) -> Result<Value, String> {
+        let rows = self
+            .db
+            .lock()
+            .unwrap()
+            .list_active_watchlist()
+            .map_err(|e| e.to_string())?;
+        let focus = self.focus_ticker.lock().unwrap().clone();
+        Ok(json!({
+            "ok": true,
+            "holdings": holdings_json_rows_with_focus(&rows, focus.as_deref()),
+        }))
+    }
+
+    /// Exclusively focuses one ticker (`is_focus = 1`) and updates `cell_state.focus_tickers`.
+    pub fn set_focus_holding_json(&self, code: Option<&str>) -> Result<Value, String> {
+        let normalized = code.map(str::trim).filter(|s| !s.is_empty());
+        let prev_focus = {
+            let mut guard = self.focus_ticker.lock().unwrap();
+            let old = guard.clone();
+            *guard = normalized.map(str::to_string);
+            old
+        };
+        let prev_risk_cells: Vec<String> = prev_focus
+            .as_deref()
+            .and_then(|c| self.ticker_entries.iter().find(|t| t.ticker == c))
+            .map(|t| t.risk_cells.clone())
+            .unwrap_or_default();
+        let risk_cells: Vec<String> = normalized
+            .and_then(|c| self.ticker_entries.iter().find(|t| t.ticker == c))
+            .map(|t| t.risk_cells.clone())
+            .unwrap_or_default();
+        let now_iso = self.now_utc().to_rfc3339();
+
+        let db = self.db.lock().unwrap();
+        db.set_focus_holding_exclusive(normalized)
+            .map_err(|e| e.to_string())?;
+        if !prev_risk_cells.is_empty() {
+            let _ = db.set_focus_tickers(None, &prev_risk_cells, &now_iso);
+        }
+        if let Some(c) = normalized {
+            let _ = db.set_focus_tickers(Some(c), &risk_cells, &now_iso);
+        }
+        drop(db);
+
+        Ok(json!({
+            "ok": true,
+            "ticker": normalized.unwrap_or(""),
+            "risk_cells": risk_cells,
+        }))
+    }
+
+    /// Returns connector health enriched with `domain`, `protocol`, `feasibility`,
+    /// and actual `missing_env_keys`.
+    pub fn connector_health_json(&self) -> Result<Value, String> {
+        let rows = self
+            .db
+            .lock()
+            .unwrap()
+            .list_connector_health()
+            .map_err(|e| e.to_string())?;
+        let spec_by_id: HashMap<&str, &cockpit_collector::ConnectorSpec> =
+            self.specs.iter().map(|s| (s.site_id.as_str(), s)).collect();
+
+        let connectors: Vec<Value> = rows
+            .iter()
+            .map(|r| {
+                let spec = spec_by_id.get(r.site_id.as_str()).copied();
+                let domain = spec.map(|s| s.domain.as_str()).unwrap_or("");
+                let protocol = spec.map(|s| Self::protocol_str(s.protocol)).unwrap_or("");
+                let feasibility = spec
+                    .map(|s| Self::feasibility_str(s.feasibility))
+                    .unwrap_or(r.feasibility.as_str());
+                let missing_env_keys: Vec<String> = spec
+                    .map(|s| {
+                        s.auth_env
+                            .iter()
+                            .filter(|k| !env_satisfied(k))
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let env_keys_ok = if spec.is_some() {
+                    missing_env_keys.is_empty()
+                } else {
+                    r.key_configured != 0
+                };
+                json!({
+                    "site_id": r.site_id,
+                    "category": r.category,
+                    "domain": domain,
+                    "protocol": protocol,
+                    "tier": r.route_tier,
+                    "route_tier": r.route_tier,
+                    "feasibility": feasibility,
+                    "circuit_state": r.circuit_state,
+                    "consecutive_failures": r.consecutive_failures,
+                    "last_success_at": r.last_success_at,
+                    "last_failure_at": r.last_failure_at,
+                    "latency_ms": r.last_latency_ms,
+                    "last_latency_ms": r.last_latency_ms,
+                    "token_bucket": {
+                        "capacity": r.bucket_per_min,
+                        "remaining": r.tokens_available,
+                        "refill_per_min": r.bucket_per_min,
+                    },
+                    "tokens_available": r.tokens_available,
+                    "bucket_per_min": r.bucket_per_min,
+                    "env_keys_ok": env_keys_ok,
+                    "key_configured": if env_keys_ok { 1 } else { 0 },
+                    "missing_env_keys": missing_env_keys,
+                    "fallback_site_id": r.fallback_site_id,
+                })
+            })
+            .collect();
+        let dart_last_ok_at = rows.iter().filter_map(|r| r.dart_last_ok_at.clone()).max();
+        let (_, dart_fresh) = self.dart_state();
+        let dart_fail_closed = !dart_fresh || rows.iter().any(|r| r.dart_fail_closed == 1);
+        Ok(json!({
+            "ok": true,
+            "dart_last_ok_at": dart_last_ok_at,
+            "dart_fail_closed": dart_fail_closed,
+            "connectors": connectors,
+        }))
+    }
+
+    /// Returns forward scorecard rows (each including `"hit": bool`) and
+    /// per-date aggregated `daily_records` (`hits`/`misses`/`scored_count`).
+    pub fn forward_scorecard_json(&self) -> Result<Value, String> {
+        let today = self.today_compact();
+        let (scored_rows_db, today_rows_db) = {
+            let db = self.db.lock().unwrap();
+            let scored = db.list_scored_picks().map_err(|e| e.to_string())?;
+            let today_rows = db
+                .list_rich_picks_for_date(&today)
+                .map_err(|e| e.to_string())?;
+            (scored, today_rows)
+        };
+
+        let mut seen_ids = HashSet::new();
+        let mut all_picks = Vec::new();
+        for p in scored_rows_db.into_iter().chain(today_rows_db.into_iter()) {
+            if seen_ids.insert(p.id.clone()) {
+                all_picks.push(p);
+            }
+        }
+
+        let mut total_scored = 0usize;
+        let mut hits = 0usize;
+        let mut misses = 0usize;
+        let mut sum_return = 0.0f64;
+
+        #[derive(Default)]
+        struct DailyAgg {
+            picks_count: usize,
+            scored_count: usize,
+            hits: usize,
+            misses: usize,
+            sum_return: f64,
+        }
+        let mut by_date: BTreeMap<String, DailyAgg> = BTreeMap::new();
+        let mut row_items: Vec<Value> = Vec::with_capacity(all_picks.len());
+
+        for p in &all_picks {
+            let scored_result_raw = p.scored_result.clone().unwrap_or_default();
+            let parsed: Option<Value> = if scored_result_raw.is_empty() {
+                None
+            } else {
+                serde_json::from_str(&scored_result_raw).ok()
+            };
+            let outcome = parsed
+                .as_ref()
+                .and_then(|v| v.get("scored_result").and_then(Value::as_str))
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    if p.status == "SCORED" {
+                        "SCORED".to_string()
+                    } else {
+                        "PENDING".to_string()
+                    }
+                });
+            let (ret, hit, close) = parsed
+                .as_ref()
+                .map(|v| {
+                    (
+                        v.get("forward_return_pct")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0),
+                        v.get("hit").and_then(Value::as_bool).unwrap_or(false),
+                        v.get("close_price").and_then(Value::as_f64).unwrap_or(0.0),
+                    )
+                })
+                .unwrap_or((0.0, false, 0.0));
+
+            let agg = by_date.entry(p.pick_date.clone()).or_default();
+            agg.picks_count += 1;
+            if outcome == "SCORED" {
+                total_scored += 1;
+                sum_return += ret;
+                agg.scored_count += 1;
+                agg.sum_return += ret;
+                if hit {
+                    hits += 1;
+                    agg.hits += 1;
+                } else if matches!(p.verdict.as_str(), "BUY" | "ROTATE") {
+                    misses += 1;
+                    agg.misses += 1;
+                }
+            }
+
+            row_items.push(json!({
+                "id": p.id,
+                "date": p.pick_date,
+                "pick_date": p.pick_date,
+                "rank_no": p.rank,
+                "ticker": p.ticker,
+                "name_ko": p.company_name,
+                "jev_action": p.verdict,
+                "status": p.status,
+                "entry_price_guide": p.reference_price_low,
+                "close_price_ref": close,
+                "forward_return_pct": ret,
+                "forward_score": p.forward_score,
+                "scored_result": outcome,
+                "hit": hit,
+            }));
+        }
+
+        let mut cumulative = 0.0f64;
+        let mut daily_records: Vec<Value> = Vec::with_capacity(by_date.len());
+        for (date, agg) in by_date {
+            cumulative += agg.sum_return;
+            let hit_rate = if agg.scored_count > 0 {
+                agg.hits as f64 / agg.scored_count as f64 * 100.0
+            } else {
+                0.0
+            };
+            let avg_ret = if agg.scored_count > 0 {
+                agg.sum_return / agg.scored_count as f64
+            } else {
+                0.0
+            };
+            daily_records.push(json!({
+                "date": date,
+                "pick_date": date,
+                "picks_count": agg.picks_count,
+                "scored_count": agg.scored_count,
+                "hits": agg.hits,
+                "misses": agg.misses,
+                "hit_rate_pct": hit_rate,
+                "avg_return_pct": avg_ret,
+                "cumulative_return_pct": cumulative,
+            }));
+        }
+        daily_records.reverse();
+
+        let hit_rate_pct = if total_scored > 0 {
+            hits as f64 / total_scored as f64 * 100.0
+        } else {
+            0.0
+        };
+        let avg_return_pct = if total_scored > 0 {
+            sum_return / total_scored as f64
+        } else {
+            0.0
+        };
+        Ok(json!({
+            "ok": true,
+            "summary": {
+                "total_scored": total_scored,
+                "scored_count": total_scored,
+                "hits": hits,
+                "misses": misses,
+                "hit_rate_pct": hit_rate_pct,
+                "avg_return_pct": avg_return_pct,
+                "cumulative_return_pct": sum_return,
+            },
+            "daily_records": daily_records,
+            "rows": row_items,
+        }))
+    }
+
+    /// Evaluates active watchlist/holdings against the live heatmap (plus the
+    /// 15:18 KST EOD clearance alert window), persists DB alert state, and
+    /// returns the highest-priority alert object or `[]` when calm.
+    pub fn evaluate_and_persist_watchlist_alerts(&self) -> Value {
+        let now = self.now_utc();
+        let eod_window = is_eod_alert_window(now);
+        let today = kst_date_compact_at(now);
+        let (watchlist, best_target) = {
+            let db = self.db.lock().unwrap();
+            let wl = db.list_active_watchlist().unwrap_or_default();
+            let picks = db.list_rich_picks_for_date(&today).unwrap_or_default();
+            let target = picks.into_iter().next().map(|p| p.ticker);
+            (wl, target)
+        };
+        if watchlist.is_empty() {
+            return json!([]);
+        }
+
+        let now_iso = now.to_rfc3339();
+        let mut best_alert: Option<(u8, Value)> = None;
+
+        for h in &watchlist {
+            let entry = self
+                .ticker_entries
+                .iter()
+                .find(|t| t.ticker == h.ticker)
+                .cloned()
+                .unwrap_or_else(|| TickerMapEntry {
+                    ticker: h.ticker.clone(),
+                    name_ko: h.name_ko.clone(),
+                    kind: h.kind.clone(),
+                    sector_window: String::new(),
+                    bullish_cells: Vec::new(),
+                    risk_cells: serde_json::from_str(&h.risk_cells).unwrap_or_default(),
+                });
+
+            let mut eval = {
+                let heatmap = self.heatmap.lock().unwrap();
+                evaluate_holding_risks(
+                    &entry,
+                    &heatmap,
+                    best_target.as_deref().filter(|t| *t != h.ticker),
+                )
+            };
+
+            let mut eod_msg: Option<String> = None;
+            if eod_window && h.kind == "HOLDING" {
+                if eval.alert_level == "NONE" || eval.alert_level == "WATCH" {
+                    eval.alert_level = "WARN".to_string();
+                }
+                eod_msg = Some(format!(
+                    "[15:18 당일 청산 검토] {}({}) 장 마감 전 현금화 여부 점검",
+                    h.name_ko, h.ticker
+                ));
+            }
+
+            if eval.alert_level != h.alert_level
+                || eval.last_alert_cell != h.last_alert_cell
+                || eval.replace_hint_ticker != h.replace_hint_ticker
+            {
+                let _ = self.db.lock().unwrap().update_watchlist_alert(
+                    h.id,
+                    &eval.alert_level,
+                    eval.last_alert_cell.as_deref(),
+                    eval.replace_hint_ticker.as_deref(),
+                    eval.replace_hint_reason.as_deref(),
+                    &now_iso,
+                );
+            }
+
+            let rank = alert_severity_rank(&eval.alert_level);
+            if rank == 0 {
+                continue;
+            }
+            let message_ko = eod_msg
+                .or_else(|| eval.replace_hint_reason.clone())
+                .or_else(|| {
+                    (!eval.risk_cells_alerting.is_empty()).then(|| {
+                        format!(
+                            "{}({}) 위험 셀 점등: {}",
+                            h.name_ko,
+                            h.ticker,
+                            eval.risk_cells_alerting.join(", ")
+                        )
+                    })
+                });
+            let payload = json!({
+                "ticker": h.ticker,
+                "name_ko": h.name_ko,
+                "level": eval.alert_level,
+                "alert_level": eval.alert_level,
+                "message_ko": message_ko,
+                "risk_cells": eval.risk_cells_alerting,
+                "last_alert_cell": eval.last_alert_cell,
+                "replace_hint_ticker": eval.replace_hint_ticker,
+            });
+            if best_alert
+                .as_ref()
+                .map(|(best_rank, _)| rank > *best_rank)
+                .unwrap_or(true)
+            {
+                best_alert = Some((rank, payload));
+            }
+        }
+
+        best_alert.map(|(_, v)| v).unwrap_or_else(|| json!([]))
     }
 
     /// Returns cell state metadata and up to 10 recent source evidence headlines for `cell_id`.
@@ -1082,9 +2215,37 @@ impl CockpitService {
         }))
     }
 
+    /// Serializes all 100 cells from DB (including `w_pin`).
+    pub fn cells_json_value(&self) -> Vec<Value> {
+        let rows = self
+            .db
+            .lock()
+            .unwrap()
+            .list_all_cell_states()
+            .unwrap_or_default();
+        rows.iter()
+            .map(|c| {
+                json!({
+                    "cell_id": c.cell_id,
+                    "attention_score": c.attention_score,
+                    "polarity": c.polarity,
+                    "color": c.color,
+                    "independent_sources": c.independent_sources,
+                    "categories": c.categories,
+                    "velocity_5m": c.velocity_5m,
+                    "updated_at": c.updated_at,
+                    "w_pin": c.w_pin,
+                    "dirty": c.dirty,
+                    "is_mine": c.is_mine,
+                    "focus_tickers": c.focus_tickers,
+                })
+            })
+            .collect()
+    }
+
     /// Formats today's recommended picks enriched with live quality & evidence metadata.
     pub fn picks_json_value(&self) -> Vec<Value> {
-        let date = kst_today_compact();
+        let date = self.today_compact();
         let rows = self
             .db
             .lock()
@@ -1204,6 +2365,7 @@ impl CockpitService {
 
     /// Builds the full `/api/snapshot` JSON payload shared by HTTP and Tauri callers.
     pub fn snapshot_json(&self) -> Value {
+        let _ = self.sync_pick_lifecycle();
         let (cells_rows, health, holdings, live_items_ingested, quality_tuple) = {
             let db = self.db.lock().unwrap();
             let cells_rows = db.list_all_cell_states().unwrap_or_default();
@@ -1252,17 +2414,24 @@ impl CockpitService {
             .and_then(|v| v.get("playbooks").cloned())
             .unwrap_or_else(|| json!([]));
         let (q_total, grade_a, grade_b, avg_score) = quality_tuple;
+        let market_data_mode = self.market_data_mode.lock().unwrap().clone();
+        let picks_revision = self.picks_revision.load(Ordering::SeqCst);
+        let focus = self.focus_ticker.lock().unwrap().clone();
 
         json!({
             "ok": true,
-            "ts_ms": Utc::now().timestamp_millis(),
+            "ts_ms": self.now_utc().timestamp_millis(),
             "phase": self.kst_phase_name(),
             "kst_phase": self.kst_phase_name(),
+            "market_data_mode": market_data_mode,
+            "dart_fresh": dart_ok,
+            "dart_age_sec": dart_age,
             "dart_fresh_sec": dart_age,
             "dart_fail_closed": !dart_ok,
+            "picks_revision": picks_revision,
             "cells": cells,
             "picks": picks,
-            "holdings": holdings_json_rows(&holdings),
+            "holdings": holdings_json_rows_with_focus(&holdings, focus.as_deref()),
             "connectors_summary": tracker_health,
             "live_items_ingested": live_items_ingested,
             "quality_summary": {
@@ -1274,6 +2443,41 @@ impl CockpitService {
             "hourly_situation": hourly_situation,
             "playbooks": playbooks,
         })
+    }
+}
+
+/// Resolves the SQLite DB path for `BootPaths`.
+fn resolve_db_path(data_root: &Path) -> PathBuf {
+    let direct = data_root.join("cockpit.db");
+    if direct.is_file() || data_root.file_name().is_some_and(|n| n == "data") {
+        direct
+    } else {
+        data_root.join("data").join("cockpit.db")
+    }
+}
+
+/// Parses a persisted `cell_state.focus_tickers` JSON string (`"005930"` or `["005930"]`).
+fn parse_focus_ticker_field(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "[]" || trimmed == "\"\"" {
+        return None;
+    }
+    if let Ok(s) = serde_json::from_str::<String>(trimmed) {
+        let s = s.trim();
+        return (!s.is_empty()).then(|| s.to_string());
+    }
+    if let Ok(arr) = serde_json::from_str::<Vec<String>>(trimmed) {
+        return arr.into_iter().find(|s| !s.trim().is_empty());
+    }
+    None
+}
+
+fn alert_severity_rank(level: &str) -> u8 {
+    match level {
+        "ALERT" => 3,
+        "WARN" => 2,
+        "WATCH" => 1,
+        _ => 0,
     }
 }
 
@@ -1342,26 +2546,49 @@ fn summarize_health_rows(rows: &[ConnectorHealthRow]) -> Value {
     let total = rows.len();
     let ok = rows
         .iter()
-        .filter(|r| r.circuit_state == "CLOSED" && r.key_configured == 1)
+        .filter(|r| {
+            r.circuit_state == "CLOSED" && r.key_configured == 1 && r.consecutive_failures == 0
+        })
         .count();
     let waiting_key = rows.iter().filter(|r| r.key_configured == 0).count();
     let degraded = total.saturating_sub(ok + waiting_key);
     json!({ "total": total, "ok": ok, "degraded": degraded, "waiting_key": waiting_key })
 }
 
-/// Maps watchlist rows to the API JSON contract.
+/// Maps watchlist rows to the API JSON contract without focus metadata.
 pub fn holdings_json_rows(rows: &[cockpit_core::WatchlistHolding]) -> Vec<Value> {
+    holdings_json_rows_with_focus(rows, None)
+}
+
+/// Maps watchlist rows to the API JSON contract with `is_focus` and parsed `risk_cells`.
+pub fn holdings_json_rows_with_focus(
+    rows: &[cockpit_core::WatchlistHolding],
+    focus_ticker: Option<&str>,
+) -> Vec<Value> {
     rows.iter()
         .map(|h| {
+            let risk_cells: Vec<String> = serde_json::from_str(&h.risk_cells).unwrap_or_default();
+            let is_focus = focus_ticker == Some(h.ticker.as_str());
+            let alert_message_ko = if h.alert_level != "NONE" {
+                h.replace_hint_reason.clone().or_else(|| {
+                    h.last_alert_cell
+                        .as_ref()
+                        .map(|c| format!("{}({}) 위험 셀 {c} 경보", h.name_ko, h.ticker))
+                })
+            } else {
+                None
+            };
             json!({
                 "id": h.id,
                 "ticker": h.ticker,
                 "name_ko": h.name_ko,
                 "kind": h.kind,
+                "is_focus": is_focus,
                 "quantity": h.quantity,
                 "avg_price": h.avg_price,
-                "risk_cells": h.risk_cells,
+                "risk_cells": risk_cells,
                 "alert_level": h.alert_level,
+                "alert_message_ko": alert_message_ko,
                 "last_alert_cell": h.last_alert_cell,
                 "replace_hint_ticker": h.replace_hint_ticker,
                 "replace_hint_reason": h.replace_hint_reason,
@@ -1385,13 +2612,26 @@ pub struct TriggerResult {
 
 /// KST today as `YYYYMMDD`.
 pub fn kst_today_compact() -> String {
+    kst_date_compact_at(Utc::now())
+}
+
+/// KST `YYYYMMDD` for a given UTC instant.
+pub fn kst_date_compact_at(now: DateTime<Utc>) -> String {
     let offset = FixedOffset::east_opt(KST_OFFSET_SEC).expect("fixed offset +9h");
-    let kst = Utc::now().with_timezone(&offset);
+    let kst = now.with_timezone(&offset);
+    format!("{:04}{:02}{:02}", kst.year(), kst.month(), kst.day())
+}
+
+/// KST hour bucket `YYYYMMDD-HH` matching `cockpit_engine::situation`.
+fn kst_hour_bucket_at(now: DateTime<Utc>) -> String {
+    let offset = FixedOffset::east_opt(KST_OFFSET_SEC).expect("fixed offset +9h");
+    let kst = now.with_timezone(&offset);
     format!(
-        "{:04}{:02}{:02}",
-        chrono::Datelike::year(&kst),
-        chrono::Datelike::month(&kst),
-        chrono::Datelike::day(&kst)
+        "{:04}{:02}{:02}-{:02}",
+        kst.year(),
+        kst.month(),
+        kst.day(),
+        chrono::Timelike::hour(&kst)
     )
 }
 
@@ -1406,13 +2646,13 @@ pub fn cockpit_cell_color_name(color: cockpit_core::CellColor) -> String {
 }
 
 /// KST phase display name shared with background loops.
-pub fn kst_phase_name_pub(phase: cockpit_engine::timeline::KstMarketPhase) -> &'static str {
+pub fn kst_phase_name_pub(phase: KstMarketPhase) -> &'static str {
     match phase {
-        cockpit_engine::timeline::KstMarketPhase::PreOpen => "pre_open",
-        cockpit_engine::timeline::KstMarketPhase::Active => "active",
-        cockpit_engine::timeline::KstMarketPhase::Locked => "locked",
-        cockpit_engine::timeline::KstMarketPhase::EodFlat => "eod_flat",
-        cockpit_engine::timeline::KstMarketPhase::Scored => "scored",
+        KstMarketPhase::PreOpen => "pre_open",
+        KstMarketPhase::Active => "active",
+        KstMarketPhase::Locked => "locked",
+        KstMarketPhase::EodFlat => "eod_flat",
+        KstMarketPhase::Scored => "scored",
     }
 }
 
@@ -1421,28 +2661,51 @@ fn pick_id(pick_date: &str, rank: u8) -> String {
     format!("pick_{pick_date}_{rank:02}")
 }
 
+/// Loads the newest verifiable OpenBot briefing across candidate directories.
+fn load_latest_briefing_across(dirs: &[PathBuf]) -> Option<OpenBotBriefing> {
+    let mut best: Option<OpenBotBriefing> = None;
+    for dir in dirs {
+        let Some(candidate) = load_latest_briefing(dir) else {
+            continue;
+        };
+        let is_newer = match &best {
+            None => true,
+            Some(cur) => {
+                candidate.briefing_date > cur.briefing_date
+                    || (candidate.briefing_date == cur.briefing_date
+                        && candidate.generated_seq > cur.generated_seq)
+            }
+        };
+        if is_newer {
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
 /// Loads the newest verifiable OpenBot briefing from `dir`.
 fn load_latest_briefing(dir: &Path) -> Option<OpenBotBriefing> {
     let entries = std::fs::read_dir(dir).ok()?;
-    let mut best: Option<(String, OpenBotBriefing)> = None;
+    let mut best: Option<OpenBotBriefing> = None;
     for entry in entries.flatten() {
         let path = entry.path();
         let name = path.file_name()?.to_string_lossy().to_string();
         if !name.starts_with("briefing_") || !name.ends_with(".json") {
             continue;
         }
-        match read_briefing_verified(&path) {
-            Ok(b) => {
-                if best
-                    .as_ref()
-                    .map(|(d, _)| b.briefing_date > *d)
-                    .unwrap_or(true)
-                {
-                    best = Some((b.briefing_date.clone(), b));
+        if let Ok(b) = read_briefing_verified(&path) {
+            let is_newer = match &best {
+                None => true,
+                Some(cur) => {
+                    b.briefing_date > cur.briefing_date
+                        || (b.briefing_date == cur.briefing_date
+                            && b.generated_seq > cur.generated_seq)
                 }
+            };
+            if is_newer {
+                best = Some(b);
             }
-            Err(_) => continue,
         }
     }
-    best.map(|(_, b)| b)
+    best
 }
