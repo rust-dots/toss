@@ -1,10 +1,7 @@
-# RUNBOOK & QA — 라디얼 인텔리전스 트레이딩 코크핏 (Phase 3)
+# RUNBOOK & QA — 라디얼 인텔리전스 트레이딩 코크핏
 
-> 작성: 영아 (Wave 1, Phase 3 QA) / 2026-11-27
-> 대상: `kwonyoungin11/yeonga-p3-qa` 브랜치
-> 원칙: **자동매매·대체 주문 실행 전체 금지 — 100% 읽기 전용 추천 조종사.**
-> 실제 주문은 사용자가 토스증권 앱/WTS에서 직접 실행하며, 이 앱은 추천 종목·참고 가격
-> 가이드·리스크 감시까지만 제공한다 (소유자 결정 2026-11-27, msg_58d21a08066b).
+> Phase 3 QA 초안은 영아가 2026-11-27에 작성했다. Wave 8 검증 절차는 §5.1에 있다.
+> 시세 수집과 추천은 읽기 전용이다. Wave 8은 주문 창에서 사용자가 직접 확인한 수동 제출과 취소를 토스 OpenAPI에 허용한다. 무인·예약·조건 주문은 금지한다.
 
 ---
 
@@ -15,7 +12,7 @@
 | Node.js | 22 이상 (내장 `fetch`, 전역 `WebSocket` 사용 — 0-의존성 스크립트) |
 | Rust 툴체인 | `rustup` 안정 채널 (에디션 2021, `rust-version = 1.75`) |
 | OS | Windows 10/11 (WSL2 또는 네이티브 모두 가능 — 경로에 한글이 있으면 환경변수 사용 권장) |
-| 포트 | `8787` (코크핏 서버 기본) — 사용 중이면 `COCKPIT_PORT` 로 변경 |
+| 포트 | `8787` (코크핏 서버 기본). 사용 중이면 `COCKPIT_BIND_ADDR`를 설정한다. |
 
 ---
 
@@ -61,7 +58,7 @@ cd <repo-root>
 Copy-Item .env.example .env   # 값은 비워 둬도 됨 (커밋 금지 — .gitignore 처리됨)
 
 # 3) Rust 서버 빌드 + 실행 (§3 참조)
-cargo run --release -p cockpit-core --bin cockpit-server
+cargo run --release -p cockpit-app --bin cockpit-server
 # → http://127.0.0.1:8787 에서 코크핏 기동, ShadowFeed 가 C10 창을 채운다
 ```
 
@@ -86,14 +83,14 @@ Cargo.toml (workspace)
 
 ```powershell
 # 디버그 빌드 (빠른 반복)
-cargo run -p cockpit-core
+cargo run -p cockpit-app --bin cockpit-server
 
 # 릴리스 빌드 (성능)
-cargo run --release -p cockpit-core
+cargo run --release -p cockpit-app --bin cockpit-server
 ```
 
 - 기본 바인딩: `127.0.0.1:8787` (REST API + `/ws` + 정적 UI 서빙)
-- 포트 변경: `$env:COCKPIT_PORT = "8800"` 후 실행
+- 포트 변경: `$env:COCKPIT_BIND_ADDR = "127.0.0.1:8800"`을 설정한 뒤 실행
 - 데이터베이스: `data/cockpit.db` (WAL) — `.gitignore` 처리됨
 
 ### 3.3 Tauri v2 데스크톱 앱
@@ -128,7 +125,7 @@ cargo tauri build
 
 > Tauri v2 IPC 계약(`cockpit:tick` 4Hz dirty-cell diff, `get_recommended_picks`,
 > `trace_ticker`, `set_cell_pin`, `set_focus_holding`, `upsert_watchlist_holding`)은
-> `docs/reports/abuji_data_contracts.md` §6 참조. **주문 제출 커맨드는 존재하지 않는다.**
+> `docs/reports/abuji_data_contracts.md` §6 참조. Wave 8 수동 주문 검증 기준은 §5.1에 있다.
 
 ### 3.4 프런트엔드 개발 서버 (핫리로드, 데스크톱 없이)
 
@@ -189,8 +186,7 @@ TOSS_ACCOUNT_SEQ=
 
 토스 키가 들어오면 `c10_toss_openapi_rest`(실시간 시세·호가·체결)와
 `c10_toss_openapi_ws`(realtime-trade + realtime-orderbook 2채널)가 ShadowFeed를 대체한다.
-**READ-ONLY 계약**: 주문 등록/정정/취소 경로와 주문 이벤트 채널은 커넥터에서 완전 제외되어
-있다 (`connectors/c10_*.spec.json` 의 `order_surface` 계약 참조).
+시세 커넥터의 REST·WS는 읽기 전용으로 유지한다. Wave 8 주문 창은 별도 `TossOrderClient`를 사용한다.
 
 ### 단계 4 — OpenBot(DeepSeek, 선택)
 
@@ -213,18 +209,45 @@ node scripts/verify_routes.mjs               # 라이브 프로브 포함
 
 ## 5. 전체 QA 검증 명령어 일람
 
-### 5.1 Zero Order Surface 감사 (가장 중요 — 매 커밋 전)
+### 5.1 Gate 4. Zero Unattended Auto-Trading Verification
 
 ```powershell
-node --check scripts/verify_zero_order_surface.mjs   # 문법
-node scripts/verify_zero_order_surface.mjs           # 감사 (기대: exit 0)
+node --check scripts/verify_zero_order_surface.mjs
+node scripts/verify_zero_order_surface.mjs
 ```
 
-`crates/`, `src-tauri/`, `ui/src/`, `connectors/`, `config/` 를 재귀 스캔해 실제 주문 실행
-표면(주문 REST 경로, `submit_shadow_order`/`place_order`, `shadow_orders` 테이블,
-주문 이벤트 WS 채널)이 0건임을 보장한다. 문서 메타(`excluded_*`, `order_surface`,
-`order_rest_errors_never_seen`)와 테스트 부정 검증은 오탐 없이 예외 처리된다.
-위반 발견 시 파일:줄 출력 후 즉시 exit 1.
+스캔 파일 수와 `위반 0건`, 종료 코드 `0`을 확인한다. 위반 시 첫 파일과 줄을 출력하고 `1`로 종료한다. 구조화된 리포트가 필요하면 `--json <report-path>`를 추가한다.
+
+- 수집기·파서·엔진, `background.rs`, `openbot_runner.mjs`는 주석까지 검사한다. 수동 주문 타입·경로·커맨드는 허용 목록에 둔다.
+- 조건 주문, 정정 경로, 실시간 주문 토픽, 무인 주문 함수는 활성 코드와 JSON 전역에서 검사한다. 기존 거부 검사와 공식 스펙 참조는 해당 표현이나 필드에서만 허용한다.
+- `/api/orders`와 하위 경로의 계약은 `HTTP 403 {"ok":false,"error":"order_submission_disabled"}`다. 수동 제출·취소는 `/api/toss/manual-orders` 아래의 Wave 8 경로를 사용한다.
+- `ManualOrderWindow.tsx`가 있으면 `useEffect`, `setInterval`, `setTimeout`이 없는지 확인한다. 화면에 "사람이 확인한 뒤에만 토스 OpenAPI로 전송됩니다. 자동 주문은 없습니다."가 표시되고, `user_confirmed: true`가 클릭 핸들러 안에 있는지 확인한다.
+
+#### 수동 Toss 주문의 5개 검증 계층
+
+테스트 자격 증명과 모의 Toss 응답으로 제출·취소 경로를 검증한다. 각 실패 사례에서 모의 서버가 주문 POST를 받지 않았는지 확인한다.
+
+1. **사람 확인.** 확인 버튼을 눌러 `ManualOrderConfirmation`을 만든다. 불리언 `user_confirmed: true`, `confirmed_at_ms`, `client_order_id`를 검사한다. 확인 시각은 서버 기준 과거 30초부터 미래 5초까지 유효하다. 누락·만료 사례가 403인지 확인한다.
+2. **DART 지뢰.** 해당 종목에 `C09-06` 또는 `C09-07`이 적용되면 BUY가 `409 mine_shield_buy_blocked`인지 확인한다. 지뢰 입력을 읽을 수 없으면 BUY는 503이다. 같은 종목의 SELL은 이 지뢰 검사를 통과한다.
+3. **호가 단위와 수량.** KRX 호가 단위, 종목·수량·가격을 검증한다. 지정가 BUY의 매수 가능 금액과 SELL의 매도 가능 수량을 확인한다. 1억 원 이상은 별도 고액 확인을 받고, 30억 원 초과는 거부한다.
+4. **하방 리스크.** `DownsideShieldPlan`에서 `max_loss_pct <= 3.0%`와 `risk_reward_ratio >= 1.80`을 확인한다. 기존 `HoldingPlaybook.stop_loss_ref` 또는 추천 손절 기준을 사용한다. 손절 기준 도달 또는 기준 누락에 대한 확인은 클릭마다 받는다. 확인으로 계획의 상한이나 하한을 우회할 수 없다.
+5. **자격 증명.** `GET /api/toss/order-readiness`는 `TOSS_CLIENT_ID`, `TOSS_CLIENT_SECRET`, `TOSS_ACCOUNT_SEQ`를 확인한다. 계좌 번호는 양의 64비트 정수여야 한다. 누락 시 `toss_keys_missing`과 누락 변수 이름을 반환한다. 준비 조회는 Toss에 요청하지 않는다. 자격 증명 확인을 마친 뒤 Toss 사전 조회와 제출을 진행한다.
+
+#### 토스 주문 요청 한도
+
+| 버킷 | 대상 | 하드 한도 | 70% 소프트 한도, 최근 1초 |
+| :--- | :--- | :--- | :--- |
+| `Order` | 수동 제출·취소 | 10 TPS | 7회 |
+| `OrderInfo` | 매수 가능 금액·매도 가능 수량 조회 | 6 TPS | 4회 |
+| `OrderInfo`, 09:00 이상 09:10 미만 KST | 동일 조회 | 3 TPS | 2회 |
+
+`Order`의 장초 한도는 10 TPS다. 주문과 시세 수집의 버킷을 독립적으로 검증한다. Toss가 429를 반환하면 `Retry-After`를 확인한다.
+
+#### WebView2 CDP 감사
+
+1. PowerShell에서 `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"`를 설정하고 Tauri 실행 파일을 테스트 데이터로 기동한다. `http://127.0.0.1:9222/json/list`에서 앱 페이지의 CDP 대상에 연결한다.
+2. CDP의 `Emulation.setDeviceMetricsOverride`로 `1480x920`과 `3462x1390`을 차례로 지정한다. 각 화면에서 추천 카드의 참고 가이드, 주문 창의 확인 버튼·고액 확인·하방 안내·고지 문구가 잘림 없이 보이는지 확인한다. 키 누락 시에는 준비 상태와 제출 비활성 상태를 확인한다.
+3. 두 화면에서 각각 `Page.captureScreenshot`을 저장한다. 콘솔 오류와 `Network` 이벤트를 확인한다. 화면 진입·대기·카드 이동만으로 주문 POST가 발생하지 않아야 한다. 모의 환경에서 확인 버튼을 한 번 누르면 제출 요청 1건을 확인한다.
 
 ### 5.2 OpenBot 브리핑 브리지
 
@@ -240,16 +263,14 @@ node scripts/openbot_runner.mjs --date 20261127 --output-dir data/openbot
 
 ```powershell
 # 서버 기동 (§3.2)
-cargo run --release -p cockpit-core
+cargo run --release -p cockpit-app --bin cockpit-server
 
 # 다른 터미널에서
 node --check scripts/verify_e2e_cockpit.mjs
 node scripts/verify_e2e_cockpit.mjs
 ```
 
-10단계: snapshot 100셀/40커넥터 → WS `cockpit:tick` dirty-diff → picks 1~3개 →
-trace → pin(2.0 OK/3.5 거부) → watchlist+focus → health 40개 → scorecard →
-**POST /api/orders 403 `order_submission_disabled`** → 정적 UI. 1건이라도 실패하면 exit 1.
+기본 실행은 16단계다. 9단계에서 `POST /api/orders`가 403 `order_submission_disabled`를 반환하는지 확인한다. `--phase3` 옵션은 첫 10단계만 실행한다. 한 단계라도 실패하면 종료 코드는 `1`이다.
 
 대상 서버를 바꿀 때:
 
@@ -281,12 +302,12 @@ cargo fmt --all -- --check
 ### 5.6 권장 QA 게이트 순서 (커밋 전 체크리스트)
 
 ```
-1. node scripts/verify_zero_order_surface.mjs     # 주문 표면 0건
+1. node scripts/verify_zero_order_surface.mjs     # 무인 자동매매 위반 0건
 2. cargo clippy --workspace -- -D warnings        # 린트
 3. cargo test --workspace                         # 단위/통합
 4. node scripts/verify_routes.mjs --skip-live     # 스키마
 5. node scripts/openbot_runner.mjs --dry-run      # 브리핑 브리지
-6. (서버 기동 후) node scripts/verify_e2e_cockpit.mjs   # E2E 10단계
+6. (서버 기동 후) node scripts/verify_e2e_cockpit.mjs   # E2E 16단계
 ```
 
 ---
@@ -310,9 +331,9 @@ cargo fmt --all -- --check
 
 | 파일 | 역할 |
 | :--- | :--- |
-| `scripts/verify_zero_order_surface.mjs` | 실제 주문 실행 표면 0건 자동 감사 (오탐 0) |
+| `scripts/verify_zero_order_surface.mjs` | Wave 8 무인 자동매매 금지, 수동 주문 허용 목록, 레거시 403을 검사 |
 | `scripts/openbot_runner.mjs` | OpenBot 원자적 JSON 브리지 (§4.2–4.3, dry-run 지원) |
-| `scripts/verify_e2e_cockpit.mjs` | 라이브 서버 10단계 E2E 하네스 (WS dirty-diff 포함) |
+| `scripts/verify_e2e_cockpit.mjs` | 라이브 서버 16단계 E2E 하네스 (WS dirty-diff 포함) |
 | `docs/RUNBOOK_AND_QA.md` | 본 문서 |
 
 모든 스크립트는 Node 22 내장 모듈만 사용하며 외부 의존성이 없다.
