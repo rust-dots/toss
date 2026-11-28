@@ -410,6 +410,7 @@ export interface TickMessage {
   } | null;
   picks_ref: string;
   picks_count?: number;
+  connectors_summary?: ConnectorsSummary;
   jarvis_briefing?: JarvisCommandBriefing;
   breaking_flashes?: BreakingFlashVerdict[];
 }
@@ -474,6 +475,32 @@ export interface ConnectorsSummary {
   ok: number;
   degraded: number;
   waiting_key: number;
+  verified_live_ok?: number;
+  error_count?: number;
+  open_circuit_count?: number;
+  error_sites?: ConnectorErrorSite[];
+  error_sites_omitted?: number;
+  newest_success_at?: string | null;
+  newest_success_age_sec?: number | null;
+  max_success_age_sec?: number | null;
+  by_window?: Record<string, WindowHealthSummary>;
+}
+
+export interface WindowHealthSummary {
+  total: number;
+  ok: number;
+  verified_live_ok: number;
+  error_count: number;
+  waiting_key: number;
+  status: "verified" | "pending" | "error" | "quote";
+}
+
+export interface ConnectorErrorSite {
+  site_id: string;
+  category: string;
+  circuit_state: string;
+  consecutive_failures: number;
+  last_failure_at: string | null;
 }
 
 // ── Wave 4: 종합상황실 (정세 변화 1H · 보유종목 대응책 · 셀 원천 근거) ──

@@ -54,9 +54,10 @@ describe("JARVIS 지휘 HUD", () => {
     const onTrace = vi.fn();
     const onViewPlaybooks = vi.fn();
     render(<JarvisCommandBar briefing={briefing} onTrace={onTrace} onViewPlaybooks={onViewPlaybooks} />);
-    expect(screen.getByRole("heading", { name: "WORLD & REGIME" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "BUY VERDICT" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "SELL / HOLD VERDICT" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "WORLD & REGIME" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "지금 장세 · 앱 동작 상태" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "지금 뭘 사야 하나" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "뭘 안 사고 어떻게 지킬까" })).toBeInTheDocument();
     expect(screen.getByText("선별 주의")).toBeInTheDocument();
     expect(screen.getByText(briefing.world_headline_ko)).toBeInTheDocument();
     expect(screen.getByText("속보 3건")).toBeInTheDocument();
@@ -67,6 +68,20 @@ describe("JARVIS 지휘 HUD", () => {
     fireEvent.click(screen.getByRole("button", { name: "[대응책 보기]" }));
     expect(onTrace).toHaveBeenCalledWith("005930");
     expect(onViewPlaybooks).toHaveBeenCalledOnce();
+  });
+
+  it("실행 가능한 상한과 목표가를 보여 주고 차단 시 관망으로 전환한다", () => {
+    const props = { briefing, onTrace: vi.fn(), onViewPlaybooks: vi.fn() };
+    const defense = { operation: "실시간 감시", blocked: "지뢰종목", avoid: "급등종목", sell: "보유종목" };
+    const { rerender } = render(<JarvisCommandBar {...props} decisionModel={{
+      ...defense, buy: { ticker: "005930", name: "삼성전자", entry: 70000, target: 78500 },
+    }} />);
+    expect(screen.getByText("안전매수가 ≤ 70,000원 · 목표가 78,500원")).toBeInTheDocument();
+    expect(screen.getByText("절대 매수 금지 지뢰종목 · 추격금지 급등종목 · 보유 매도 보유종목")).toHaveClass("signal-risk");
+    expect(screen.getByText("안전매수가 이하 지정가 · -3% 칼손절 · 손익비 1.8배↑")).toBeInTheDocument();
+    rerender(<JarvisCommandBar {...props} decisionModel={defense} />);
+    expect(screen.getByText("지금 신규 매수 중지 · 관망")).toBeInTheDocument();
+    expect(screen.queryByText("안전매수가 ≤ 70,000원 · 목표가 78,500원")).not.toBeInTheDocument();
   });
 });
 

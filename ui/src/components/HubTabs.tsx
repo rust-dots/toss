@@ -10,6 +10,7 @@ import type {
   BreakingFlashVerdict,
   CellDeltaItem,
   ConnectorHealthResponse,
+  ConnectorsSummary,
   EvidenceHeadline,
   FlashStockSelection,
   HoldingInput,
@@ -967,13 +968,26 @@ export function ScorecardTab(props: { scorecard: ScorecardResponse | null }): JS
   );
 }
 
-export function HealthTab(props: { health: ConnectorHealthResponse | null }): JSX.Element {
-  const { health } = props;
+export function HealthTab(props: { health: ConnectorHealthResponse | null; summary?: ConnectorsSummary }): JSX.Element {
+  const { health, summary } = props;
   const [catFilter, setCatFilter] = useState("ALL");
   const [tierFilter, setTierFilter] = useState("ALL");
   const [pageNumber, setPage] = useState(1);
 
-  if (!health) return <div className="empty-hint" data-testid="tab-health">커넥터 헬스 로딩 중…</div>;
+  const errorCount = summary?.error_count ?? summary?.degraded ?? 0;
+  const errorSites = [
+    ...(summary?.error_sites?.map(({ site_id }) => site_id) ?? []),
+    ...(summary?.error_sites_omitted ? [`외 ${summary.error_sites_omitted}곳`] : []),
+  ].join(", ");
+  const errorDetails = errorCount > 0 && (
+    <p className="connector-errors signal-risk" title={errorSites}>
+      수신 에러 {errorCount}건{errorSites && ` · ${errorSites}`}
+    </p>
+  );
+  if (!health) return <div className="table-tab health-tab" data-testid="tab-health">
+    {errorDetails}
+    <div className="empty-hint">커넥터 헬스 로딩 중…</div>
+  </div>;
 
   const cats = ["ALL", ...Array.from(new Set(health.connectors.map((c) => c.category))).sort()];
   const tiers = ["ALL", ...Array.from(new Set(health.connectors.map((c) => c.tier))).sort()];
@@ -986,6 +1000,7 @@ export function HealthTab(props: { health: ConnectorHealthResponse | null }): JS
 
   return (
     <div className="table-tab health-tab" data-testid="tab-health">
+      {errorDetails}
       <ConnectorStatusRibbon connectors={health.connectors} dartFailClosed={health.dart_fail_closed} />
       <div className="filter-row">
         <label>

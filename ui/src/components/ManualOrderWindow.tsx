@@ -104,17 +104,19 @@ export function ManualOrderWindow({
   const risk = stop > 0 && price > stop ? price - stop : 0;
   const lossPct = risk && price ? risk / price * 100 : 0;
   const ratio = risk && target > price ? (target - price) / risk : 0;
-  const reward = (level: number) => level > price && price > 0 ? won((level - price) * quantity) : "—";
+  const reward = (level: number) => level > price && price > 0 && quantity > 0 ? `+${won((level - price) * quantity)}` : "—";
   const isBuy = side === "BUY";
   const capOk = risk > 0 && lossPct <= 3 && ratio >= 1.8;
+  const limitAboveCap = isBuy && kind === "LIMIT" && !!selection && selection.entry > 0 && limit > selection.entry;
+  const chasing = isBuy && !!selection && selection.entry > 0 && lastPrice > selection.entry;
   const needsDownsideAck = isBuy && !!selection && (price > selection.entry || lastPrice < stop || !capOk);
   const highValue = notional >= HIGH_VALUE_KRW;
-  const draftKey = JSON.stringify([selection?.ticker, side, kind, price, quantity, stop, target, stretch, lastPrice]);
+  const draftKey = JSON.stringify([selection?.ticker, selection?.entry, selection?.buyBlock, side, kind, price, quantity, stop, target, stretch, lastPrice]);
   const orderKey = JSON.stringify([selection?.ticker, side, kind, kind === "LIMIT" ? price : null, quantity]);
   const capacityOk = isBuy ? cash == null || notional <= Number(cash) : sellable == null || quantity <= Number(sellable);
   const canSubmit = live && !!selection && !pending && !refreshing && quantity > 0 && price > 0 &&
     (kind === "MARKET" || limit % tick === 0) && Number.isSafeInteger(notional) && notional <= MAX_ORDER_KRW &&
-    capacityOk && (!isBuy || (!selection.buyBlock && capOk)) &&
+    capacityOk && (!isBuy || (!selection.buyBlock && capOk && !limitAboveCap)) &&
     (!needsDownsideAck || downsideAck === draftKey) && (!highValue || highValueAck === draftKey) &&
     confirmed === draftKey && !session.uncertain.has(orderKey);
   const page = pageWindow(orders.length, 1, orderPage);
@@ -215,6 +217,7 @@ export function ManualOrderWindow({
   return (
     <section className="manual-desk" aria-label="토스 수동 주문" data-testid="manual-order-window">
       <header className="order-head">
+        <span className="order-desk-pill">실전 매매 데스크</span>
         <h3>토스 수동 주문</h3>
         <span className={live ? "order-ready" : "order-guidance"} title={readinessMessage || readiness?.reason}>
           {live ? "LIVE TOSS READY" : "키 미설정 · 수동 가이드 모드"}
@@ -224,13 +227,13 @@ export function ManualOrderWindow({
         </button>
       </header>
       <div className="order-context">
-        <b>{selection ? `${selection.name} · ${selection.ticker}` : "종목을 선택하세요"}</b>
+        <b title={selection?.name}>{selection ? `${selection.name} · ${selection.ticker}` : "종목을 선택하세요"}</b>
         <span>매수 가능 {cash == null ? "—" : won(Number(cash))} · 매도 가능 {sellable == null ? "—" : `${sellable}주`}</span>
       </div>
       <fieldset className="order-inputs" disabled={!selection || pending}>
         <div className="order-row">
           <div role="group" aria-label="매매 방향">
-            {(["BUY", "SELL"] as const).map((value) => <button type="button" key={value} aria-pressed={side === value}
+            {(["BUY", "SELL"] as const).map((value) => <button type="button" key={value} data-side={value} aria-pressed={side === value}
               onClick={() => { setSide(value); reviseDraft(); }}>{value === "BUY" ? "매수 BUY" : "매도 SELL"}</button>)}
           </div>
           <div role="group" aria-label="가격 유형">
@@ -255,22 +258,43 @@ export function ManualOrderWindow({
         <div className="order-presets" aria-label="수량 선택">
           {[
             { label: "1주", value: 1 },
-            { label: "손실10만 권장수량", value: selection?.suggestedQuantity ?? 0 },
+            { label: "손실10만 권장", value: selection?.suggestedQuantity ?? 0, recommended: true },
             { label: "50만", value: price ? Math.floor(500_000 / price) : 0 },
             { label: "100만", value: price ? Math.floor(1_000_000 / price) : 0 },
-          ].map(({ label, value }) => <button key={label} type="button" disabled={!value}
-            onClick={() => { setQuantity(String(value)); reviseDraft(); }}>{label}</button>)}
+          ].map(({ label, value, recommended }) => <button key={label} type="button" disabled={!value}
+            className={recommended ? "order-recommended" : undefined}
+            aria-label={recommended ? label : undefined}
+            onClick={() => { setQuantity(String(value)); reviseDraft(); }}>
+            {label}{recommended && value > 0 ? ` (${value.toLocaleString("ko-KR")}주)` : ""}
+          </button>)}
         </div>
       </fieldset>
-      <div className={capOk ? "order-shield shield-ok" : "order-shield shield-warn"}>
-        <div><b>하방방어 두뇌</b><span>예상 투자금 {price && quantity ? won(notional) : "—"}</span><span>손절가 {stop ? won(stop) : "—"}</span></div>
-        <div><span>선택 손절 기준 최대손실 {risk ? `-${won(risk * quantity)} (-${lossPct.toFixed(2)}%)` : "—"}</span>
-          <span>손익비 R:R {ratio ? `${ratio.toFixed(2)}x` : "—"}</span></div>
-        <div><span>목표수익 1차 {reward(target)} / 2차 {reward(stretch)}</span><span>손절 시나리오 추정</span></div>
-      </div>
+      <section className="order-shield" aria-label="돈 안 잃는 3대 방어선">
+        <h4>돈 안 잃는 3대 방어선</h4>
+        <div className="order-defense">
+          <span>안전매수가 이하 지정가 · 상한 {selection?.entry ? won(selection.entry) : "—"}</span>
+          <strong className="order-notional">예상 주문금액 {price && quantity ? won(notional) : "—"}</strong>
+          {chasing && !limitAboveCap && <b className="signal-risk">현재가 상한 초과 · 추격금지</b>}
+        </div>
+        <div className="order-defense">
+          <span>칼손절 생명선 (-3.0% 이내)</span>
+          <strong className={risk ? "order-max-loss signal-risk" : "order-max-loss"}>
+            손절가 {stop ? won(stop) : "—"} · 최대 예상 손실 {risk && quantity ? `-${won(risk * quantity)} (-${lossPct.toFixed(2)}%)` : "—"}
+          </strong>
+          <small>손절가 체결 가정 · 비용 제외</small>
+        </div>
+        <div className="order-defense">
+          <span>목표수익 &amp; 손익비 (R:R ≥ 1.80x)</span>
+          <strong className={ratio ? "signal-good" : undefined}>
+            1차 {reward(target)} · 2차 {reward(stretch)} · 손익비 R:R {ratio ? `${ratio.toFixed(2)}x` : "—"}
+          </strong>
+        </div>
+      </section>
       <div className="order-validation" role="status">
         {message || (session.uncertain.has(orderKey) && "접수 응답 미확인 · 토스 앱/WTS에서 주문 상태를 확인하세요.") ||
-          (isBuy && selection?.buyBlock) || (kind === "LIMIT" && limit % tick !== 0 && "KRX 호가 단위를 확인하세요.") ||
+          (limitAboveCap && <strong className="signal-risk">호가가 안전매수가를 초과했습니다 · 매수 차단</strong>) ||
+          (isBuy && selection?.buyBlock && <strong className="signal-risk">{selection.buyBlock}</strong>) ||
+          (kind === "LIMIT" && limit % tick !== 0 && "KRX 호가 단위를 확인하세요.") ||
           (!capacityOk && "계좌의 가용 한도를 초과했습니다.") || (notional > MAX_ORDER_KRW && "30억 원 한도를 초과했습니다.") ||
           (isBuy && selection && !capOk && "매수 기준 · 손실 3% 이하 / R:R 1.80x 이상")}
       </div>

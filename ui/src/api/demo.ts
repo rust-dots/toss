@@ -8,6 +8,7 @@ import { CELL_CATALOG, WINDOWS } from "../data/cells";
 import type {
   CellView,
   ConnectorHealthResponse,
+  ConnectorsSummary,
   EvidenceHeadline,
   HoldingPlaybook,
   HourlySituationResponse,
@@ -22,6 +23,10 @@ import type {
   TraceResponse,
   WatchlistResponse,
 } from "../api/types";
+
+const DEMO_CONNECTOR_SUMMARY: ConnectorsSummary = {
+  total: 38, ok: 24, degraded: 7, waiting_key: 7, error_count: 7,
+};
 
 function demoSectorStock(ticker: string, name: string, sector: string, entry: number, tick: number, prime: boolean): SectorStockDeskItem {
   const stop = entry - 10 * tick;
@@ -352,7 +357,8 @@ export function demoSnapshot(scenario: ShadowScenario, pins: Map<string, number>
     cells,
     picks: demoPicks(scenario),
     holdings: demoWatchlist().holdings,
-    connectors_summary: { total: 38, ok: 24, degraded: 7, waiting_key: 7 },
+    market_data_mode: "SHADOW",
+    connectors_summary: DEMO_CONNECTOR_SUMMARY,
   };
 }
 
@@ -364,6 +370,8 @@ export function demoTick(seq: number, scenario: ShadowScenario, phase = "ACTIVE"
     ts_ms: Date.now(),
     kst_phase: phase,
     dart_fail_closed: scenario === "mine_dilution_alert",
+    market_data_mode: "SHADOW",
+    connectors_summary: DEMO_CONNECTOR_SUMMARY,
     dirty_cells: Object.keys(active).slice(0, 3),
     watchlist_alert:
       scenario === "mine_dilution_alert"

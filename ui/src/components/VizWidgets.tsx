@@ -319,7 +319,7 @@ export function WinRateDonut({ hitRatePct, hits, misses, pending }: WinRateDonut
           cy={DONUT_SIZE / 2}
           r={DONUT_RADIUS}
           fill="none"
-          stroke="#7d8db0"
+          stroke="var(--text-muted, #7d8796)"
           strokeWidth={DONUT_STROKE}
         />
         {hitDash != null ? (
@@ -329,7 +329,7 @@ export function WinRateDonut({ hitRatePct, hits, misses, pending }: WinRateDonut
             cy={DONUT_SIZE / 2}
             r={DONUT_RADIUS}
             fill="none"
-            stroke="#2fd48a"
+            stroke="var(--signal-green, #2fd48a)"
             strokeWidth={DONUT_STROKE}
             strokeDasharray={hitDash}
             transform={`rotate(-90 ${DONUT_SIZE / 2} ${DONUT_SIZE / 2})`}
@@ -342,7 +342,7 @@ export function WinRateDonut({ hitRatePct, hits, misses, pending }: WinRateDonut
             cy={DONUT_SIZE / 2}
             r={DONUT_RADIUS}
             fill="none"
-            stroke="#ff5470"
+            stroke="var(--signal-red, #ff5470)"
             strokeWidth={DONUT_STROKE}
             strokeDasharray={missDash}
             strokeDashoffset={-(hitFrac * DONUT_CIRC)}

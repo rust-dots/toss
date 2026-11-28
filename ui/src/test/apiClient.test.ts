@@ -13,6 +13,7 @@ import {
   normalizeTick,
   normalizeSnapshot,
   normalizeConnectorHealth,
+  normalizeConnectorSummary,
   normalizeScorecard,
   normalizeHourlySituation,
   normalizePick,
@@ -246,6 +247,31 @@ describe("KST 시간 유틸", () => {
 });
 
 describe("Dual-Schema 정규화 어댑터", () => {
+  it("레거시 요약의 오류 건수를 복원하고 창별 실측이 없으면 생략한다", () => {
+    const legacy = { total: 40, ok: 38, degraded: 2, waiting_key: 0 };
+    expect(normalizeSnapshot({ connectors_summary: legacy }).connectors_summary).toMatchObject({
+      ...legacy, error_count: 2, by_window: undefined,
+    });
+    expect(normalizeTick({ type: "cockpit:tick" })?.connectors_summary).toBeUndefined();
+  });
+
+  it("요약 REST와 틱에서 실증 건수, 오류 원천과 최신성 계약을 유지한다", async () => {
+    const payload = {
+      total: 40, ok: 38, degraded: 2, waiting_key: 0, error_count: 1, verified_live_ok: 30,
+      open_circuit_count: 1, error_sites: [{
+        site_id: "c01_fred_csv", category: "C01", circuit_state: "OPEN",
+        consecutive_failures: 3, last_failure_at: "2026-11-27T01:00:01Z",
+      }], error_sites_omitted: 0,
+      newest_success_at: "2026-11-27T01:00:00Z", newest_success_age_sec: 2, max_success_age_sec: 18,
+      by_window: { C01: { total: 8, ok: 6, verified_live_ok: 6, error_count: 1, waiting_key: 1, status: "error" } },
+    };
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(payload)));
+    expect(await mkClient({ fetchFn }).getConnectorSummary()).toMatchObject(payload);
+    expect(fetchFn.mock.calls[0]?.[0]).toContain("/api/health/summary");
+    expect(normalizeTick({ type: "cockpit:tick", connectors_summary: payload })?.connectors_summary).toMatchObject(payload);
+    expect(normalizeConnectorSummary({ by_window: { C01: { runnable: 1 } } }).by_window).toEqual({});
+  });
+
   it("snapshot cells를 CellView로 정규화한다 (independent_sources/categories/velocity_5m)", () => {
     const snap = normalizeSnapshot({
       ok: true,

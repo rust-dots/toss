@@ -246,8 +246,8 @@ describe("WinRateDonut", () => {
     expect(svg).toHaveAttribute("width", "64");
     expect(svg).toHaveAttribute("height", "64");
     expect(svg).toHaveAttribute("aria-hidden", "true");
-    expect(svg?.querySelector("[stroke='#2fd48a']")).toBeTruthy();
-    expect(svg?.querySelector("[stroke='#ff5470']")).toBeTruthy();
+    expect(svg?.querySelector(".viz-donut-hit")).toHaveAttribute("stroke", "var(--signal-green, #2fd48a)");
+    expect(svg?.querySelector(".viz-donut-miss")).toHaveAttribute("stroke", "var(--signal-red, #ff5470)");
     for (const circle of svg?.querySelectorAll("circle") ?? []) {
       const dash = circle.getAttribute("stroke-dasharray");
       if (dash != null) expect(dash).not.toMatch(/NaN|Infinity/);
@@ -258,9 +258,9 @@ describe("WinRateDonut", () => {
   it("채점 대기·0건·비정상 적중률은 회색 궤도만 남긴다", () => {
     const { container, rerender } = render(<WinRateDonut hitRatePct={50} hits={1} misses={1} pending />);
     expect(screen.getByTestId("kpi-hit-rate").textContent).toBe("채점 대기");
-    expect(container.querySelector("[stroke='#2fd48a']")).toBeNull();
-    expect(container.querySelector("[stroke='#ff5470']")).toBeNull();
-    expect(container.querySelector("circle")?.getAttribute("stroke")).toBe("#7d8db0");
+    expect(container.querySelector(".viz-donut-hit")).toBeNull();
+    expect(container.querySelector(".viz-donut-miss")).toBeNull();
+    expect(container.querySelector(".viz-donut-track")).toHaveAttribute("stroke", "var(--text-muted, #7d8796)");
 
     rerender(<WinRateDonut hitRatePct={0} hits={0} misses={0} pending={false} />);
     expect(screen.getByTestId("kpi-hit-rate").textContent).toBe("0.0%");
