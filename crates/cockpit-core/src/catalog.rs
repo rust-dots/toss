@@ -275,10 +275,26 @@ impl Catalog {
             .map(|c| c.cell_id.clone())
             .collect();
         if matched.is_empty() {
-            default_cells.to_vec()
+            self.fallback_default_cells(default_cells)
         } else {
             matched
         }
+    }
+
+    /// Drops MINE-shield defaults unless every default cell is a mine shield.
+    fn fallback_default_cells(&self, default_cells: &[String]) -> Vec<String> {
+        let all_mine = !default_cells.is_empty()
+            && default_cells
+                .iter()
+                .all(|id| self.cell_meta(id).is_some_and(|meta| meta.is_mine_shield));
+        if all_mine {
+            return default_cells.to_vec();
+        }
+        default_cells
+            .iter()
+            .filter(|id| !self.cell_meta(id).is_some_and(|meta| meta.is_mine_shield))
+            .cloned()
+            .collect()
     }
 
     /// Estimates the polarity of `text` as read through `cell_id`, in
@@ -368,8 +384,212 @@ fn keyword_matches(keyword: &str, lower_text: &str) -> bool {
         "은" => hangul_bounded(lower_text, "은"),
         "ip" => ascii_word_bounded(lower_text, "ip"),
         "계약" => hangul_bounded(lower_text, "계약"),
-        _ => lower_text.contains(&kw),
+        _ => {
+            let ascii_edge = kw.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+                || kw
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric());
+            if !ascii_edge {
+                return lower_text.contains(&kw);
+            }
+            if ascii_edge_bounded(lower_text, &kw) {
+                return true;
+            }
+            // "EV 판매" still hits "EV판매": Hangul is not an ASCII edge.
+            kw.contains(char::is_whitespace) && phrase_with_optional_space(lower_text, &kw)
+        }
     }
+}
+
+/// True when `kw` occurs without an ASCII alphanumeric neighbor on an
+/// alphanumeric edge. Hangul neighbors still match (`EV판매`, `HBM은`, `CB발행`).
+pub fn ascii_edge_bounded(lower_text: &str, kw: &str) -> bool {
+    if kw.is_empty() {
+        return false;
+    }
+    let check_before = kw.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+    let check_after = kw
+        .chars()
+        .next_back()
+        .is_some_and(|c| c.is_ascii_alphanumeric());
+    let mut start = 0usize;
+    while let Some(pos) = lower_text[start..].find(kw) {
+        let abs = start + pos;
+        let end = abs + kw.len();
+        if token_edges_ok(lower_text, abs, end, check_before, check_after) {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
+fn token_edges_ok(
+    text: &str,
+    abs: usize,
+    end: usize,
+    check_before: bool,
+    check_after: bool,
+) -> bool {
+    let before_ok = !check_before
+        || text[..abs]
+            .chars()
+            .next_back()
+            .map_or(true, |c| !c.is_ascii_alphanumeric());
+    let after_ok = !check_after
+        || text[end..]
+            .chars()
+            .next()
+            .map_or(true, |c| !c.is_ascii_alphanumeric());
+    before_ok && after_ok
+}
+
+/// Multi-word keyword with optional spaces so `EV 판매` hits `EV판매`.
+fn phrase_with_optional_space(text: &str, kw: &str) -> bool {
+    let parts: Vec<&str> = kw.split_whitespace().collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    let first = parts[0];
+    let mut start = 0usize;
+    while start < text.len() {
+        let Some(pos) = text[start..].find(first) else {
+            return false;
+        };
+        let abs = start + pos;
+        let end = abs + first.len();
+        let check_before = first
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+        let check_after = first
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+        if token_edges_ok(text, abs, end, check_before, check_after)
+            && rest_follows(text, end, &parts[1..])
+        {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
+fn rest_follows(text: &str, mut at: usize, rest: &[&str]) -> bool {
+    for part in rest {
+        let tail = &text[at..];
+        let skipped = tail.len() - tail.trim_start_matches(char::is_whitespace).len();
+        at += skipped;
+        if !text[at..].starts_with(part) {
+            return false;
+        }
+        let end = at + part.len();
+        let check_before = part
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+        let check_after = part
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+        if !token_edges_ok(text, at, end, check_before, check_after) {
+            return false;
+        }
+        at = end;
+    }
+    true
+}
+
+/// General market and disclosure feeds that may light cells outside one sector.
+pub fn is_cross_sector_site(site_id: &str) -> bool {
+    matches!(
+        site_id,
+        "c09_krx_kind_today"
+            | "c09_opendart_list"
+            | "c09_einfomax_rss"
+            | "c09_hankyung_rss"
+            | "c09_mk_rss"
+            | "c09_edaily_rss"
+            | "c09_naver_news_api"
+            | "c01_investing_kr_rss"
+            | "c02_korea_gov_press"
+            | "c02_naver_news_gov"
+            | "c08_kr_policy_press"
+            | "c03_sec_edgar"
+    )
+}
+
+/// Routes one headline to cells using keyword edges and the site's sector.
+pub fn route_text_to_cells(
+    catalog: &Catalog,
+    site_id: &str,
+    category: &str,
+    default_cells: &[String],
+    text: &str,
+    ticker_hints: &[String],
+    polarity_hint: f64,
+) -> Vec<String> {
+    let matched = catalog.match_cells_for_text(default_cells, text);
+    let mut cell_strs = if is_cross_sector_site(site_id) {
+        matched
+    } else {
+        scope_sector_cells(catalog, category, default_cells, matched)
+    };
+    let drop_mines = site_id.starts_with("c07_");
+    for hint in ticker_hints {
+        let Some(meta) = catalog.lookup_ticker(hint) else {
+            continue;
+        };
+        let extra = if polarity_hint < -0.15 {
+            &meta.risk_cells
+        } else {
+            &meta.bullish_cells
+        };
+        for cell in extra {
+            if drop_mines
+                && catalog
+                    .cell_meta(cell)
+                    .is_some_and(|meta| meta.is_mine_shield)
+            {
+                continue;
+            }
+            if !cell_strs.iter().any(|existing| existing == cell) {
+                cell_strs.push(cell.clone());
+            }
+        }
+    }
+    cell_strs
+}
+
+fn scope_sector_cells(
+    catalog: &Catalog,
+    category: &str,
+    default_cells: &[String],
+    matched: Vec<String>,
+) -> Vec<String> {
+    let filtered: Vec<String> = matched
+        .into_iter()
+        .filter(|cell| {
+            (cell.starts_with(category) || default_cells.iter().any(|id| id == cell))
+                && !catalog
+                    .cell_meta(cell)
+                    .is_some_and(|meta| meta.is_mine_shield)
+        })
+        .collect();
+    if !filtered.is_empty() {
+        return filtered;
+    }
+    default_cells
+        .iter()
+        .filter(|cell| {
+            !catalog
+                .cell_meta(cell)
+                .is_some_and(|meta| meta.is_mine_shield)
+        })
+        .cloned()
+        .collect()
 }
 
 /// `전환` matches a turnaround word, not the bond compounds `전환사채` /
@@ -771,6 +991,130 @@ mod tests {
         );
         let cdmo = cat.match_cells_for_text(&[], "삼성바이오로직스 CDMO 수주");
         assert!(cdmo.iter().any(|id| id == "C07-05"), "{cdmo:?}");
+    }
+
+    #[test]
+    fn ascii_edges_reject_false_substrings_and_keep_hangul_neighbors() {
+        let cat = catalog();
+        assert!(ascii_edge_bounded("올해 ev판매 호조", "ev"));
+        assert!(keyword_matches("EV", "ev판매"));
+        assert!(keyword_matches("HBM", "hbm은"));
+        assert!(keyword_matches("CB", "cb발행"));
+        assert!(!ascii_edge_bounded("diffusion impairment", "fusion"));
+        assert!(!ascii_edge_bounded("ecb 정책", "cb"));
+        assert!(!ascii_edge_bounded("pcb prices", "cb"));
+        assert!(!ascii_edge_bounded("iran blockade", "block"));
+        assert!(!ascii_edge_bounded("prevent", "ev"));
+
+        let diffusion = cat.match_cells_for_text(
+            &[],
+            "Systems Biology of Diffusion Impairment in Human Immunodeficiency Virus (HIV)",
+        );
+        assert!(!diffusion.iter().any(|id| id == "C04-03"), "{diffusion:?}");
+        let ecb = cat.match_cells_for_text(&[], "ECB 정책위원 발언");
+        assert!(!ecb.iter().any(|id| id == "C09-06"), "{ecb:?}");
+        let pcb = cat.match_cells_for_text(&[], "Drives Up PCB Prices");
+        assert!(!pcb.iter().any(|id| id == "C09-06"), "{pcb:?}");
+        let blockade = cat.match_cells_for_text(&[], "Iran blockade");
+        assert!(!blockade.iter().any(|id| id == "C09-07"), "{blockade:?}");
+
+        let ev = cat.match_cells_for_text(&[], "북미 EV판매 호조");
+        assert!(ev.iter().any(|id| id == "C06-02"), "{ev:?}");
+        let hbm = cat.match_cells_for_text(&[], "HBM은 강세");
+        assert!(hbm.iter().any(|id| id == "C03-02"), "{hbm:?}");
+        let cb = cat.match_cells_for_text(&[], "CB발행 공시");
+        assert!(cb.iter().any(|id| id == "C09-06"), "{cb:?}");
+
+        let mixed = vec!["C09-06".to_string(), "C01-01".to_string()];
+        let dropped = cat.match_cells_for_text(&mixed, "무관한 이야기");
+        assert_eq!(dropped, vec!["C01-01".to_string()]);
+        let only_mine = vec!["C09-06".to_string(), "C09-07".to_string()];
+        assert_eq!(
+            cat.match_cells_for_text(&only_mine, "무관한 이야기"),
+            only_mine
+        );
+    }
+
+    #[test]
+    fn sector_routes_drop_cross_domain_and_clinical_mine_hints() {
+        let cat = catalog();
+        let clinical = route_text_to_cells(
+            &cat,
+            "c07_clinicaltrials_v2",
+            "C07",
+            &["C07-01".to_string(), "C07-02".to_string()],
+            "Systems Biology of Diffusion Impairment in Human Immunodeficiency Virus (HIV)",
+            &["005930".to_string()],
+            -0.8,
+        );
+        assert!(
+            !clinical
+                .iter()
+                .any(|id| id.starts_with("C04") || id == "C09-06" || id == "C09-07"),
+            "{clinical:?}"
+        );
+
+        let trial = route_text_to_cells(
+            &cat,
+            "c07_clinicaltrials_v2",
+            "C07",
+            &["C07-01".to_string()],
+            "Comparative Trial Of Disulfiram, Naltrexone And Acamprosate",
+            &[],
+            0.0,
+        );
+        assert!(
+            !trial
+                .iter()
+                .any(|id| id.starts_with("C04") || id.starts_with("C06")),
+            "{trial:?}"
+        );
+
+        let blockade = route_text_to_cells(
+            &cat,
+            "c02_aljazeera_rss",
+            "C02",
+            &["C02-01".to_string()],
+            "Iran blockade",
+            &[],
+            0.0,
+        );
+        assert!(!blockade.iter().any(|id| id == "C09-07"), "{blockade:?}");
+
+        let pcb = route_text_to_cells(
+            &cat,
+            "c03_trendforce",
+            "C03",
+            &["C03-02".to_string()],
+            "Drives Up PCB Prices",
+            &[],
+            0.0,
+        );
+        assert!(!pcb.iter().any(|id| id == "C09-06"), "{pcb:?}");
+
+        let ecb = route_text_to_cells(
+            &cat,
+            "c09_einfomax_rss",
+            "C09",
+            &["C09-01".to_string(), "C09-06".to_string()],
+            "ECB 정책위원 발언",
+            &[],
+            0.0,
+        );
+        assert!(!ecb.iter().any(|id| id == "C09-06"), "{ecb:?}");
+
+        let issued = route_text_to_cells(
+            &cat,
+            "c09_einfomax_rss",
+            "C09",
+            &["C09-01".to_string()],
+            "CB발행 공시",
+            &[],
+            -0.4,
+        );
+        assert!(issued.iter().any(|id| id == "C09-06"), "{issued:?}");
+        assert!(is_cross_sector_site("c09_einfomax_rss"));
+        assert!(!is_cross_sector_site("c07_clinicaltrials_v2"));
     }
 
     fn stock<'a>(

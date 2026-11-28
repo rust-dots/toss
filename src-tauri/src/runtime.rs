@@ -7,6 +7,17 @@ use cockpit_app::service::CockpitService;
 use cockpit_collector::SpecLoader;
 
 pub(crate) fn find_dev_root(configured: Option<PathBuf>, cwd: Option<&Path>) -> Option<PathBuf> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    find_dev_root_from(configured, cwd, exe_dir.as_deref())
+}
+
+pub(crate) fn find_dev_root_from(
+    configured: Option<PathBuf>,
+    cwd: Option<&Path>,
+    exe_dir: Option<&Path>,
+) -> Option<PathBuf> {
     configured
         .into_iter()
         .chain(
@@ -14,9 +25,56 @@ pub(crate) fn find_dev_root(configured: Option<PathBuf>, cwd: Option<&Path>) -> 
                 .flat_map(Path::ancestors)
                 .map(Path::to_path_buf),
         )
+        .chain(
+            exe_dir
+                .into_iter()
+                .flat_map(Path::ancestors)
+                .map(Path::to_path_buf),
+        )
         .find(|root| {
             root.join("config/cell_catalog.json").is_file() && root.join("connectors").is_dir()
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exe_ancestors_resolve_dev_root_when_cwd_is_outside_the_tree() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("config")).unwrap();
+        std::fs::write(root.path().join("config/cell_catalog.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.path().join("connectors")).unwrap();
+        let exe_dir = root.path().join("target").join("release");
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        assert_eq!(
+            find_dev_root_from(None, Some(cwd.path()), Some(&exe_dir)).as_deref(),
+            Some(root.path())
+        );
+
+        let partial = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(partial.path().join("config")).unwrap();
+        std::fs::write(partial.path().join("config/cell_catalog.json"), "{}").unwrap();
+        assert_eq!(
+            find_dev_root_from(None, Some(cwd.path()), Some(partial.path())),
+            None
+        );
+        assert_eq!(
+            find_dev_root_from(
+                Some(root.path().to_path_buf()),
+                Some(cwd.path()),
+                Some(partial.path())
+            )
+            .as_deref(),
+            Some(root.path())
+        );
+        assert_eq!(
+            find_dev_root_from(Some(cwd.path().to_path_buf()), Some(cwd.path()), None),
+            None
+        );
+    }
 }
 
 pub(crate) fn prepare_data_root(root: &Path) -> io::Result<()> {
