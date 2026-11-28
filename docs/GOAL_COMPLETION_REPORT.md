@@ -143,3 +143,41 @@
      - **P0 핵심**: `TOSS_CLIENT_ID`, `TOSS_CLIENT_SECRET`, `TOSS_ACCOUNT_SEQ` (시세/잔고 조회 + 사람 클릭 확인 수동 주문창 활성화용, 미설정 시 안전 가이드 모드 유지), `DART_API_KEY`, `DEEPSEEK_API_KEY`, `TYPESAFE_API_KEY`
      - **P1 공식 데이터 확장**: `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, `FRED_API_KEY`, `ECOS_API_KEY`, `EXIM_API_KEY`, `EIA_API_KEY`, `DATA_GO_KR_API_KEY`
      - **P2 백업/선택**: `OPENFDA_API_KEY`, `KRX_API_KEY`
+
+
+---
+
+## 5. Wave 9 — 좌우 5행 센서 레일 · 3대 핵심 질문 허브 · 무결점 텔레메트리
+
+Wave 9은 Wave 8에서 구축한 유망 섹터 데스크·`-3%` 하방 실드·사람 클릭 확정 수동주문 창을 **좌우 5행 센서 레일 + 풀하이트 중앙 허브** 레이아웃과 **창별 무결점 텔레메트리**로 재편하고 E2E 계약 검증을 확장했다.
+
+### 5.1 아키텍처 & 시각/전술 설계 요약
+1. **5행 좌우 센서 레일 + 풀하이트 중앙 허브 (Zero-Scroll, 이중 뷰포트)**
+   - 좌측 센서 레일에 5개 창(`C01..C05` × 10셀), 중앙 풀하이트(Full-Height) 허브에 전술 의사결정·수동주문 데스크, 우측 센서 레일에 5개 창(`C06..C10` × 10셀)을 배치하여 **100셀(`C01-01..C10-10`) 전수 가시성**을 유지한다.
+   - `1480×920` 표준 데스크톱과 `3462×1390` 울트라와이드 이중 뷰포트에서 루트 스크롤 없는 **Zero-Scroll** 레이아웃(`overflow: hidden`)을 유지한다.
+2. **엄격한 색상 규율 (Strict Color Discipline)**
+   - **시그널(Green / Red)**: 상승·긍정 시그널은 **Green**, 하락·위험·지뢰 시그널은 **Red** 로만 표현한다.
+   - **중앙 허브(Black / White)**: 중앙 의사결정 허브 배경·타이포그래피는 고대비 **Black / White** 무채색 기조로 통일해 시그널 색채와의 간섭을 차단한다.
+   - **Electric Blue 제한 배정**: **Electric Blue** 는 수동 집행 데스크(수동 주문 확인 영역)와 현재 선택·고정·추적 중인 포컬 타겟(Focal Targets)에만 제한적으로 사용한다.
+3. **3대 핵심 의사결정 질문 구조 (3 Core Decision Questions)**
+   - **지금 뭘 사야 하나**: 유망 섹터 데스크(`C01..C09`) 내 선도주·`PRIME_VALUE_VOLUME` 종목과 인과 셀 근거를 제시한다.
+   - **뭘 사면 안 되나**: DART/KRX KIND 지뢰(`C09-06`/`C09-07` `MINE_BLOCKED`), 부정 극성 뉴스, 추격 위험 구간(`WAIT_PULLBACK`)을 즉시 배제한다.
+   - **어떻게 돈을 안 잃을까**: 손절 상한 **`-3%` (`max_loss_pct <= 3.0%`)**, 손익비 하한 **`R:R >= 1.80x` (`risk_reward_ratio >= 1.80`)**, 추격매수 방지(anti-chase) 실드를 강제하고, 모든 수동 주문은 사람 클릭 확정 5중 게이트(`ManualOrderConfirmation`)로만 전송한다(무인 자동매매 0건).
+4. **`FlowCanvas` 16-아크 멀티윈도우 플라즈마 도관 + `dirty_cells` 버스트 FX**
+   - 단일 홀로그램 캔버스(`FlowCanvas`)가 다중 센서 창(`C01..C10`)과 중앙 허브를 연결하는 **16-arc multi-window plasma conduits** 를 그리며, 4Hz `cockpit:tick` 의 `dirty_cells` 갱신에 반응하는 **버스트 FX(`dirty_cells` burst FX)** 를 셀 DOM 블러 없이 구동한다.
+5. **무결점 텔레메트리 (Zero-Error Telemetry) & E2E 계약**
+   - **백엔드/IPC**: `ConnectorSummaryCache` 기반 `GET /api/health/summary`(`total === 40`, `error_count >= 0`, `verified_live_ok >= 0`, `by_window` `C01..C10`) 및 Tauri 읽기 전용 IPC `get_connector_summary` 를 제공한다.
+   - **UI 배지**: 상단 바 `data-integrity-badge` 와 10개 창 헤더 `window-health-C01..C10`(`C01..C09`: `verified`/`pending`/`error`, `C10`: `quote`/`error`)으로 실시간 수집 상태를 즉시 판별한다.
+   - **E2E 하네스(`scripts/verify_e2e_cockpit.mjs`)**: 18단계(`18/18`) 구성을 유지하면서 Step 1(`connectors_summary.ok + degraded + waiting_key === total === 40` 및 `by_window` `C01..C10`)과 Step 7(`GET /api/health/summary` HTTP 200, `total === 40`, 정수 `error_count >= 0`, `verified_live_ok >= 0`, `by_window` `C01..C10`) 검증을 추가했다(`--phase3` 레거시 호환 유지).
+
+### 5.2 Wave 9 통합 게이트 상태 (병합 전 기준)
+
+| 검증 항목 | 명령 / 대상 | 상태 |
+| :--- | :--- | :--- |
+| **Rust 포맷·린트·워크스페이스 테스트** | `cargo fmt` / `clippy` / `cargo test --workspace` | pending coordinator final gate run after merge |
+| **프론트엔드 테스트·빌드** | `npm --prefix ui test && npm --prefix ui run build` | pending coordinator final gate run after merge |
+| **Tauri 셸 검증·빌드** | `src-tauri` `cargo fmt` / `clippy` / `test` / `build` | pending coordinator final gate run after merge |
+| **Zero Unattended Guard** | `node scripts/verify_zero_order_surface.mjs` | pending coordinator final gate run after merge |
+| **라우트·실데이터 품질** | `verify_routes.mjs --strict-100cells`, `verify_data_quality.mjs` | pending coordinator final gate run after merge |
+| **라이브 E2E 18단계 + 텔레메트리** | `cockpit-server.exe` + `node scripts/verify_e2e_cockpit.mjs` | pending coordinator final gate run after merge |
+| **WebView2 이중 뷰포트 CDP** | `1480×920` · `3462×1390` Zero-Scroll · 콘솔 0에러 | pending coordinator final gate run after merge |

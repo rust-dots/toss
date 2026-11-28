@@ -8,7 +8,9 @@
  *
  * 검증 단계 (전부 통과해야 exit 0, 한 건이라도 실패하면 exit 1):
  *   1.  GET /api/snapshot         → ok===true, cells.length===100 (C01-01..C10-10 중복 0),
- *                                   connectors_summary.total===40
+ *                                   connectors_summary.total===40,
+ *                                   ok+degraded+waiting_key===total,
+ *                                   (있을 때) by_window C01..C10 상태 검증
  *   2.  WS 연결 + POST /api/replay/trigger {scenario:"semiconductor_surge"}
  *       → 5초 내 cockpit:tick 수신, dirty_cells.length>0 && <100 (dirty-cell diff 규격)
  *   3.  GET /api/picks            → 1~3개, trace_cells/entry_price_guide/
@@ -20,6 +22,8 @@
  *       POST /api/focus-holding {code:"005930"} → DELETE /api/watchlist/:id 정리
  *   7.  GET /api/health/connectors → connectors.length===40, 각 항목
  *                                   circuit_state/route_tier/feasibility/key_configured
+ *       + GET /api/health/summary → HTTP 200, total===40, error_count>=0,
+ *                                   verified_live_ok>=0, by_window C01..C10 상태 검증
  *   8.  POST /api/replay/trigger {scenario:"eod_score"} → GET /api/scorecard
  *       → summary.total_scored>=1 && daily_records.length>=1
  *   9.  POST /api/orders {ticker:"005930"} → HTTP 403 & error==="order_submission_disabled"
@@ -177,7 +181,37 @@ async function waitForTick(timeoutMs) {
 
 // ---------------------------------------------------------------- 단계 구현
 
-/** 1. snapshot: 100셀 + 40커넥터 */
+const TELEMETRY_WINDOW_IDS = [
+  "C01", "C02", "C03", "C04", "C05",
+  "C06", "C07", "C08", "C09", "C10",
+];
+const C01_C09_TELEMETRY_STATUSES = ["verified", "pending", "error"];
+const C10_TELEMETRY_STATUSES = ["quote", "error"];
+
+/** Wave 9 창별 텔레메트리(by_window C01..C10) 구조·상태 검증 */
+function inspectByWindow(byWindow, label, problems) {
+  if (!byWindow || typeof byWindow !== "object" || Array.isArray(byWindow)) {
+    problems.push(`${label} 객체 아님`);
+    return;
+  }
+  for (const winId of TELEMETRY_WINDOW_IDS) {
+    if (!(winId in byWindow)) {
+      problems.push(`${label}.${winId} 없음`);
+      continue;
+    }
+    const entry = byWindow[winId];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      problems.push(`${label}.${winId} 객체 아님`);
+      continue;
+    }
+    const allowed = winId === "C10" ? C10_TELEMETRY_STATUSES : C01_C09_TELEMETRY_STATUSES;
+    if (!allowed.includes(entry.status)) {
+      problems.push(`${label}.${winId}.status=${JSON.stringify(entry.status)} (기대 ${allowed.join("/")})`);
+    }
+  }
+}
+
+/** 1. snapshot: 100셀 + 40커넥터 + Wave 9 텔레메트리 요약 */
 async function step1_snapshot() {
   const r = await api("GET", "/api/snapshot");
   if (r.error) return record(1, "GET /api/snapshot", "FAIL", r.ms, `연결 실패: ${r.error} — 서버가 실행 중인지 확인 (RUNBOOK §3)`);
@@ -186,19 +220,44 @@ async function step1_snapshot() {
   const cells = Array.isArray(j.cells) ? j.cells : [];
   const ids = cells.map((c) => c.cell_id ?? c.id).filter(Boolean);
   const unique = new Set(ids);
-  const total = j.connectors_summary?.total;
+  const cs = j.connectors_summary;
+  const total = cs?.total;
   const problems = [];
   if (j.ok !== true) problems.push(`ok=${JSON.stringify(j.ok)}`);
   if (cells.length !== 100) problems.push(`cells.length=${cells.length} (기대 100)`);
   if (unique.size !== ids.length) problems.push(`중복 cell_id ${ids.length - unique.size}건`);
-  if (total !== 40) problems.push(`connectors_summary.total=${JSON.stringify(total)} (기대 40)`);
+  if (!cs || typeof cs !== "object" || Array.isArray(cs)) {
+    problems.push("connectors_summary 객체 없음");
+  } else {
+    if (total !== 40) problems.push(`connectors_summary.total=${JSON.stringify(total)} (기대 40)`);
+    for (const k of ["ok", "degraded", "waiting_key"]) {
+      if (!Number.isInteger(cs[k]) || cs[k] < 0) {
+        problems.push(`connectors_summary.${k}=${JSON.stringify(cs[k])} (기대 0 이상 정수)`);
+      }
+    }
+    if (
+      Number.isInteger(cs.ok) &&
+      Number.isInteger(cs.degraded) &&
+      Number.isInteger(cs.waiting_key) &&
+      typeof total === "number" &&
+      cs.ok + cs.degraded + cs.waiting_key !== total
+    ) {
+      problems.push(`connectors_summary 합계 불일치: ${cs.ok}+${cs.degraded}+${cs.waiting_key}!==${total}`);
+    }
+    if (cs.by_window !== undefined && cs.by_window !== null) {
+      inspectByWindow(cs.by_window, "connectors_summary.by_window", problems);
+    }
+  }
   // C01-01..C10-10 전체 커버 확인
   const expected = new Set();
   for (let w = 1; w <= 10; w++) for (let c = 1; c <= 10; c++) expected.add(`C${String(w).padStart(2, "0")}-${String(c).padStart(2, "0")}`);
   const missing = [...expected].filter((id) => !unique.has(id));
   if (missing.length > 0) problems.push(`미커버 ${missing.length}셀 (예: ${missing.slice(0, 3).join(",")})`);
   if (problems.length > 0) record(1, "GET /api/snapshot", "FAIL", r.ms, problems.join(", "));
-  else record(1, "GET /api/snapshot", "PASS", r.ms, "ok=true, 100셀(C01-01..C10-10, 중복 0), connectors 40");
+  else {
+    const windowTag = cs?.by_window ? ", by_window C01..C10" : "";
+    record(1, "GET /api/snapshot", "PASS", r.ms, `ok=true, 100셀(C01-01..C10-10, 중복 0), connectors ${cs.ok}+${cs.degraded}+${cs.waiting_key}=${total}${windowTag}`);
+  }
 }
 
 /** 2. WS cockpit:tick + replay trigger (semiconductor_surge) */
@@ -392,8 +451,8 @@ async function step6_watchlist() {
   record(6, "watchlist + focus-holding", "PASS", add.ms + focus.ms, "등록→조회 확인→focus-holding→삭제 정리 전체 OK");
 }
 
-/** 7. health/connectors: 40개 + 필수 필드 */
-async function step7_health() {
+/** 7. health/connectors: 40개 + 필수 필드 + Wave 9 GET /api/health/summary */
+async function step7_health(phase3Only = false) {
   const r = await api("GET", "/api/health/connectors");
   if (r.error || r.status !== 200) return record(7, "GET /api/health/connectors", "FAIL", r.ms, `HTTP ${r.status} ${r.error ?? ""}`);
   const j = r.json ?? {};
@@ -412,8 +471,68 @@ async function step7_health() {
     }
     if (problems.length >= 3) break;
   }
-  if (problems.length > 0) record(7, "GET /api/health/connectors", "FAIL", r.ms, problems.join(", "));
-  else record(7, "GET /api/health/connectors", "PASS", r.ms, "40개 커넥터, circuit_state/route_tier/feasibility/key_configured 모두 존재");
+
+  const hs = await api("GET", "/api/health/summary");
+  const isUnmountedPhase3Fallback =
+    phase3Only &&
+    (hs.status === 404 ||
+      (hs.status === 200 && hs.json === null && /<html|<!doctype/i.test(hs.text.slice(0, 1000))));
+  const totalMs = r.ms + (hs.ms ?? 0);
+
+  if (isUnmountedPhase3Fallback) {
+    if (problems.length > 0) return record(7, "GET /api/health/connectors", "FAIL", totalMs, problems.join(", "));
+    return record(7, "GET /api/health/connectors", "PASS", totalMs, "40개 커넥터 필수 필드 충족 (--phase3 summary 미구현 스킵)");
+  }
+
+  let summaryDetail = "";
+  if (hs.error) {
+    problems.push(`GET /api/health/summary 연결 실패: ${hs.error}`);
+  } else if (hs.status !== 200) {
+    problems.push(`GET /api/health/summary HTTP ${hs.status}`);
+  } else if (!hs.json || typeof hs.json !== "object" || Array.isArray(hs.json)) {
+    problems.push("GET /api/health/summary JSON 객체 아님");
+  } else {
+    const raw = hs.json;
+    if (typeof raw.ok === "boolean" && raw.ok !== true) {
+      problems.push(`health/summary.ok=${JSON.stringify(raw.ok)}`);
+    }
+    const summaryObj =
+      typeof raw.total === "number"
+        ? raw
+        : raw.summary && typeof raw.summary === "object" && !Array.isArray(raw.summary)
+          ? raw.summary
+          : raw.connectors_summary && typeof raw.connectors_summary === "object" && !Array.isArray(raw.connectors_summary)
+            ? raw.connectors_summary
+            : raw;
+    if (summaryObj.total !== 40) {
+      problems.push(`health/summary.total=${JSON.stringify(summaryObj.total)} (기대 40)`);
+    }
+    if (!Number.isInteger(summaryObj.error_count) || summaryObj.error_count < 0) {
+      problems.push(`health/summary.error_count=${JSON.stringify(summaryObj.error_count)} (기대 >=0 정수)`);
+    }
+    if (!Number.isInteger(summaryObj.verified_live_ok) || summaryObj.verified_live_ok < 0) {
+      problems.push(`health/summary.verified_live_ok=${JSON.stringify(summaryObj.verified_live_ok)} (기대 >=0 정수)`);
+    }
+    if (
+      Number.isInteger(summaryObj.ok) &&
+      Number.isInteger(summaryObj.degraded) &&
+      Number.isInteger(summaryObj.waiting_key)
+    ) {
+      if (summaryObj.ok < 0 || summaryObj.degraded < 0 || summaryObj.waiting_key < 0) {
+        problems.push(`health/summary 카운터 음수 (${summaryObj.ok}/${summaryObj.degraded}/${summaryObj.waiting_key})`);
+      } else if (
+        typeof summaryObj.total === "number" &&
+        summaryObj.ok + summaryObj.degraded + summaryObj.waiting_key !== summaryObj.total
+      ) {
+        problems.push(`health/summary 합계 불일치: ${summaryObj.ok}+${summaryObj.degraded}+${summaryObj.waiting_key}!==${summaryObj.total}`);
+      }
+    }
+    inspectByWindow(summaryObj.by_window, "health/summary.by_window", problems);
+    summaryDetail = `, summary(total=${summaryObj.total}, verified_live_ok=${summaryObj.verified_live_ok}, error_count=${summaryObj.error_count}, by_window C01..C10)`;
+  }
+
+  if (problems.length > 0) record(7, "GET /api/health/connectors", "FAIL", totalMs, problems.join(", "));
+  else record(7, "GET /api/health/connectors", "PASS", totalMs, `40개 커넥터 필수 필드 충족${summaryDetail}`);
 }
 
 /** 8. replay eod_score → scorecard */
@@ -1029,7 +1148,7 @@ async function main() {
   const PHASE3_ONLY = process.argv.includes("--phase3");
   const line = "─".repeat(88);
   console.log(line);
-  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "18단계 (Wave 8 확장)"}`);
+  console.log(`  코크핏 라이브 서버 E2E 검증 — ${PHASE3_ONLY ? "10단계 (--phase3)" : "18단계 (Wave 8·9 확장)"}`);
   console.log(line);
   console.log(`  대상 REST : ${BASE_URL}`);
   console.log(`  대상 WS   : ${WS_URL}`);
@@ -1042,7 +1161,7 @@ async function main() {
   await step4_trace();
   await step5_pin();
   await step6_watchlist();
-  await step7_health();
+  await step7_health(PHASE3_ONLY);
   await step8_scorecard();
   await step9_ordersForbidden();
   await step10_index();
@@ -1069,7 +1188,7 @@ async function main() {
     console.log(`  ${String(r.no).padEnd(4)} ${r.name.padEnd(34)} ${r.status.padEnd(6)} ${String(r.ms + "ms").padStart(8)}  ${r.detail}`);
   }
   console.log(line);
-  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " — 18단계 (Wave 8 확장)"}`);
+  console.log(`  합계: PASS ${pass} / FAIL ${fail} / SKIP ${skip} — 총 ${totalMs}ms${PHASE3_ONLY ? " (--phase3: 1~10단계만)" : " — 18단계 (Wave 8·9 확장)"}`);
   console.log(line);
 
   if (fail > 0) {
