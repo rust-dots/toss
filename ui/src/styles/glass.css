@@ -392,7 +392,7 @@ body {
 .jarvis-card-meta { font-size: 10px; color: var(--text-secondary); }
 .jarvis-card-meta .regime-badge { padding: 0 4px; white-space: nowrap; }
 .jarvis-flash-count { white-space: nowrap; }
-.jarvis-line, .jarvis-rules {
+.jarvis-line, .jarvis-rules, .jarvis-reason {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -413,7 +413,7 @@ body {
   overflow-wrap: anywhere;
 }
 .jarvis-answer strong { font-size: 15px; line-height: 19px; }
-.jarvis-card .jarvis-line.signal-risk,
+.jarvis-card .jarvis-line.signal-risk { color: var(--signal-red); font-weight: 800; }
 .signal-risk { color: var(--signal-red); }
 .signal-good { color: var(--signal-green); }
 .jarvis-card button {
@@ -691,6 +691,7 @@ body {
 /* ── 픽 카드 ─────────────────────────────────────────────────── */
 .pick-card {
   min-width: 0;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--bg-panel);
@@ -1702,8 +1703,10 @@ body {
 }
 
 .sector-candidates > .picks-grid { gap: 4px; grid-auto-rows: minmax(0, auto); }
+.sector-candidates > .picks-grid > * { min-width: 0; overflow: hidden; }
 .sector-candidates .pick-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto auto auto auto;
   gap: 1px;
   padding: 3px;
@@ -1715,6 +1718,12 @@ body {
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 1px 3px;
   margin: 0;
+}
+.sector-candidates :is(.pick-head, .guide-label, .record-note) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .pick-head .pick-ticker, .sector-candidates .guide-prices { display: none; }
 .pick-head .quality-badge { grid-row: 2; grid-column: 1 / -1; font-size: 8px; padding: 0 3px; }
@@ -1728,8 +1737,14 @@ body {
   font-size: 8px;
   line-height: 10px;
 }
-.sector-candidates .record-row { display: flex; flex-wrap: nowrap; gap: 2px; margin: 0; }
-.sector-candidates .record-row button { margin: 0; padding: 1px 2px; font-size: 8px; white-space: nowrap; }
+.sector-candidates .record-row { display: flex; flex-wrap: wrap; gap: 2px; margin: 0; }
+.sector-candidates .record-row button {
+  max-width: 100%;
+  margin: 0;
+  padding: 1px 2px;
+  font-size: 8px;
+  overflow-wrap: anywhere;
+}
 
 .manual-desk {
   gap: 4px;
