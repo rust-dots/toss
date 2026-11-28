@@ -45,8 +45,11 @@
  *       buy_directive_ko, sell_directive_ko, read_only_notice_ko} 비어 있지 않은 문자열,
  *       Array.isArray(breaking_flashes).
  *       GET /api/breaking → HTTP 200, ok===true, 동일 jarvis_briefing·breaking_flashes.
- *       선별 후보(배열 원소)가 있으면 ticker/name_ko/action/reason_ko 비어 있지 않은 문자열.
- *       후보 0건(빈 배열)은 통과. 안내는 읽기 전용이며 주문 API를 호출하지 않는다.
+ *       breaking_flashes[] 원소는 BreakingFlashVerdict:
+ *       flash_id/title/jarvis_verdict_ko 비어 있지 않은 문자열,
+ *       buy_candidates·sell_avoid_candidates 는 FlashStockSelection 배열.
+ *       각 후보 원소가 있으면 ticker/name_ko/action/reason_ko.
+ *       두 배열이 비어 있으면 통과. 안내는 읽기 전용이며 주문 API를 호출하지 않는다.
  *   16. KRX 실시세/모드 & 스냅샷 w_pin 정합성:
  *       snapshot.market_data_mode ∈ {LIVE_TOSS, PUBLIC_KRX, SHADOW},
  *       cells 100개 전부 유한한 숫자 w_pin.
@@ -632,9 +635,28 @@ function inspectJarvisBriefing(briefing, label, problems) {
   }
 }
 
+/** FlashStockSelection: 원소가 있으면 ticker/name_ko/action/reason_ko. 빈 배열은 통과. */
+function inspectFlashCandidates(candidates, label, problems) {
+  if (!Array.isArray(candidates)) {
+    problems.push(`${label} 가 배열이 아님 (${candidates === undefined ? "없음" : typeof candidates})`);
+    return;
+  }
+  for (const [i, candidate] of candidates.entries()) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      problems.push(`${label}[${i}] 객체 아님`);
+      continue;
+    }
+    for (const field of FLASH_CANDIDATE_FIELDS) {
+      requireNonEmptyString(candidate[field], `${label}[${i}].${field}`, problems);
+    }
+    if (problems.length >= 8) break;
+  }
+}
+
 /**
- * breaking_flashes 는 배열이어야 한다.
- * 원소가 없으면 선별 후보 0건으로 통과하고, 원소가 있으면 각 후보의 4필드를 요구한다.
+ * breaking_flashes[] 원소는 BreakingFlashVerdict 다.
+ * flash_id/title/jarvis_verdict_ko 와 buy_candidates·sell_avoid_candidates 배열을 본다.
+ * 두 선별 배열이 비어 있으면 통과하고, 원소가 있으면 FlashStockSelection 4필드를 요구한다.
  */
 function inspectBreakingFlashes(flashes, label, problems) {
   if (!Array.isArray(flashes)) {
@@ -646,9 +668,12 @@ function inspectBreakingFlashes(flashes, label, problems) {
       problems.push(`${label}[${i}] 객체 아님`);
       continue;
     }
-    for (const field of FLASH_CANDIDATE_FIELDS) {
-      requireNonEmptyString(item[field], `${label}[${i}].${field}`, problems);
-    }
+    const itemLabel = `${label}[${i}]`;
+    requireNonEmptyString(item.flash_id, `${itemLabel}.flash_id`, problems);
+    requireNonEmptyString(item.title, `${itemLabel}.title`, problems);
+    requireNonEmptyString(item.jarvis_verdict_ko, `${itemLabel}.jarvis_verdict_ko`, problems);
+    inspectFlashCandidates(item.buy_candidates, `${itemLabel}.buy_candidates`, problems);
+    inspectFlashCandidates(item.sell_avoid_candidates, `${itemLabel}.sell_avoid_candidates`, problems);
     if (problems.length >= 8) break;
   }
 }
