@@ -17,6 +17,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use cockpit_core::db::DirtyCellRow;
+use cockpit_engine::breaking::{
+    BreakingFlashVerdict, JarvisCommandBriefing, TICK_BREAKING_FLASHES_LIMIT,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tower_http::cors::CorsLayer;
@@ -73,6 +76,10 @@ pub struct TickMessage {
     pub watchlist_alert: Value,
     /// Picks reference (`{ date, count }`).
     pub picks_ref: Value,
+    /// JARVIS executive command briefing (read-only).
+    pub jarvis_briefing: Option<JarvisCommandBriefing>,
+    /// Top real-time breaking-news stock selection verdicts (up to 8).
+    pub breaking_flashes: Vec<BreakingFlashVerdict>,
 }
 
 /// One dirty cell in a tick.
@@ -146,6 +153,8 @@ pub fn spawn_broadcaster(state: AppState) {
             };
             let market_data_mode = service.market_data_mode.lock().unwrap().clone();
             let picks_revision = service.picks_revision.load(Ordering::SeqCst);
+            let (jarvis_briefing, mut breaking_flashes) = service.compute_breaking_and_jarvis();
+            breaking_flashes.truncate(TICK_BREAKING_FLASHES_LIMIT);
             let msg = TickMessage {
                 msg_type: "cockpit:tick".to_string(),
                 tick_seq: seq.fetch_add(1, Ordering::SeqCst),
@@ -164,6 +173,8 @@ pub fn spawn_broadcaster(state: AppState) {
                     "date": today,
                     "count": picks_count,
                 }),
+                jarvis_briefing: Some(jarvis_briefing),
+                breaking_flashes,
             };
             let _ = tx.send(msg);
         }
@@ -288,6 +299,11 @@ async fn holdings_playbooks(State(state): State<AppState>) -> Response {
         Ok(payload) => Json(payload).into_response(),
         Err(e) => error_json(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
+}
+
+/// `GET /api/breaking`.
+async fn breaking(State(state): State<AppState>) -> Response {
+    Json(state.service.breaking_and_jarvis_json()).into_response()
 }
 
 /// `GET /api/cells/:cell_id/evidence`.
@@ -447,6 +463,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/situation/hourly", get(situation_hourly))
         .route("/api/situation/check", post(situation_check))
         .route("/api/holdings/playbooks", get(holdings_playbooks))
+        .route("/api/breaking", get(breaking))
         .route("/api/cells/:cell_id/evidence", get(cell_evidence))
         .route("/api/trace/:code", get(trace))
         .route("/api/pin", post(pin))

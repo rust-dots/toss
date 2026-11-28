@@ -59,6 +59,18 @@ impl MarketRegime {
             MarketRegime::RiskOff => "RISK_OFF",
         }
     }
+
+    /// Parses a persisted/serialized regime string (`"RISK_ON"`, `"NEUTRAL"`,
+    /// `"CAUTION"`, `"RISK_OFF"`).
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim() {
+            "RISK_ON" => Some(MarketRegime::RiskOn),
+            "NEUTRAL" => Some(MarketRegime::Neutral),
+            "CAUTION" => Some(MarketRegime::Caution),
+            "RISK_OFF" => Some(MarketRegime::RiskOff),
+            _ => None,
+        }
+    }
 }
 
 /// One heatmap cell snapshot as stored for the next hourly diff.
@@ -258,6 +270,13 @@ fn is_system_risk_cell(cell_id: &str) -> bool {
     cell_id == crate::jev::CELL_VIX
         || cell_id == crate::jev::CELL_GEOPOLITICS
         || cell_id == crate::jev::CELL_RATES
+}
+
+/// Classifies the current [`MarketRegime`] directly from the live [`Heatmap`].
+pub fn classify_heatmap_regime(heatmap: &Heatmap) -> MarketRegime {
+    let empty_titles = HashMap::new();
+    let curr = snapshot_from_heatmap(heatmap, &empty_titles);
+    classify_regime(&curr)
 }
 
 /// Builds a Korean reason line for a cell delta.
