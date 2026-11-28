@@ -25,7 +25,9 @@ const MAX_ATR_PCT: f64 = 0.12;
 /// Maximum concurrent public chart GET requests.
 const MAX_CONCURRENT_FETCHES: usize = 6;
 
-/// Public market quote + 14-day ATR% snapshot for one KRX ticker.
+/// Public market quote + 14-day ATR% + 3-month OHLCV snapshot for one KRX ticker.
+///
+/// New fields use [`Default`] on deserialize so older JSON without them still loads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PublicQuoteSnapshot {
     /// 6-digit KRX ticker code (e.g. `"005930"`).
@@ -34,17 +36,69 @@ pub struct PublicQuoteSnapshot {
     pub yahoo_symbol: String,
     /// Latest traded / regular market price.
     pub last_price: f64,
-    /// Previous close price.
+    /// Previous completed session close. Never the 3-month window start.
     pub prev_close: f64,
     /// Percent change vs `prev_close`: `(last_price - prev_close) / prev_close * 100.0`.
     pub change_pct: f64,
     /// 14-trading-day ATR as a ratio to `last_price`, clamped to `[0.012, 0.12]`.
     pub atr_14_pct: f64,
-    /// Latest session volume.
+    /// Latest session cumulative volume.
     pub volume: u64,
     /// Regular market timestamp epoch seconds.
     pub market_time_epoch: i64,
+
+    /// 52-week high (`meta.fiftyTwoWeekHigh`, else the 3-month high).
+    #[serde(default)]
+    pub fifty_two_week_high: f64,
+    /// 52-week low (`meta.fiftyTwoWeekLow`, else the 3-month low).
+    #[serde(default)]
+    pub fifty_two_week_low: f64,
+    /// Highest daily high inside the fetched window (about 3 months).
+    #[serde(default)]
+    pub high_3mo: f64,
+    /// Lowest daily low inside the fetched window (about 3 months).
+    #[serde(default)]
+    pub low_3mo: f64,
+    /// 20-session simple average of valid daily closes.
+    #[serde(default)]
+    pub sma_20: f64,
+    /// 60-session simple average of valid daily closes.
+    #[serde(default)]
+    pub sma_60: f64,
+    /// Highest daily high over the last 20 valid bars, at least `last_price`.
+    #[serde(default)]
+    pub high_20d: f64,
+    /// Lowest daily low over the last 20 valid bars, at most `last_price`.
+    #[serde(default)]
+    pub low_20d: f64,
+    /// Highest daily high over the last 60 valid bars, at least `last_price`.
+    #[serde(default)]
+    pub high_60d: f64,
+    /// Lowest daily low over the last 60 valid bars, at most `last_price`.
+    #[serde(default)]
+    pub low_60d: f64,
+    /// Mean volume of up to 20 completed sessions before the latest bar.
+    #[serde(default)]
+    pub avg_volume_20d: f64,
+    /// Mean volume of up to 60 completed sessions before the latest bar.
+    #[serde(default)]
+    pub avg_volume_60d: f64,
+    /// `volume / avg_volume_20d`, or `0.0` when the baseline is missing.
+    #[serde(default)]
+    pub volume_ratio_20d: f64,
+    /// Valid daily closes in window order, including the latest bar.
+    #[serde(default)]
+    pub close_history: Vec<f64>,
+    /// Highest high among completed bars before the latest one.
+    #[serde(default)]
+    pub swing_high: f64,
+    /// Lowest low among completed bars before the latest one.
+    #[serde(default)]
+    pub swing_low: f64,
 }
+
+/// Alias used by callers that say "public quote" rather than snapshot.
+pub type PublicQuote = PublicQuoteSnapshot;
 
 /// Maps a 6-digit KRX ticker to its Yahoo Finance chart symbol.
 ///
@@ -92,12 +146,41 @@ pub fn parse_yahoo_chart_quote(
         .filter(|p| p.is_finite() && *p > 0.0)
         .ok_or_else(|| "missing positive meta.regularMarketPrice".to_string())?;
 
+    let quote0 = result0
+        .get("indicators")
+        .and_then(|i| i.get("quote"))
+        .and_then(|q| q.as_array())
+        .and_then(|arr| arr.first());
+    let valid_closes = positive_f64s(quote0.and_then(|q| q.get("close")));
+    let valid_highs = positive_f64s(quote0.and_then(|q| q.get("high")));
+    let valid_lows = positive_f64s(quote0.and_then(|q| q.get("low")));
+    let valid_pos_vols = positive_volumes(quote0.and_then(|q| q.get("volume")));
+
+    let has_timestamps = result0
+        .get("timestamp")
+        .and_then(|t| t.as_array())
+        .map(|a| a.len() >= 2)
+        .unwrap_or(false);
+    // `chartPreviousClose` on range=3mo is the close at the start of the
+    // window, not yesterday. Prefer the previous completed session.
     let prev_close = meta
-        .get("chartPreviousClose")
+        .get("regularMarketPreviousClose")
         .and_then(|v| v.as_f64())
         .filter(|p| p.is_finite() && *p > 0.0)
         .or_else(|| {
             meta.get("previousClose")
+                .and_then(|v| v.as_f64())
+                .filter(|p| p.is_finite() && *p > 0.0)
+        })
+        .or_else(|| {
+            if has_timestamps && valid_closes.len() >= 2 {
+                Some(valid_closes[valid_closes.len() - 2])
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            meta.get("chartPreviousClose")
                 .and_then(|v| v.as_f64())
                 .filter(|p| p.is_finite() && *p > 0.0)
         })
@@ -120,20 +203,27 @@ pub fn parse_yahoo_chart_quote(
         })
         .unwrap_or(0);
 
-    let quote0 = result0
-        .get("indicators")
-        .and_then(|i| i.get("quote"))
-        .and_then(|q| q.as_array())
-        .and_then(|arr| arr.first());
-
-    let volume = quote0
+    let meta_vol = meta
+        .get("regularMarketVolume")
+        .and_then(parse_u64_json)
+        .unwrap_or(0);
+    let tail_vol = quote0
         .and_then(|q| q.get("volume"))
         .and_then(|v| v.as_array())
         .and_then(|arr| arr.iter().rev().find_map(parse_u64_json))
-        .or_else(|| meta.get("regularMarketVolume").and_then(parse_u64_json))
         .unwrap_or(0);
+    let volume = meta_vol.max(tail_vol);
 
     let atr_14_pct = compute_atr_14_pct(quote0, last_price);
+    let stats = ohlcv_stats(
+        meta,
+        &valid_highs,
+        &valid_lows,
+        &valid_closes,
+        &valid_pos_vols,
+        last_price,
+        volume,
+    );
 
     Ok(PublicQuoteSnapshot {
         ticker: ticker.to_string(),
@@ -144,7 +234,190 @@ pub fn parse_yahoo_chart_quote(
         atr_14_pct,
         volume,
         market_time_epoch,
+        fifty_two_week_high: stats.fifty_two_week_high,
+        fifty_two_week_low: stats.fifty_two_week_low,
+        high_3mo: stats.high_3mo,
+        low_3mo: stats.low_3mo,
+        sma_20: stats.sma_20,
+        sma_60: stats.sma_60,
+        high_20d: stats.high_20d,
+        low_20d: stats.low_20d,
+        high_60d: stats.high_60d,
+        low_60d: stats.low_60d,
+        avg_volume_20d: stats.avg_volume_20d,
+        avg_volume_60d: stats.avg_volume_60d,
+        volume_ratio_20d: stats.volume_ratio_20d,
+        close_history: stats.close_history,
+        swing_high: stats.swing_high,
+        swing_low: stats.swing_low,
     })
+}
+
+struct OhlcvStats {
+    fifty_two_week_high: f64,
+    fifty_two_week_low: f64,
+    high_3mo: f64,
+    low_3mo: f64,
+    sma_20: f64,
+    sma_60: f64,
+    high_20d: f64,
+    low_20d: f64,
+    high_60d: f64,
+    low_60d: f64,
+    avg_volume_20d: f64,
+    avg_volume_60d: f64,
+    volume_ratio_20d: f64,
+    close_history: Vec<f64>,
+    swing_high: f64,
+    swing_low: f64,
+}
+
+fn positive_f64s(node: Option<&serde_json::Value>) -> Vec<f64> {
+    node.and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_f64().filter(|x| x.is_finite() && *x > 0.0))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn positive_volumes(node: Option<&serde_json::Value>) -> Vec<u64> {
+    node.and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(parse_u64_json)
+                .filter(|v| *v > 0)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn mean_of_tail(values: &[f64], window: usize, fallback: f64) -> f64 {
+    if values.is_empty() {
+        return fallback;
+    }
+    let slice = &values[values.len().saturating_sub(window)..];
+    let mean = slice.iter().sum::<f64>() / (slice.len() as f64);
+    if mean.is_finite() && mean > 0.0 {
+        mean
+    } else {
+        fallback
+    }
+}
+
+fn window_high(values: &[f64], window: usize, last_price: f64) -> f64 {
+    values[values.len().saturating_sub(window)..]
+        .iter()
+        .copied()
+        .fold(last_price, f64::max)
+}
+
+fn window_low(values: &[f64], window: usize, last_price: f64) -> f64 {
+    values[values.len().saturating_sub(window)..]
+        .iter()
+        .copied()
+        .fold(last_price, f64::min)
+}
+
+/// Mean of up to `window` positive volumes before the latest positive bar.
+///
+/// The latest positive bar is treated as the incomplete session so a partial
+/// today does not move the baseline. A single positive bar is returned as-is.
+fn mean_prior_volume(vols: &[u64], window: usize) -> f64 {
+    if vols.len() >= 2 {
+        let end = vols.len() - 1;
+        let start = end.saturating_sub(window);
+        let prior = &vols[start..end];
+        if prior.is_empty() {
+            return 0.0;
+        }
+        let sum: u128 = prior.iter().map(|&v| u128::from(v)).sum();
+        (sum as f64) / (prior.len() as f64)
+    } else if vols.len() == 1 {
+        vols[0] as f64
+    } else {
+        0.0
+    }
+}
+
+fn completed<T>(items: &[T]) -> &[T] {
+    if items.len() >= 2 {
+        &items[..items.len() - 1]
+    } else {
+        items
+    }
+}
+
+fn ohlcv_stats(
+    meta: &serde_json::Value,
+    valid_highs: &[f64],
+    valid_lows: &[f64],
+    valid_closes: &[f64],
+    valid_pos_vols: &[u64],
+    last_price: f64,
+    volume: u64,
+) -> OhlcvStats {
+    let high_3mo = valid_highs.iter().copied().fold(last_price, f64::max);
+    let low_3mo = valid_lows.iter().copied().fold(last_price, f64::min);
+    let fifty_two_week_high = meta
+        .get("fiftyTwoWeekHigh")
+        .and_then(|v| v.as_f64())
+        .filter(|p| p.is_finite() && *p > 0.0)
+        .unwrap_or(high_3mo)
+        .max(high_3mo)
+        .max(last_price);
+    let fifty_two_week_low = meta
+        .get("fiftyTwoWeekLow")
+        .and_then(|v| v.as_f64())
+        .filter(|p| p.is_finite() && *p > 0.0)
+        .unwrap_or(low_3mo)
+        .min(low_3mo)
+        .min(last_price);
+
+    let avg_volume_20d = mean_prior_volume(valid_pos_vols, 20);
+    let volume_ratio_20d = if avg_volume_20d.is_finite() && avg_volume_20d > 0.0 {
+        let ratio = (volume as f64) / avg_volume_20d;
+        if ratio.is_finite() && ratio >= 0.0 {
+            ratio
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+
+    let prior_highs = completed(valid_highs);
+    let prior_lows = completed(valid_lows);
+    let swing_high = prior_highs
+        .iter()
+        .copied()
+        .reduce(f64::max)
+        .unwrap_or(last_price);
+    let swing_low = prior_lows
+        .iter()
+        .copied()
+        .reduce(f64::min)
+        .unwrap_or(last_price);
+
+    OhlcvStats {
+        fifty_two_week_high,
+        fifty_two_week_low,
+        high_3mo,
+        low_3mo,
+        sma_20: mean_of_tail(valid_closes, 20, last_price),
+        sma_60: mean_of_tail(valid_closes, 60, last_price),
+        high_20d: window_high(valid_highs, 20, last_price),
+        low_20d: window_low(valid_lows, 20, last_price),
+        high_60d: window_high(valid_highs, 60, last_price),
+        low_60d: window_low(valid_lows, 60, last_price),
+        avg_volume_20d,
+        avg_volume_60d: mean_prior_volume(valid_pos_vols, 60),
+        volume_ratio_20d,
+        close_history: valid_closes.to_vec(),
+        swing_high,
+        swing_low,
+    }
 }
 
 fn parse_u64_json(val: &serde_json::Value) -> Option<u64> {
@@ -264,7 +537,7 @@ impl PublicQuoteClient {
 
     async fn fetch_one_readonly(&self, ticker: &str) -> Option<PublicQuoteSnapshot> {
         let yahoo_symbol = yahoo_symbol_for_krx(ticker);
-        let path = format!("/v8/finance/chart/{yahoo_symbol}?range=1mo&interval=1d");
+        let path = format!("/v8/finance/chart/{yahoo_symbol}?range=3mo&interval=1d");
         // Enforce 100% read-only surface before sending any network request.
         assert_read_only_path(&path).ok()?;
         let url = format!("{}{}", self.base_url, path);
@@ -387,12 +660,15 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let methods = Arc::new(Mutex::new(Vec::<String>::new()));
+        let paths = Arc::new(Mutex::new(Vec::<String>::new()));
         let methods_bg = methods.clone();
+        let paths_bg = paths.clone();
 
         std::thread::spawn(move || {
             for stream in listener.incoming().take(3) {
                 let Ok(stream) = stream else { break };
                 let methods_bg = methods_bg.clone();
+                let paths_bg = paths_bg.clone();
                 std::thread::spawn(move || {
                     let mut reader = BufReader::new(stream);
                     let mut req_line = String::new();
@@ -403,6 +679,7 @@ mod tests {
                     let method = parts.next().unwrap_or("").to_string();
                     let path = parts.next().unwrap_or("").to_string();
                     methods_bg.lock().unwrap().push(method);
+                    paths_bg.lock().unwrap().push(path.clone());
                     loop {
                         let mut h = String::new();
                         if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
@@ -453,5 +730,183 @@ mod tests {
         let seen_methods = methods.lock().unwrap();
         assert_eq!(seen_methods.len(), 3);
         assert!(seen_methods.iter().all(|m| m == "GET"));
+        let seen_paths = paths.lock().unwrap();
+        assert!(seen_paths
+            .iter()
+            .all(|p| p.contains("range=3mo&interval=1d")));
+    }
+
+    fn chart_with_meta(
+        meta_extra: serde_json::Value,
+        bars: &[(f64, f64, f64, u64)],
+        timestamps: Option<Vec<i64>>,
+    ) -> String {
+        let highs: Vec<f64> = bars.iter().map(|b| b.0).collect();
+        let lows: Vec<f64> = bars.iter().map(|b| b.1).collect();
+        let closes: Vec<f64> = bars.iter().map(|b| b.2).collect();
+        let volumes: Vec<u64> = bars.iter().map(|b| b.3).collect();
+        let mut meta = serde_json::json!({
+            "regularMarketPrice": bars.last().map(|b| b.2).unwrap_or(1.0),
+        });
+        if let Some(obj) = meta_extra.as_object() {
+            for (k, v) in obj {
+                meta[k] = v.clone();
+            }
+        }
+        let mut result = serde_json::json!({
+            "meta": meta,
+            "indicators": {
+                "quote": [{
+                    "high": highs,
+                    "low": lows,
+                    "close": closes,
+                    "volume": volumes
+                }]
+            }
+        });
+        if let Some(ts) = timestamps {
+            result["timestamp"] = serde_json::json!(ts);
+        }
+        serde_json::json!({ "chart": { "result": [result], "error": null } }).to_string()
+    }
+
+    #[test]
+    fn three_month_bars_do_not_use_chart_previous_close_as_yesterday() {
+        let bars = [
+            (101.0, 99.0, 100.0, 1_000),
+            (111.0, 109.0, 110.0, 1_000),
+            (121.0, 119.0, 120.0, 1_000),
+            (131.0, 129.0, 130.0, 1_000),
+        ];
+        let body = chart_with_meta(
+            serde_json::json!({
+                "regularMarketPrice": 130.0,
+                "chartPreviousClose": 50.0
+            }),
+            &bars,
+            Some(vec![1, 2, 3, 4]),
+        );
+        let snap = parse_yahoo_chart_quote("005930", "005930.KS", &body).unwrap();
+        assert!((snap.prev_close - 120.0).abs() < 1e-9);
+        let expected = (130.0 - 120.0) / 120.0 * 100.0;
+        assert!((snap.change_pct - expected).abs() < 1e-9);
+        assert_eq!(snap.close_history, vec![100.0, 110.0, 120.0, 130.0]);
+    }
+
+    #[test]
+    fn regular_market_previous_close_beats_bar_and_chart_previous_close() {
+        let bars = [(10.0, 8.0, 9.0, 100), (12.0, 9.0, 11.0, 100)];
+        let body = chart_with_meta(
+            serde_json::json!({
+                "regularMarketPrice": 11.0,
+                "regularMarketPreviousClose": 10.5,
+                "previousClose": 10.25,
+                "chartPreviousClose": 4.0
+            }),
+            &bars,
+            Some(vec![10, 20]),
+        );
+        let snap = parse_yahoo_chart_quote("005930", "005930.KS", &body).unwrap();
+        assert!((snap.prev_close - 10.5).abs() < 1e-9);
+
+        let body = chart_with_meta(
+            serde_json::json!({
+                "regularMarketPrice": 11.0,
+                "previousClose": 10.25,
+                "chartPreviousClose": 4.0
+            }),
+            &bars,
+            Some(vec![10, 20]),
+        );
+        let snap = parse_yahoo_chart_quote("005930", "005930.KS", &body).unwrap();
+        assert!((snap.prev_close - 10.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn intraday_volume_is_excluded_from_avg_volume_20d() {
+        let mut bars = vec![(10.0, 9.0, 10.0, 1_000u64); 20];
+        bars.push((11.0, 9.0, 10.0, 9_000));
+        let body = chart_with_meta(
+            serde_json::json!({
+                "regularMarketPrice": 10.0,
+                "chartPreviousClose": 10.0,
+                "regularMarketVolume": 9_000
+            }),
+            &bars,
+            Some((0..21).collect()),
+        );
+        let snap = parse_yahoo_chart_quote("069500", "069500.KS", &body).unwrap();
+        assert_eq!(snap.volume, 9_000);
+        assert!((snap.avg_volume_20d - 1_000.0).abs() < 1e-9);
+        assert!((snap.volume_ratio_20d - 9.0).abs() < 1e-9);
+        assert!((snap.avg_volume_60d - 1_000.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn three_month_ohlcv_stats_cover_20d_60d_and_swing() {
+        let mut bars = Vec::new();
+        for i in 0..70 {
+            let close = 100.0 + i as f64;
+            bars.push((close + 5.0, close - 2.0, close, 2_000u64));
+        }
+        let last = 169.0;
+        let body = chart_with_meta(
+            serde_json::json!({
+                "regularMarketPrice": last,
+                "chartPreviousClose": 1.0,
+                "fiftyTwoWeekHigh": 250.0,
+                "fiftyTwoWeekLow": 40.0
+            }),
+            &bars,
+            Some((0..70).map(|i| i as i64).collect()),
+        );
+        let snap = parse_yahoo_chart_quote("091160", "091160.KS", &body).unwrap();
+        assert_eq!(snap.close_history.len(), 70);
+        assert!((snap.prev_close - 168.0).abs() < 1e-9);
+        let sma20: f64 = (150..170).map(|i| i as f64).sum::<f64>() / 20.0;
+        assert!((snap.sma_20 - sma20).abs() < 1e-6);
+        let sma60: f64 = (110..170).map(|i| i as f64).sum::<f64>() / 60.0;
+        assert!((snap.sma_60 - sma60).abs() < 1e-6);
+        assert!((snap.high_3mo - (169.0 + 5.0)).abs() < 1e-9);
+        assert!((snap.low_3mo - (100.0 - 2.0)).abs() < 1e-9);
+        assert!((snap.fifty_two_week_high - 250.0).abs() < 1e-9);
+        assert!((snap.fifty_two_week_low - 40.0).abs() < 1e-9);
+        assert!((snap.high_20d - 174.0).abs() < 1e-9);
+        assert!(snap.low_20d <= last);
+        assert!((snap.swing_high - 173.0).abs() < 1e-9);
+        assert!((snap.swing_low - 98.0).abs() < 1e-9);
+        assert!(snap.high_60d >= snap.high_20d);
+        assert!(snap.low_60d <= snap.low_20d);
+    }
+
+    #[test]
+    fn empty_and_malformed_chart_bodies_fail_and_old_json_still_loads() {
+        assert!(parse_yahoo_chart_quote("005930", "005930.KS", "").is_err());
+        assert!(parse_yahoo_chart_quote("005930", "005930.KS", "{").is_err());
+        assert!(parse_yahoo_chart_quote("005930", "005930.KS", "{}").is_err());
+        assert!(parse_yahoo_chart_quote(
+            "005930",
+            "005930.KS",
+            r#"{"chart":{"result":[{"meta":{}}]}}"#
+        )
+        .is_err());
+
+        let old = r#"{
+            "ticker":"005930",
+            "yahoo_symbol":"005930.KS",
+            "last_price":1.0,
+            "prev_close":1.0,
+            "change_pct":0.0,
+            "atr_14_pct":0.025,
+            "volume":1,
+            "market_time_epoch":1
+        }"#;
+        let snap: PublicQuoteSnapshot = serde_json::from_str(old).unwrap();
+        assert_eq!(snap.ticker, "005930");
+        assert_eq!(snap.avg_volume_20d, 0.0);
+        assert_eq!(snap.volume_ratio_20d, 0.0);
+        assert!(snap.close_history.is_empty());
+        assert_eq!(snap.fifty_two_week_high, 0.0);
+        assert_eq!(snap.sma_60, 0.0);
     }
 }

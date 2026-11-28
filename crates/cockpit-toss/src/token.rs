@@ -112,6 +112,9 @@ pub struct TokenManager {
 impl TokenManager {
     /// Creates a token manager bound to a base URL (e.g. a mock server URL
     /// in tests, `https://openapi.tossinvest.com` in production).
+    ///
+    /// Issuing a second manager's token revokes this one. Share one
+    /// `Arc<TokenManager>` with every Toss client in the process.
     pub fn new(base_url: impl Into<String>, creds: TossCredentials) -> Self {
         Self {
             base_url: base_url.into(),
@@ -119,6 +122,11 @@ impl TokenManager {
             http: reqwest::Client::new(),
             inner: Mutex::new(None),
         }
+    }
+
+    /// Account sequence carried by these credentials, when present.
+    pub fn account_seq(&self) -> Option<String> {
+        self.creds.account_seq.clone()
     }
 
     /// The token endpoint URL (`{base_url}/oauth2/token`).

@@ -3,7 +3,7 @@ name = "cockpit-toss"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
-description = "Radial intelligence trading cockpit Toss Securities read-only adapter: OAuth2 single-token lock, read-only REST client with order-surface guard, declarative WS client, shadow feed and C10 cell evaluators"
+description = "Radial intelligence trading cockpit Toss adapter: shared OAuth2 token lock, read-only REST and WS clients, human-confirmed manual order client, shadow feed and C10 cell evaluators"
 license = "MIT"
 
 [dependencies]
