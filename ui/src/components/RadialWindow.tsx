@@ -13,7 +13,6 @@ interface RadialWindowProps {
   gridArea: string;
   cells: CellCatalogEntry[];
   cellState: Map<string, CellView>;
-  pins: Map<string, number>;
   riskCells: ReadonlySet<string>;
   traceLitCells: ReadonlySet<string>;
   traceMode: boolean;
@@ -28,7 +27,6 @@ export function RadialWindow(props: RadialWindowProps): JSX.Element {
     gridArea,
     cells,
     cellState,
-    pins,
     riskCells,
     traceLitCells,
     traceMode,
@@ -52,7 +50,6 @@ export function RadialWindow(props: RadialWindowProps): JSX.Element {
             key={c.cellId}
             entry={c}
             view={cellState.get(c.cellId)}
-            pin={pins.get(c.cellId) ?? 1.0}
             isRisk={riskCells.has(c.cellId)}
             traceLit={traceLitCells.has(c.cellId)}
             traceMode={traceMode}
@@ -73,14 +70,14 @@ export function RadialWindow(props: RadialWindowProps): JSX.Element {
 function HeatmapCell(props: {
   entry: CellCatalogEntry;
   view?: CellView;
-  pin: number;
   isRisk: boolean;
   traceLit: boolean;
   traceMode: boolean;
   onClick: (cellId: string) => void;
   onHover: (cellId: string | null) => void;
 }): JSX.Element {
-  const { entry, view, pin, isRisk, traceLit, traceMode, onClick, onHover } = props;
+  const { entry, view, isRisk, traceLit, traceMode, onClick, onHover } = props;
+  const pin = view?.w_pin ?? 1.0;
   const u = view?.u ?? 0;
   const k = view?.k ?? 0;
   const v5m = view?.v5m ?? 0;
@@ -130,8 +127,8 @@ function HeatmapCell(props: {
         U{u}·K{k}·V{v5m}
       </span>
       {entry.isMineShield ? <span className="cell-badge mine">지뢰</span> : null}
-      {pin === 2.0 ? <span className="cell-badge pin">PIN</span> : null}
-      {pin === 0.0 ? <span className="cell-badge mute">MUTE</span> : null}
+      {pin === 2.0 ? <span className="cell-badge pin" title="Pin (2.0x)">2.0x</span> : null}
+      {pin === 0.0 ? <span className="cell-badge mute" title="Mute (0.0x)">0.0x</span> : null}
     </button>
   );
 }

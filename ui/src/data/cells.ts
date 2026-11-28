@@ -189,7 +189,7 @@ export const CELL_BY_ID: ReadonlyMap<string, CellCatalogEntry> = new Map(
 );
 
 /** KST 시장 타임라인 페이즈. */
-export type MarketPhase = "PRE_OPEN" | "ACTIVE" | "LOCKED" | "EOD_FLAT" | "SCORED";
+export type MarketPhase = "PRE_OPEN" | "ACTIVE" | "LOCKED" | "EOD_FLAT" | "SCORED" | "CLOSED";
 
 export const PHASE_LABEL_KO: Record<MarketPhase, string> = {
   PRE_OPEN: "PRE_OPEN (장전 준비)",
@@ -197,6 +197,7 @@ export const PHASE_LABEL_KO: Record<MarketPhase, string> = {
   LOCKED: "LOCKED 15:10 (신규 지정 잠금)",
   EOD_FLAT: "EOD_FLAT 15:20 (전량 현금화)",
   SCORED: "SCORED 15:35 (전진 채점 완료)",
+  CLOSED: "CLOSED (장외)",
 };
 
 /** 4Hz 미만 dirty-cell diff 틱 (설계서 §5.6-5). */

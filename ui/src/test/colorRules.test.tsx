@@ -36,7 +36,6 @@ function renderWindow(cells: Array<{ id: string; view: import("../api/types").Ce
       gridArea="C09"
       cells={CELL_CATALOG.filter((c) => c.windowId === "C09")}
       cellState={state}
-      pins={new Map()}
       riskCells={new Set()}
       traceLitCells={new Set()}
       traceMode={false}
@@ -94,26 +93,15 @@ describe("지뢰·핀 배지", () => {
     }
   });
 
-  it("pin 2.0은 PIN 배지 + pin-2 클래스, 0.0은 MUTE", () => {
-    const state = new Map<string, import("../api/types").CellView>([
-      ["C09-01", mkView({ polarity: 0.5, attention_score: 0.5 })],
+  it("서버 스냅샷 w_pin이 Pin/Mute 배지를 복원한다", () => {
+    const cell = mkView({ polarity: 0.5, attention_score: 0.5 });
+    renderWindow([
+      { id: "C09-02", view: { ...cell, w_pin: 2 } },
+      { id: "C09-03", view: { ...cell, w_pin: 0 } },
     ]);
-    render(
-      <RadialWindow
-        windowId="C09"
-        titleKo="DART"
-        gridArea="C09"
-        cells={CELL_CATALOG.filter((c) => c.windowId === "C09")}
-        cellState={state}
-        pins={new Map([["C09-02", 2.0], ["C09-03", 0.0]])}
-        riskCells={new Set()}
-        traceLitCells={new Set()}
-        traceMode={false}
-        onCellClick={() => undefined}
-        onCellHover={() => undefined}
-      />,
-    );
     expect(cellEl("C09-02")?.classList.contains("pin-2")).toBe(true);
+    expect(cellEl("C09-02")).toHaveTextContent("2.0x");
     expect(cellEl("C09-03")?.classList.contains("muted")).toBe(true);
+    expect(cellEl("C09-03")).toHaveTextContent("0.0x");
   });
 });

@@ -5,6 +5,12 @@
 
 import type { MarketPhase } from "../data/cells";
 
+export type MarketDataMode = "LIVE_TOSS" | "PUBLIC_DELAYED" | "PUBLIC_KRX" | "SHADOW";
+export type JevAction = "BUY" | "ROTATE" | "HOLD" | "NEUTRAL" | "RISK_OFF" | "SELL";
+export const WATCHLIST_ALERT_LEVELS = ["NONE", "WATCH", "WARN", "ALERT", "ROTATE"] as const;
+export type WatchlistAlertLevel = (typeof WATCHLIST_ALERT_LEVELS)[number];
+export type HoldingKind = "HOLDING" | "WATCH";
+
 /** GET /api/snapshot | get_initial_snapshot */
 export interface SnapshotResponse {
   ok: boolean;
@@ -13,6 +19,9 @@ export interface SnapshotResponse {
   kst_phase: string;
   dart_fresh_sec: number | null;
   dart_fail_closed: boolean;
+  dart_fresh?: boolean;
+  market_data_mode?: MarketDataMode;
+  picks_revision?: number | string;
   cells: CellView[];
   picks: RecommendedPickView[];
   holdings: WatchlistHoldingView[];
@@ -45,7 +54,7 @@ export interface RecommendedPickView {
   rank: number; // 1..3
   ticker: string;
   name_ko: string;
-  jev_verdict: "BUY" | "ROTATE" | "HOLD" | "NEUTRAL" | "RISK_OFF";
+  jev_verdict: JevAction;
   cause_cells: string[]; // 원인 셀 (TRACE FLOW 점등 대상)
   risk_cells: string[]; // 위험 셀 (붉은 점선 경계)
   ref_entry: number | null; // 참고 진입가 (주문 아님)
@@ -84,6 +93,8 @@ export interface PinResponse {
   cell_id: string;
   w_pin: number;
   recalculated_picks_count: number;
+  cells?: CellView[];
+  picks?: RecommendedPickView[];
 }
 
 /** POST /api/focus-holding | set_focus_holding */
@@ -106,8 +117,21 @@ export interface WatchlistHoldingView {
   is_focus: boolean;
   active: boolean;
   risk_cells: string[];
-  alert_level: "NONE" | "WATCH" | "ALERT" | "ROTATE";
+  alert_level: WatchlistAlertLevel;
   alert_message_ko: string | null;
+  kind?: HoldingKind;
+  avg_price?: number | null;
+  quantity?: number | null;
+  notes?: string | null;
+}
+
+export interface HoldingInput {
+  ticker: string;
+  name_ko: string;
+  kind: HoldingKind;
+  avg_price?: number;
+  quantity?: number;
+  notes?: string;
 }
 
 /** POST /api/watchlist | upsert_watchlist_holding */
@@ -160,17 +184,29 @@ export interface ScorecardResponse {
     cumulative_return_pct: number;
   };
   daily_records: DailyScoreRecord[];
+  scored_rows?: ScoredPickRow[];
+}
+
+export interface ScoredPickRow {
+  date: string;
+  ticker: string;
+  jev_action: JevAction;
+  hit: boolean | null;
 }
 
 export interface JevHitMiss {
   buy: number;
   rotate: number;
   risk_off: number;
+  sell?: number;
+  hold?: number;
+  neutral?: number;
 }
 
 export interface DailyScoreRecord {
   date: string; // YYYYMMDD
   picks_count: number;
+  scored_count?: number;
   hits: number;
   misses: number;
   hit_rate_pct: number;
@@ -184,6 +220,7 @@ export interface ShadowCycleResponse {
   ingested_items: number;
   dirty_count: number;
   picks_count: number;
+  snapshot?: SnapshotResponse;
 }
 
 /** WS /ws | cockpit:tick — dirty_cells는 문자열 id 또는 서버 DirtyCellDto 듀얼 포맷. */
@@ -193,13 +230,19 @@ export interface TickMessage {
   ts_ms: number;
   kst_phase: string;
   dart_fail_closed: boolean;
+  market_data_mode?: MarketDataMode;
+  dart_fresh?: boolean;
+  dart_age_sec?: number | null;
+  picks_revision?: number | string;
+  ingested_count?: number;
   dirty_cells: (string | Record<string, unknown>)[];
   watchlist_alert: {
     ticker: string;
-    level: "NONE" | "WATCH" | "ALERT" | "ROTATE" | string;
+    level: string;
     message_ko: string | null;
   } | null;
   picks_ref: string;
+  picks_count?: number;
 }
 
 /** 커넥터 요약 (스냅샷 헤더용). */
@@ -279,6 +322,7 @@ export interface HourlySituationResponse {
 export interface HourlyCheckResponse {
   ok: boolean;
   situation: HourlySituationSnapshot | null;
+  history?: HourlySituationResponse["history"];
 }
 
 /** 보유종목 대응책 액션 등급. */
@@ -311,7 +355,7 @@ export interface HoldingPlaybook {
   invalidation_triggers_ko: string[];
   action_steps_ko: string[];
   evidence_headlines: EvidenceHeadline[];
-  replace_candidate: { ticker: string; name_ko: string; reason_ko: string } | null;
+  replace_candidate: { ticker: string; name_ko: string; reason_ko: string; confidence?: number } | null;
   read_only_notice_ko: string;
 }
 
