@@ -246,3 +246,45 @@ Wave 10은 3대 Council 통합 명세(`Council 1` 초단순 3-Zone 허브 & 토�
 | **라이브 E2E 18단계 (Wave 10 게이트)** | `cockpit-server.exe` + `node scripts/verify_e2e_cockpit.mjs` | **PASS 18 / FAIL 0 / SKIP 0 (1794ms)** (KOSPI `2<=2` 추천, `global_money_flow`, 계좌요약 `200`, 빈자격증명 `400`, 수동 5중 게이트 통과) |
 | **WebView2 이중 뷰포트 CDP** | `radial-cockpit-tauri.exe` (`1480×920` & `3462×1390`, `13/13` views + Toss 연결 모달) | **`totalOverflows=0`, `totalOverlaps=0`, `totalNoticeClipped=0`, `badCells=0`, `badWindowHealth=0`, `overPicked=0`, `forbiddenPicks=0`, `standbyHits=0`, `contradictoryHits=0`, `consoleErrors=[]`, `exceptions=[]`, 라이브 셀 `VERIFIED 73 / ERROR 27`, `호재 20 : 악재 11`** |
 
+---
+
+## 7. Wave 11 — 픽셀 가림(Occlusion) 0% · 100셀 진실 정규화 · 토스 계좌 자동 탐색 & 403 IP 진단
+
+Wave 11은 실사용 스크린샷(`w11-ui-full.jpg` · `w11-ui-cells.jpg`)에서 식별된 3대 결함을 **3-Council(`W11A` · `W11B` · `W11C`)** 병렬 구현으로 완치하고, 객관적 픽셀 가림 `0` 검증 게이트 및 18단계 E2E·시크릿 불변식 검증을 추가한다.
+
+### 7.1 3-Council 구현 분담 요약
+
+| 작업 | 에이전트 | 핵심 해결 대상 & 구현 내용 |
+| :--- | :--- | :--- |
+| **W11A** | 영인 (`codex` / GPT) | **Zero-Occlusion 레이아웃 & 4상태 셀 표현**: `.radial-root` 5열 전용 도관 거터(`[data-flow-gutter]`)·수평 통로(`[data-flow-crossbar]`)·오브 입구(`[data-flow-aperture]`) 도입, 불투명 카드/창 `z-index: 2` 및 `FlowCanvas` 허용 통로 클립 + 정수 확장 `destination-out`(`alpha=1`) 완전 소거(기존 `0.76` 부분 스크림 및 4중 `lighter` 과노출 제거), 4상태 `deriveCellPresentation`(`live-active`/`live-quiet`/`error`/`unavailable`), 상단·창·SCC 오류 수 일원화(`cells_error_count`), `TossConnectModal` 선택적 계좌 순번 & `403` 허용 IP 안내 |
+| **W11B** | 영아 (`grok`) | **100셀 진실 정규화 & 토스 자동 탐색**: `cell_truth.rs` 블랙리스트에서 정상 실수집 6종(`c01_investing_kr_rss`, `c01_yahoo_macro`, `c03_yahoo_semi`, `c04_yahoo_commodities`, `c02_gdelt_v2_bulk`, `c03_trendforce`) 복권, `900s` 다중섹터 커버리지 & `PUBLIC_KRX` C10 시세 반영으로 정상 DB `C01..C09` 오탐 `ERROR` 35칸 제거, `cells_error_count` 서버/틱 동기화, `GET /api/v1/accounts` 무헤더(`account_scoped: false`) 자동 탐색 및 OAuth `403 toss_ip_not_allowed` vs `401 toss_auth_failed` 정밀 분류 |
+| **W11C** | 가을이 (`antigravity` / Gemini) | **이중 증명 픽셀 가림 `0` 감사 & E2E 게이트**: `scripts/verify_w11_pixel_occlusion.mjs`(Headless Edge/Chromium + 네이티브 WebView2 CDP + `--screenshots-dir`) 신규 작성, `scripts/verify_e2e_cockpit.mjs` 18단계 Wave 11 계약 확장(`cells_error_count` 일치, 정상 DB `C01..C09` `ERROR` 0건, `.env` 바이트 보존, `account_seq: 0/-1/"0"` `400` 및 생략 `dry_run` 비-`400`, `403 toss_ip_not_allowed` 진단 및 시크릿 0건), 본 섹션 7 통합 보고서 |
+
+### 7.2 Wave 11 핵심 기술 불변식
+
+1. **이중 증명 `occludedCanvasPixels === 0` (`scripts/verify_w11_pixel_occlusion.mjs`)**:
+   - 두 대상 해상도(`1480×920` DPR `1`/`1.5`, `3462×1390` DPR `1`/`2`)에서 3개 연속 애니메이션 프레임(`+0`, `+6`, `+6` rAF)을 표본화한다.
+   - 보호 표면(10개 `[data-window-id]`, `[data-testid="top-bar"]`, `[data-testid="zone1-strip"]`, `[data-testid="account-summary-strip"]`, `.scc-header`, `.scc-col`, `[data-testid^="scc-card-"]`, `.scc-item`, `[data-testid="convergence-orb-readout"]`, `[data-testid="zone3-picks"]`/`[data-testid="kospi-prime-picks"]`, `[data-testid="manual-order-window"]`, 활성 모달/오버레이)마다 **Proof A**(9포인트 `elementsFromPoint` 상 `canvas`보다 상위이면서 `alpha === 1.0`, 유효 `opacity === 1` 불투명 덮개) 또는 **Proof B**(DPR 스케일 백킹 버퍼 `ctx.getImageData` 전 픽셀 `maxAlpha === 0`) 중 최소 하나를 강제한다.
+   - 동시에 `[data-flow-gutter]`, `[data-flow-crossbar]`, `[data-testid="convergence-orb"]`(읽기 영역 제외)에 `activeSkywayCanvasPixels > 0`을 확인하여 빈 캔버스로 거짓 통과하지 않도록 방지하며, 루트/허브/카드 `Zero-Scroll`, 형제 배지 겹침 `0`, `"ERROR ..."` / `"키..."` / `"비..."` 말줄임 잘림 `0`, **4자간 오류 개수 일관성**(`top-bar === window-health 합계 === scc-header === DOM error 셀`)을 검사한다.
+2. **정상 DB `C01..C09` 오탐 `ERROR` 0건 & 3중 카운트 모순 제거 (`verify_e2e_cockpit.mjs` Step 1·7)**:
+   - `VALID_CELL_ERROR_REASON_CODES`에 `WAITING_KEY`, `AUTH_REQUIRED`, `IP_NOT_ALLOWED`, `TOSS_IP_NOT_ALLOWED`를 포함하고, 정상 수집 DB(`live_items_ingested >= 1`, `connectors_summary.error_count === 0`, `dart_fail_closed === false`)에서는 `C01..C09` `ERROR` 셀 수가 `0`이어야 한다.
+   - `connectors_summary.cells_error_count`(및 최상위 `cells_error_count`)와 `global_money_flow.error_cell_count`, 실제 `ERROR` 셀 수, `GET /api/health/summary` `cells_error_count`가 항상 동일해야 한다.
+3. **토스 계좌 자동 탐색 · `403 toss_ip_not_allowed` 진단 · `.env` 무결성 (`verify_e2e_cockpit.mjs` Step 18)**:
+   - Step 18 전후 `[".env", "data/.env"]` 바이너리 스냅샷 비교로 테스트 중 `.env` 파일이 1바이트도 변조되지 않음을 증명한다(Zero Secret Rule 준수).
+   - `POST /api/v1/toss/credentials`는 빈 자격증명 및 명시적 `account_seq: 0`, `"0"`, `-1`을 `HTTP 400`으로 거부하는 반면, `account_seq`를 생략한 `dry_run: true` 프로브는 `400 invalid_credentials`로 막지 않고 백엔드 탐색/인증 결과(`connected: false`, 시크릿 0건)를 돌려준다.
+   - `GET /api/toss/order-readiness` 및 `GET /api/v1/account/summary`는 키 미설정(`503 toss_keys_missing`), 허용 IP 미등록(`403 toss_ip_not_allowed`), 정상 활성(`enabled === true` 실주문/매수가능금액 안전 스킵)의 3가지 실전 상태를 모두 시크릿 노출(`client_secret`, `access_token`, `Bearer ...`, `tsck_...`, 원문 계좌번호) 없이 판별한다.
+
+### 7.3 Wave 11 10대 통합 검증 게이트 매트릭스 (`W11A` · `W11B` · `W11C` 병합 후 최종 기입)
+
+| # | 검증 게이트 | 실행 명령 | Wave 11 통과 기준 | 실측 결과 |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **Rust 포맷 & Clippy** | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings` | `0` diffs, `0` warnings (`exit 0`) | `PENDING (W11A·W11B·W11C 병합 후 통합 실측 기입)` |
+| **2** | **Rust 워크스페이스 테스트** | `cargo test --workspace` | 전 테스트 PASS (`>= 445 passed; 0 failed`), `cell_truth` 오탐 0건·계좌 자동탐색·`403 toss_ip_not_allowed` 포함 | `PENDING (W11A·W11B·W11C 병합 후 통합 실측 기입)` |
+| **3** | **UI Vitest & 프로덕션 빌드** | `npm --prefix ui test && npm --prefix ui run build` | 전 테스트 파일 PASS (`0 failed`), `tsc && vite build` `exit 0` | `PENDING (W11A·W11B·W11C 병합 후 통합 실측 기입)` |
+| **4** | **Tauri v2 셸 게이트** | `cargo fmt/clippy/test/build --release --manifest-path src-tauri/Cargo.toml` | 경고 `0`, unit + IPC contract 전부 PASS, `radial-cockpit-tauri.exe` release 빌드 완료 | `PENDING (W11A·W11B·W11C 병합 후 통합 실측 기입)` |
+| **5** | **Zero Unattended Auto-Trading** | `node scripts/verify_zero_order_surface.mjs` | **위반 `0`건** (`exit 0`); 수동 허용목록 & 레거시 `/api/orders*` `403` 유지 | `PENDING (W11A·W11B·W11C 병합 후 통합 실측 기입; W11C 사전 스캔 153파일·69,123줄·위반 0건)` |
+| **6** | **40커넥터 & 100셀 라우트 감사** | `node scripts/verify_routes.mjs --strict-100cells` | 스펙 `40/40`, `100/100` 셀 커버, 무키 라이브 프로브 `25/25` HTTP `200` | `PENDING (W11A·W11B·W11C 병합 후 통합 실측 기입)` |
+| **7** | **실데이터 품질 감사** | `node scripts/verify_data_quality.mjs` | `READY_NO_KEY` `19/19 (100%)`, Soft Error `0`, UTF-8/파싱 오류 `0` | `PENDING (W11A·W11B·W11C 병합 후 통합 실측 기입)` |
+| **8** | **라이브 18단계 E2E 하네스** | `node scripts/verify_e2e_cockpit.mjs` (라이브 `cockpit-server.exe`) | **PASS 18 / FAIL 0 / SKIP 0**: `C01..C09` 오탐 `0`, `cells_error_count` 일치, `.env` 바이트 무변조, `account_seq: 0/-1/"0"` `400`, 생략 `dry_run` 비-`400`, `403 toss_ip_not_allowed`·시크릿 `0`건 | `PENDING (W11A·W11B·W11C 병합 후 통합 실측 기입; W11C 스크립트 문법 node --check 검증 완료)` |
+| **9** | **이중 뷰포트 픽셀 가림 `0` 게이트 (HTTP + WebView2 CDP)** | `EXPECT_HEALTHY_DB=1 node scripts/verify_w11_pixel_occlusion.mjs` (`1480×920` & `3462×1390`, DPR `1/1.5/2`) | `occludedCanvasPixels === 0`, `maxProtectedAlpha === 0`, `activeSkywayCanvasPixels > 0`, `scrollOverflows === 0`, `badgeOverlaps === 0`, `truncatedCells === 0`, 4자간 오류 수 모순 `0` | `PENDING (W11A·W11B·W11C 병합 후 통합 실측 기입; W11C 스크립트 문법 node --check 검증 완료)` |
+| **10** | **Git 위생 & 시크릿 안전** | `git status --short && git diff --check` | `.env`, `data/*.db*`, `ui/dist/`, `target/`, 시크릿 리터럴 추적/스테이징 `0`건 | `PENDING (W11A·W11B·W11C 병합 후 최종 확인)` |
