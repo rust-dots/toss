@@ -282,25 +282,25 @@ body {
   pointer-events: none;
 }
 @keyframes conduit-rim-bull {
-  0%, 100% { box-shadow: 0 0 24px rgb(0 230 118 / 0.62); }
-  50% { box-shadow: 0 0 40px rgb(0 230 118 / 0.9); }
+  0%, 100% { box-shadow: 0 0 12px rgb(0 230 118 / 0.28); }
+  50% { box-shadow: 0 0 18px rgb(0 230 118 / 0.45); }
 }
 @keyframes conduit-rim-bear {
-  0%, 100% { box-shadow: 0 0 24px rgb(255 82 82 / 0.62); }
-  50% { box-shadow: 0 0 40px rgb(255 82 82 / 0.9); }
+  0%, 100% { box-shadow: 0 0 12px rgb(255 82 82 / 0.28); }
+  50% { box-shadow: 0 0 18px rgb(255 82 82 / 0.45); }
 }
 @keyframes conduit-ring {
   0%, 100% { opacity: 0.62; }
   50% { opacity: 1; }
 }
 .center-hub:has([data-flow-tilt="bull"]) {
-  border-color: rgb(0 230 118 / 0.95);
-  box-shadow: 0 0 32px rgb(0 230 118 / 0.72);
+  border-color: rgb(0 230 118 / 0.72);
+  box-shadow: 0 0 14px rgb(0 230 118 / 0.32);
   animation: conduit-rim-bull 2.6s ease-in-out infinite;
 }
 .center-hub:has([data-flow-tilt="bear"]) {
-  border-color: rgb(255 82 82 / 0.95);
-  box-shadow: 0 0 32px rgb(255 82 82 / 0.72);
+  border-color: rgb(255 82 82 / 0.72);
+  box-shadow: 0 0 14px rgb(255 82 82 / 0.32);
   animation: conduit-rim-bear 2.6s ease-in-out infinite;
 }
 .center-hub[data-trace-active="true"] { border-color: var(--focus-blue); animation: none; }
@@ -1956,8 +1956,8 @@ body {
 .scc-orb-track { stroke: var(--line); }
 .scc-orb-arc-bull { stroke: var(--signal-green); animation: conduit-ring 2.6s ease-in-out infinite; }
 .scc-orb-arc-bear { stroke: var(--signal-red); animation: conduit-ring 2.6s ease-in-out infinite; }
-.signal-convergence-core[data-flow-tilt="bull"] .scc-orb-shell { box-shadow: 0 0 28px rgb(0 230 118 / 0.9); }
-.signal-convergence-core[data-flow-tilt="bear"] .scc-orb-shell { box-shadow: 0 0 28px rgb(255 82 82 / 0.9); }
+.signal-convergence-core[data-flow-tilt="bull"] .scc-orb-shell { box-shadow: 0 0 12px rgb(0 230 118 / 0.4); }
+.signal-convergence-core[data-flow-tilt="bear"] .scc-orb-shell { box-shadow: 0 0 12px rgb(255 82 82 / 0.4); }
 .scc-orb-readout {
   position: relative;
   width: var(--orb-readout-d);
@@ -2127,7 +2127,7 @@ body {
 @media (min-width: 1200px) {
   .radial-root {
     --rail-width: 31.5vw;
-    --conduit-w: clamp(32px, 2.4vw, 48px);
+    --conduit-w: clamp(18px, 1.4vw, 24px);
     --edge: clamp(1px, calc(1vw - 14.8px), 8px);
     padding: 46px var(--edge) 8px;
     grid-template-columns: var(--rail-width) var(--conduit-w) minmax(0, 1fr)

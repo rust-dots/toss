@@ -51,11 +51,10 @@ it("검증된 셀과 출처만 수렴시키고 TRACE와 원천 클릭을 전달�
   expect(bearish).not.toHaveTextContent("C10-06");
   expect(screen.getByTestId("scc-net-momentum")).toHaveTextContent("호재 1 악재 1");
   expect(screen.getByTestId("scc-card-fred:C03-01")).toHaveAttribute("data-flow-mask", "text");
-  expect(screen.getByTestId("convergence-orb-readout")).toHaveTextContent("정상 70/100");
-  expect(screen.getByTestId("flow-verdict")).toHaveTextContent("삼성전자");
+  expect(screen.getByTestId("convergence-orb-readout")).toHaveTextContent("수집 70/100");
+  expect(screen.getByTestId("flow-verdict")).toHaveTextContent("호재와 악재가 비슷합니다. 지금 볼 종목은 삼성전자입니다.");
   expect(screen.getByTestId("convergence-orb-readout")).toContainElement(screen.getByTestId("signal-evidence-content"));
-  expect(screen.getByTestId("flow-verdict")).toHaveTextContent("녹색과 붉은색이 비슷합니다");
-  expect(screen.getByTestId("flow-verdict")).toHaveTextContent("삼성전자");
+  expect(screen.getByRole("button", { name: "근거 보기" })).toBeEnabled();
   fireEvent.click(within(bullish).getByRole("button", { name: /이 종목 고르기/ }));
   expect(onTraceTicker).toHaveBeenCalledWith("005930");
   fireEvent.click(screen.getByTestId("signal-evidence-open"));
@@ -79,6 +78,7 @@ it("호재와 악재 목록을 기본 2장, 넓은 화면 3장으로 제한한�
     within(screen.getByTestId(`scc-${side}-intake`)).getAllByRole("listitem").length);
   const compact = render(<SignalConvergenceCore {...props} />);
   expect(countCards()).toEqual([2, 2]);
+  expect(screen.getByTestId("flow-verdict")).toHaveTextContent("호재와 악재가 비슷합니다. 살 종목은 없습니다.");
   expect(screen.getByTestId("signal-convergence-core")).not.toHaveTextContent("수집 오류");
   compact.unmount();
   const initialMatchMedia = window.matchMedia;

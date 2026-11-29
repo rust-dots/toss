@@ -40,6 +40,7 @@ export interface SignalConvergenceCoreProps {
   onTraceTicker: (ticker: string) => void;
   onChooseStock?: (stock: FlashStockSelection) => void;
   onLeadingStock?: (stock: FlashStockSelection | undefined) => void;
+  hasCandidates?: boolean;
   onTraceFlash?: (flash: BreakingFlashVerdict, stock: FlashStockSelection, cells: string[]) => void;
 }
 
@@ -112,7 +113,7 @@ function subscribeWide(callback: () => void): () => void {
 
 export function SignalConvergenceCore({
   cells, cellPresentation, breakingFlashes = [], verifiedConnectorsCount, cellCounts, activeTraceTicker,
-  onSelectCell, onTraceTicker, onChooseStock, onLeadingStock, onTraceFlash,
+  onSelectCell, onTraceTicker, onChooseStock, onLeadingStock, onTraceFlash, hasCandidates = false,
 }: SignalConvergenceCoreProps): JSX.Element {
   const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia?.(WIDE_QUERY).matches ?? false);
   const activeCells = new Map([...cells].filter(([id]) => cellPresentation.get(id)?.kind === "live-active"));
@@ -124,10 +125,10 @@ export function SignalConvergenceCore({
   const leading = entries[0];
   const tilt = bullish.length - bearish.length;
   const flowLine = tilt > 0
-    ? "녹색이 더 많습니다. 이 방향은 경기가 받칩니다."
+    ? "호재가 더 많습니다."
     : tilt < 0
-      ? "붉은색이 더 많습니다. 이 방향은 사지 마십시오."
-      : "녹색과 붉은색이 비슷합니다. 한 종목만 고르십시오.";
+      ? "악재가 더 많습니다."
+      : "호재와 악재가 비슷합니다.";
   const leadStock = leading?.stock;
   const leadTicker = leadStock?.ticker;
   useEffect(() => {
@@ -135,7 +136,7 @@ export function SignalConvergenceCore({
   }, [leadStock, leadTicker, onLeadingStock]);
   const leadName = leadStock?.name_ko;
   const leadLine = !leadName
-    ? "종목은 아래 후보에서 고르십시오."
+    ? (hasCandidates ? "아래 후보에서 고르십시오." : tilt < 0 ? "오늘은 사지 마십시오." : "살 종목은 없습니다.")
     : leading?.side === "bull"
       ? `지금 볼 종목은 ${leadName}입니다.`
       : `${leadName}은 피하십시오.`;
@@ -175,7 +176,7 @@ export function SignalConvergenceCore({
 
   return <section className="signal-convergence-core" data-testid="signal-convergence-core" data-flow-tilt={tilt > 0 ? "bull" : tilt < 0 ? "bear" : "even"} aria-label="검증 신호 수렴">
     <header className="scc-header" data-flow-mask="text" data-error-count={cellCounts.error}>
-      <strong title={`검증 커넥터 ${verifiedConnectorsCount}개`}>세계 흐름{cellCounts.error > 0 && <span className="signal-risk"> · 수집 오류 {cellCounts.error}칸</span>}</strong>
+      <strong title={`검증 커넥터 ${verifiedConnectorsCount}개`}>오늘 판단{cellCounts.error > 0 && <span className="signal-risk"> · 수집 오류 {cellCounts.error}칸</span>}</strong>
       <span className="flow-verdict" data-testid="flow-verdict">{flowLine} {leadLine}</span>
     </header>
     <div data-flow-crossbar aria-hidden="true" />
@@ -191,13 +192,13 @@ export function SignalConvergenceCore({
             strokeDasharray={`${100 * bearShare} 100`} strokeDashoffset={-100 * bullShare} />}
         </svg>
         <div className="scc-orb-readout" data-testid="convergence-orb-readout" data-flow-mask="text">
-          <span className="scc-orb-kicker">정상 {cellCounts.normal}/100</span>
+          <span className="scc-orb-kicker">수집 {cellCounts.normal}/100</span>
           <strong className="scc-orb-momentum" data-testid="scc-net-momentum">
             <span className="signal-good">호재 {bullish.length}</span>{" "}<span className="signal-risk">악재 {bearish.length}</span>
           </strong>
           <div data-testid="signal-evidence-content">
             <button type="button" className="scc-trace-btn" data-testid="signal-evidence-open" disabled={!leading}
-              onClick={() => { if (leading) onSelectCell(leading.cellId); }}>원천 근거</button>
+              onClick={() => { if (leading) onSelectCell(leading.cellId); }}>근거 보기</button>
           </div>
         </div>
       </div>

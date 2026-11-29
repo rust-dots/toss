@@ -1235,7 +1235,8 @@ export default function App(): JSX.Element {
             setClicked((previous) => previous?.ticker === stock.ticker ? previous : orderTarget(stock));
             setChosenTicker((previous) => previous === stock.ticker ? previous : stock.ticker);
           }}
-          onTraceTicker={(ticker) => void toggleTrace(ticker)} onTraceFlash={traceFlash} />
+          onTraceTicker={(ticker) => void toggleTrace(ticker)} onTraceFlash={traceFlash}
+          hasCandidates={primePicks.length > 0} />
         <BreakingStrip flashes={breakingFlashes} cells={signalCells} onTrace={traceFlash} onOpen={() => setDetail("breaking")} />
         <DecisionDesk picks={primePicks} chosenTicker={orderTicker} direct={direct}
           onChooseTicker={(ticker) => { stockChoiceIsExplicit.current = true; setClicked(undefined); setChosenTicker(ticker); setSellReview(null); }}

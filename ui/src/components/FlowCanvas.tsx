@@ -298,14 +298,14 @@ function drawConduits(ctx: CanvasRenderingContext2D, conduits: Conduit[], time: 
     groups.forEach(([color, group], index) => {
       const dx = groups.length < 2 || dim ? 0 : (index % 2 === 0 ? -6 : 6);
       const beam = moved(trunk, dx);
-      const core = dim ? 2 : 16;
-      if (!dim) stroke(ctx, beam, color, core + 10, 0.5, 12);
-      stroke(ctx, beam, color, core, dim ? 0.28 : 0.96);
+      const core = dim ? 2 : 5;
+      if (!dim) stroke(ctx, beam, color, core + 4, 0.34, 5);
+      stroke(ctx, beam, color, core, dim ? 0.28 : 0.88);
       for (const [indexInGroup, tap] of group.entries()) {
         const wire = moved(tap.wire, dx);
-        if (!dim) stroke(ctx, wire, color, 9, 0.55, 8);
-        stroke(ctx, wire, color, dim ? 2 : 6, 1);
-        pour(ctx, movedPoint(tap.wire[0].start, dx), color, dim ? 2 : 6, 1);
+        if (!dim) stroke(ctx, wire, color, 4, 0.4, 4);
+        stroke(ctx, wire, color, dim ? 2 : 3, 1);
+        pour(ctx, movedPoint(tap.wire[0].start, dx), color, dim ? 2 : 3, 1);
         const beads = staticOnly ? [0.22, 0.55, 0.84] : [0, 1, 2];
         for (const bead of beads) {
           const offset = staticOnly
@@ -314,10 +314,10 @@ function drawConduits(ctx: CanvasRenderingContext2D, conduits: Conduit[], time: 
           const onShared = (tap.traced ? tap.length - offset : offset) >= tap.sharedAfter;
           if (onShared && sharedPulses >= 2) continue;
           if (onShared) sharedPulses++;
-          pour(ctx, movedPoint(pointAtDistance(tap, offset), dx), color, dim ? 2 : 5.5, 1);
+          pour(ctx, movedPoint(pointAtDistance(tap, offset), dx), color, dim ? 2 : 3.2, 1);
         }
       }
-      pour(ctx, movedPoint(pointAtDistance(group[0], group[0].length), dx), color, dim ? 3 : 14, dim ? 0.3 : 0.9);
+      pour(ctx, movedPoint(pointAtDistance(group[0], group[0].length), dx), color, dim ? 3 : 7, dim ? 0.3 : 0.8);
     });
   }
 }
